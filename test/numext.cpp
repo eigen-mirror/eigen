@@ -1913,6 +1913,9 @@ void check_partial_numeric_limits() {
   STATIC_CHECK(!internal::numeric_limits_has_infinity<S>::value);
   STATIC_CHECK(!internal::numeric_limits_has_nan<S>::value);
   STATIC_CHECK(!internal::numeric_limits_has_nonfinite<S>::value);
+  // GenericNumTraits falls back to S() where numeric_limits<S> declares no infinity() or quiet_NaN().
+  VERIFY(NumTraits<S>::infinity() == S());
+  VERIFY(NumTraits<S>::quiet_NaN() == S());
 
   STATIC_CHECK((internal::use_scaled_comparison<float>::value == (std::numeric_limits<float>::radix == 2)));
   STATIC_CHECK((internal::use_scaled_comparison<double>::value == (std::numeric_limits<double>::radix == 2)));
