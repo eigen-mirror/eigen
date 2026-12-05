@@ -244,9 +244,41 @@ void test_spqr_matrix_without_entries() {
   VERIFY_IS_EQUAL(x, DenseVector::Zero(3));
 }
 
+template <typename Scalar>
+void test_spqr_fixed_ordering_missing_pivot() {
+  using Sparse = SparseMatrix<Scalar, ColMajor>;
+  using Vector = Matrix<Scalar, Dynamic, 1>;
+  Sparse a(3, 3);
+  a.insert(0, 0) = Scalar(1);
+  a.insert(2, 2) = Scalar(2);
+  a.makeCompressed();
+  Vector b(3);
+  b << Scalar(1), Scalar(3), Scalar(4);
+
+  SPQR<Sparse> solver;
+  solver.setSPQROrdering(SPQR_ORDERING_FIXED);
+  solver.compute(a);
+  VERIFY_IS_EQUAL(solver.info(), Success);
+  VERIFY_IS_EQUAL(solver.rank(), 2);
+  VERIFY_IS_EQUAL(solver.matrixR().coeff(1, 1), Scalar(0));
+  Vector x = solver.solve(b);
+  VERIFY_IS_EQUAL(solver.info(), NumericalIssue);
+  VERIFY_IS_EQUAL(x, Vector::Zero(3));
+
+  a.coeffRef(1, 1) = Scalar(3);
+  a.makeCompressed();
+  solver.compute(a);
+  VERIFY_IS_EQUAL(solver.info(), Success);
+  x = solver.solve(b);
+  VERIFY_IS_EQUAL(solver.info(), Success);
+  VERIFY_IS_APPROX(a * x, b);
+}
+
 EIGEN_DECLARE_TEST(spqr_support) {
+  CALL_SUBTEST_1(test_spqr_fixed_ordering_missing_pivot<double>());
   CALL_SUBTEST_1(test_spqr_scalar<double>());
   CALL_SUBTEST_1(test_spqr_matrix_without_entries<double>());
+  CALL_SUBTEST_2(test_spqr_fixed_ordering_missing_pivot<std::complex<double>>());
   CALL_SUBTEST_2(test_spqr_scalar<std::complex<double> >());
   CALL_SUBTEST_2(test_spqr_matrix_without_entries<std::complex<double> >());
   CALL_SUBTEST_3(test_spqr_fixed_ordering_uses_identity_permutation<>());

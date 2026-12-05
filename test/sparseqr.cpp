@@ -440,6 +440,27 @@ void test_sparseqr_narrow_index() {
   }
 }
 
+template <typename Scalar>
+void test_sparseqr_workspace_fill_in() {
+  using Sparse = SparseMatrix<Scalar, ColMajor>;
+  using Dense = Matrix<Scalar, Dynamic, Dynamic>;
+  Dense dense(4, 3);
+  dense << 100, 1, 50, 0, 0, 70, 0, 1, 80, 100, 0, 0;
+  // Reflector 0 writes row 3 in rejected column 1. Column 2 has no input entry to overwrite it.
+  const Sparse a = dense.sparseView();
+  SparseQR<Sparse, NaturalOrdering<int>> qr;
+  qr.setPivotThreshold(10);
+  qr.analyzePattern(a);
+  for (int repeat = 0; repeat < 2; ++repeat) {
+    qr.factorize(a);
+    VERIFY_IS_EQUAL(qr.info(), Success);
+    VERIFY_IS_EQUAL(qr.rank(), 2);
+    const Dense reconstructed = qr.matrixQ() * Dense(qr.matrixR());
+    const Dense permuted = dense * qr.colsPermutation();
+    VERIFY_IS_APPROX(reconstructed.leftCols(2), permuted.leftCols(2));
+  }
+}
+
 EIGEN_DECLARE_TEST(sparseqr) {
   for (int i = 0; i < g_repeat; ++i) {
     CALL_SUBTEST_1(test_sparseqr_scalar<double>());
@@ -452,6 +473,7 @@ EIGEN_DECLARE_TEST(sparseqr) {
   CALL_SUBTEST_3(test_sparseqr_solve_bounded_destination<double>());
   CALL_SUBTEST_3(test_sparseqr_solve_bounded_destination<std::complex<double> >());
   CALL_SUBTEST_3(test_sparseqr_narrow_index<>());
+  CALL_SUBTEST_3(test_sparseqr_workspace_fill_in<std::complex<double>>());
   CALL_SUBTEST_4(test_sparseqr_lookahead_rejects_replaceable_weak_pivot<>());
   CALL_SUBTEST_5(test_sparseqr_tiny_independent_column<>());
   CALL_SUBTEST_6(test_sparseqr_explicit_threshold_disables_lookahead<>());

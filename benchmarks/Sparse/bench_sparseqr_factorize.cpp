@@ -8,7 +8,10 @@ template <typename Scalar>
 using QR = Eigen::SparseQR<Eigen::SparseMatrix<Scalar>, Eigen::NaturalOrdering<int>>;
 
 BENCHMARK_TEMPLATE(sparseFactorizeBenchmark, QR<float>)->ArgsProduct({{128, 512}, {3, 17, 63}});
-BENCHMARK_TEMPLATE(sparseFactorizeBenchmark, QR<double>)->ArgsProduct({{128, 512}, {3, 17, 63}});
+BENCHMARK_TEMPLATE(sparseFactorizeBenchmark, QR<double>)
+    ->ArgsProduct({{128, 512}, {3, 17, 63}})
+    ->Args({10000, 0})
+    ->Args({40000, 0});
 BENCHMARK_TEMPLATE(sparseFactorizeBenchmark, QR<std::complex<double>>)->ArgsProduct({{128, 512}, {3, 17, 63}});
 
 using FileQR = Eigen::SparseQR<Eigen::SparseMatrix<double>, Eigen::COLAMDOrdering<int>>;
