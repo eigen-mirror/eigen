@@ -14,7 +14,7 @@
 
 #include "src/Core/util/DisableStupidWarnings.h"
 
-#include "SuiteSparseQR.hpp"
+#include <SuiteSparseQR.hpp>
 
 /** \ingroup Support_modules
  * \defgroup SPQRSupport_Module SuiteSparseQR module
