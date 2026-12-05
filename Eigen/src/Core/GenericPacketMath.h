@@ -1667,7 +1667,7 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool predux_all(const Packet& a) {
  ***************************************************************************/
 
 template <typename Packet>
-EIGEN_DEVICE_FUNC inline Packet pmadd(const Packet& a, const Packet& b, const Packet& c);
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet pmadd(const Packet& a, const Packet& b, const Packet& c);
 
 // pmadd<Packet> does not round a*b to the packet's scalar type before adding c.
 // Neither an architecture-wide FMA flag nor a custom pmadd overload proves this property.
@@ -1758,7 +1758,7 @@ struct pmadd_impl<Scalar, std::enable_if_t<is_scalar<Scalar>::value && NumTraits
 // zero also depends on the order in which the backend sums the partial products.
 /** \internal \returns a * b + c (coeff-wise) */
 template <typename Packet>
-EIGEN_DEVICE_FUNC inline Packet pmadd(const Packet& a, const Packet& b, const Packet& c) {
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet pmadd(const Packet& a, const Packet& b, const Packet& c) {
   return pmadd_impl<Packet>::pmadd(a, b, c);
 }
 

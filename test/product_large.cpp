@@ -426,10 +426,29 @@ void product_overlapping_columns() {
   VERIFY(blocking.kc() > 0 && blocking.mc() <= NumTraits<Index>::highest() / blocking.kc());
 }
 
+template <typename Scalar>
+void gemm_padded_scaled_product() {
+  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+  const Index rows = 67, cols = 19, depth = 35;
+  Mat a = Mat::Random(rows + 2, depth), b = Mat::Random(depth + 3, cols);
+  Mat storage = Mat::Constant(rows + 1, cols, Scalar(7));
+  auto dst = storage.topRows(rows);
+  const auto lhs = a.topRows(rows);
+  const auto rhs = b.topRows(depth);
+  const Mat expected = lhs.lazyProduct(rhs);
+  dst.setConstant(NumTraits<Scalar>::quiet_NaN());
+  dst.noalias() = lhs * rhs;
+  VERIFY_IS_APPROX(dst, expected);
+  dst.noalias() += Scalar(2) * lhs * rhs;
+  VERIFY_IS_APPROX(dst, Scalar(3) * expected);
+  VERIFY_IS_EQUAL(storage.bottomRows(1), Mat::Constant(1, cols, Scalar(7)));
+}
+
 EIGEN_DECLARE_TEST(product_large) {
 #if (defined(EIGEN_VECTORIZE_ALTIVEC) || defined(EIGEN_VECTORIZE_VSX)) && defined(__unix__)
   CALL_SUBTEST_11(gemv_bfloat16_strided_tail<0>());
 #endif
+  CALL_SUBTEST_2(gemm_padded_scaled_product<double>());
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(product(
         MatrixXf(internal::random<int>(1, EIGEN_TEST_MAX_SIZE), internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));

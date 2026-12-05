@@ -72,7 +72,7 @@ struct conj_if<false> {
     return x;
   }
   template <typename T>
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const T& pconj(const T& x) const {
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE const T& pconj(const T& x) const {
     return x;
   }
 };
@@ -121,7 +121,8 @@ struct conj_helper<LhsScalar, RhsScalar, true, true> {
 template <typename Packet, bool ConjLhs, bool ConjRhs>
 struct conj_helper<Packet, Packet, ConjLhs, ConjRhs> {
   using ResultType = Packet;
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet pmadd(const Packet& x, const Packet& y, const Packet& c) const {
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet pmadd(const Packet& x, const Packet& y, const Packet& c) const {
+    EIGEN_IF_CONSTEXPR (!ConjLhs && !ConjRhs) return Eigen::internal::pmadd(x, y, c);
     return Eigen::internal::pmadd(conj_if<ConjLhs>().pconj(x), conj_if<ConjRhs>().pconj(y), c);
   }
 
@@ -129,7 +130,8 @@ struct conj_helper<Packet, Packet, ConjLhs, ConjRhs> {
     return Eigen::internal::pmsub(conj_if<ConjLhs>().pconj(x), conj_if<ConjRhs>().pconj(y), c);
   }
 
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet pmul(const Packet& x, const Packet& y) const {
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet pmul(const Packet& x, const Packet& y) const {
+    EIGEN_IF_CONSTEXPR (!ConjLhs && !ConjRhs) return Eigen::internal::pmul(x, y);
     return Eigen::internal::pmul(conj_if<ConjLhs>().pconj(x), conj_if<ConjRhs>().pconj(y));
   }
 };

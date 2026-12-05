@@ -27,7 +27,7 @@ struct gebp_traits<float, float, false, false, Architecture::RVV10, GEBPPacketFu
   using RhsPacketx4 = QuadPacket<float>;
   EIGEN_STRONG_INLINE void loadRhs(const RhsScalar* b, RhsPacket& dest) const { dest = pset1<RhsPacket>(*b); }
   EIGEN_STRONG_INLINE void loadRhs(const RhsScalar* b, RhsPacketx4& dest) const {
-    pbroadcast4(b, dest.B_0, dest.B1, dest.B2, dest.B3);
+    pbroadcast4(b, dest[0], dest[1], dest[2], dest[3]);
   }
 
   EIGEN_STRONG_INLINE void updateRhs(const RhsScalar* b, RhsPacket& dest) const { loadRhs(b, dest); }
@@ -36,8 +36,7 @@ struct gebp_traits<float, float, false, false, Architecture::RVV10, GEBPPacketFu
 
   EIGEN_STRONG_INLINE void loadRhsQuad(const RhsScalar* b, RhsPacket& dest) const { dest = ploadquad<RhsPacket>(b); }
 
-  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacket& b, AccPacket& c, RhsPacket& /*tmp*/,
-                                const FixedInt<0>&) const {
+  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacket& b, AccPacket& c, const FixedInt<0>&) const {
 #if EIGEN_RISCV64_DEFAULT_LMUL == 1
     c = __riscv_vfmadd_vf_f32m1(a, b, c, unpacket_traits<AccPacket>::size);
 #elif EIGEN_RISCV64_DEFAULT_LMUL == 2
@@ -48,27 +47,24 @@ struct gebp_traits<float, float, false, false, Architecture::RVV10, GEBPPacketFu
   }
 
 #if EIGEN_RISCV64_DEFAULT_LMUL >= 2
-  EIGEN_STRONG_INLINE void madd(const Packet1Xf& a, const RhsPacket& b, Packet1Xf& c, RhsPacket& /*tmp*/,
-                                const FixedInt<0>&) const {
+  EIGEN_STRONG_INLINE void madd(const Packet1Xf& a, const RhsPacket& b, Packet1Xf& c, const FixedInt<0>&) const {
     c = __riscv_vfmadd_vf_f32m1(a, b, c, unpacket_traits<Packet1Xf>::size);
   }
 #endif
 #if EIGEN_RISCV64_DEFAULT_LMUL == 4
-  EIGEN_STRONG_INLINE void madd(const Packet2Xf& a, const RhsPacket& b, Packet2Xf& c, RhsPacket& /*tmp*/,
-                                const FixedInt<0>&) const {
+  EIGEN_STRONG_INLINE void madd(const Packet2Xf& a, const RhsPacket& b, Packet2Xf& c, const FixedInt<0>&) const {
     c = __riscv_vfmadd_vf_f32m2(a, b, c, unpacket_traits<Packet2Xf>::size);
   }
 #endif
 
   template <typename LaneIdType>
-  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacketx4& b, AccPacket& c, RhsPacket& /*tmp*/,
-                                const LaneIdType& lane) const {
+  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacketx4& b, AccPacket& c, const LaneIdType&) const {
 #if EIGEN_RISCV64_DEFAULT_LMUL == 1
-    c = __riscv_vfmadd_vf_f32m1(a, b.get(lane), c, unpacket_traits<AccPacket>::size);
+    c = __riscv_vfmadd_vf_f32m1(a, std::get<LaneIdType::value>(b), c, unpacket_traits<AccPacket>::size);
 #elif EIGEN_RISCV64_DEFAULT_LMUL == 2
-    c = __riscv_vfmadd_vf_f32m2(a, b.get(lane), c, unpacket_traits<AccPacket>::size);
+    c = __riscv_vfmadd_vf_f32m2(a, std::get<LaneIdType::value>(b), c, unpacket_traits<AccPacket>::size);
 #elif EIGEN_RISCV64_DEFAULT_LMUL == 4
-    c = __riscv_vfmadd_vf_f32m4(a, b.get(lane), c, unpacket_traits<AccPacket>::size);
+    c = __riscv_vfmadd_vf_f32m4(a, std::get<LaneIdType::value>(b), c, unpacket_traits<AccPacket>::size);
 #endif
   }
 };
@@ -80,7 +76,7 @@ struct gebp_traits<double, double, false, false, Architecture::RVV10, GEBPPacket
   using RhsPacketx4 = QuadPacket<double>;
   EIGEN_STRONG_INLINE void loadRhs(const RhsScalar* b, RhsPacket& dest) const { dest = pset1<RhsPacket>(*b); }
   EIGEN_STRONG_INLINE void loadRhs(const RhsScalar* b, RhsPacketx4& dest) const {
-    pbroadcast4(b, dest.B_0, dest.B1, dest.B2, dest.B3);
+    pbroadcast4(b, dest[0], dest[1], dest[2], dest[3]);
   }
 
   EIGEN_STRONG_INLINE void updateRhs(const RhsScalar* b, RhsPacket& dest) const { loadRhs(b, dest); }
@@ -89,8 +85,7 @@ struct gebp_traits<double, double, false, false, Architecture::RVV10, GEBPPacket
 
   EIGEN_STRONG_INLINE void loadRhsQuad(const RhsScalar* b, RhsPacket& dest) const { dest = ploadquad<RhsPacket>(b); }
 
-  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacket& b, AccPacket& c, RhsPacket& /*tmp*/,
-                                const FixedInt<0>&) const {
+  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacket& b, AccPacket& c, const FixedInt<0>&) const {
 #if EIGEN_RISCV64_DEFAULT_LMUL == 1
     c = __riscv_vfmadd_vf_f64m1(a, b, c, unpacket_traits<AccPacket>::size);
 #elif EIGEN_RISCV64_DEFAULT_LMUL == 2
@@ -101,27 +96,24 @@ struct gebp_traits<double, double, false, false, Architecture::RVV10, GEBPPacket
   }
 
 #if EIGEN_RISCV64_DEFAULT_LMUL >= 2
-  EIGEN_STRONG_INLINE void madd(const Packet1Xd& a, const RhsPacket& b, Packet1Xd& c, RhsPacket& /*tmp*/,
-                                const FixedInt<0>&) const {
+  EIGEN_STRONG_INLINE void madd(const Packet1Xd& a, const RhsPacket& b, Packet1Xd& c, const FixedInt<0>&) const {
     c = __riscv_vfmadd_vf_f64m1(a, b, c, unpacket_traits<Packet1Xd>::size);
   }
 #endif
 #if EIGEN_RISCV64_DEFAULT_LMUL == 4
-  EIGEN_STRONG_INLINE void madd(const Packet2Xd& a, const RhsPacket& b, Packet2Xd& c, RhsPacket& /*tmp*/,
-                                const FixedInt<0>&) const {
+  EIGEN_STRONG_INLINE void madd(const Packet2Xd& a, const RhsPacket& b, Packet2Xd& c, const FixedInt<0>&) const {
     c = __riscv_vfmadd_vf_f64m2(a, b, c, unpacket_traits<Packet2Xd>::size);
   }
 #endif
 
   template <typename LaneIdType>
-  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacketx4& b, AccPacket& c, RhsPacket& /*tmp*/,
-                                const LaneIdType& lane) const {
+  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacketx4& b, AccPacket& c, const LaneIdType&) const {
 #if EIGEN_RISCV64_DEFAULT_LMUL == 1
-    c = __riscv_vfmadd_vf_f64m1(a, b.get(lane), c, unpacket_traits<AccPacket>::size);
+    c = __riscv_vfmadd_vf_f64m1(a, std::get<LaneIdType::value>(b), c, unpacket_traits<AccPacket>::size);
 #elif EIGEN_RISCV64_DEFAULT_LMUL == 2
-    c = __riscv_vfmadd_vf_f64m2(a, b.get(lane), c, unpacket_traits<AccPacket>::size);
+    c = __riscv_vfmadd_vf_f64m2(a, std::get<LaneIdType::value>(b), c, unpacket_traits<AccPacket>::size);
 #elif EIGEN_RISCV64_DEFAULT_LMUL == 4
-    c = __riscv_vfmadd_vf_f64m4(a, b.get(lane), c, unpacket_traits<AccPacket>::size);
+    c = __riscv_vfmadd_vf_f64m4(a, std::get<LaneIdType::value>(b), c, unpacket_traits<AccPacket>::size);
 #endif
   }
 };
@@ -138,7 +130,7 @@ struct gebp_traits<half, half, false, false, Architecture::RVV10>
 
   EIGEN_STRONG_INLINE void loadRhs(const RhsScalar* b, RhsPacket& dest) const { dest = pset1<RhsPacket>(*b); }
   EIGEN_STRONG_INLINE void loadRhs(const RhsScalar* b, RhsPacketx4& dest) const {
-    pbroadcast4(b, dest.B_0, dest.B1, dest.B2, dest.B3);
+    pbroadcast4(b, dest[0], dest[1], dest[2], dest[3]);
   }
 
   EIGEN_STRONG_INLINE void updateRhs(const RhsScalar* b, RhsPacket& dest) const { loadRhs(b, dest); }
@@ -147,8 +139,7 @@ struct gebp_traits<half, half, false, false, Architecture::RVV10>
 
   EIGEN_STRONG_INLINE void loadRhsQuad(const RhsScalar* b, RhsPacket& dest) const { dest = pload<RhsPacket>(b); }
 
-  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacket& b, AccPacket& c, RhsPacket& /*tmp*/,
-                                const FixedInt<0>&) const {
+  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacket& b, AccPacket& c, const FixedInt<0>&) const {
 #if EIGEN_RISCV64_DEFAULT_LMUL == 1
     c = __riscv_vfmadd_vf_f16m1(a, numext::bit_cast<_Float16>(b), c, unpacket_traits<AccPacket>::size);
 #else
@@ -157,19 +148,19 @@ struct gebp_traits<half, half, false, false, Architecture::RVV10>
   }
 
 #if EIGEN_RISCV64_DEFAULT_LMUL >= 2
-  EIGEN_STRONG_INLINE void madd(const Packet1Xh& a, const RhsPacket& b, Packet1Xh& c, RhsPacket& /*tmp*/,
-                                const FixedInt<0>&) const {
+  EIGEN_STRONG_INLINE void madd(const Packet1Xh& a, const RhsPacket& b, Packet1Xh& c, const FixedInt<0>&) const {
     c = __riscv_vfmadd_vf_f16m1(a, numext::bit_cast<_Float16>(b), c, unpacket_traits<Packet1Xh>::size);
   }
 #endif
 
   template <typename LaneIdType>
-  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacketx4& b, AccPacket& c, RhsPacket& /*tmp*/,
-                                const LaneIdType& lane) const {
+  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacketx4& b, AccPacket& c, const LaneIdType&) const {
 #if EIGEN_RISCV64_DEFAULT_LMUL == 1
-    c = __riscv_vfmadd_vf_f16m1(a, numext::bit_cast<_Float16>(b.get(lane)), c, unpacket_traits<AccPacket>::size);
+    c = __riscv_vfmadd_vf_f16m1(a, numext::bit_cast<_Float16>(std::get<LaneIdType::value>(b)), c,
+                                unpacket_traits<AccPacket>::size);
 #else
-    c = __riscv_vfmadd_vf_f16m2(a, numext::bit_cast<_Float16>(b.get(lane)), c, unpacket_traits<AccPacket>::size);
+    c = __riscv_vfmadd_vf_f16m2(a, numext::bit_cast<_Float16>(std::get<LaneIdType::value>(b)), c,
+                                unpacket_traits<AccPacket>::size);
 #endif
   }
 };
@@ -188,7 +179,7 @@ struct gebp_traits<bfloat16, bfloat16, false, false, Architecture::RVV10>
 
   EIGEN_STRONG_INLINE void loadRhs(const RhsScalar* b, RhsPacket& dest) const { dest = pset1<RhsPacket>(*b); }
   EIGEN_STRONG_INLINE void loadRhs(const RhsScalar* b, RhsPacketx4& dest) const {
-    pbroadcast4(b, dest.B_0, dest.B1, dest.B2, dest.B3);
+    pbroadcast4(b, dest[0], dest[1], dest[2], dest[3]);
   }
 
   EIGEN_STRONG_INLINE void updateRhs(const RhsScalar* b, RhsPacket& dest) const { loadRhs(b, dest); }
@@ -197,8 +188,7 @@ struct gebp_traits<bfloat16, bfloat16, false, false, Architecture::RVV10>
 
   EIGEN_STRONG_INLINE void loadRhsQuad(const RhsScalar* b, RhsPacket& dest) const { dest = pload<RhsPacket>(b); }
 
-  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacket& b, AccPacket& c, RhsPacket& /*tmp*/,
-                                const FixedInt<0>&) const {
+  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacket& b, AccPacket& c, const FixedInt<0>&) const {
 #if EIGEN_RISCV64_DEFAULT_LMUL == 1
     c = F32ToBf16(
         __riscv_vfwmaccbf16_vf_f32m2(Bf16ToF32(c), numext::bit_cast<__bf16>(b), a, unpacket_traits<AccPacket>::size));
@@ -209,22 +199,20 @@ struct gebp_traits<bfloat16, bfloat16, false, false, Architecture::RVV10>
   }
 
 #if EIGEN_RISCV64_DEFAULT_LMUL >= 2
-  EIGEN_STRONG_INLINE void madd(const Packet1Xbf& a, const RhsPacket& b, Packet1Xbf& c, RhsPacket& /*tmp*/,
-                                const FixedInt<0>&) const {
+  EIGEN_STRONG_INLINE void madd(const Packet1Xbf& a, const RhsPacket& b, Packet1Xbf& c, const FixedInt<0>&) const {
     c = F32ToBf16(
         __riscv_vfwmaccbf16_vf_f32m2(Bf16ToF32(c), numext::bit_cast<__bf16>(b), a, unpacket_traits<Packet1Xbf>::size));
   }
 #endif
 
   template <typename LaneIdType>
-  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacketx4& b, AccPacket& c, RhsPacket& /*tmp*/,
-                                const LaneIdType& lane) const {
+  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacketx4& b, AccPacket& c, const LaneIdType&) const {
 #if EIGEN_RISCV64_DEFAULT_LMUL == 1
-    c = F32ToBf16(__riscv_vfwmaccbf16_vf_f32m2(Bf16ToF32(c), numext::bit_cast<__bf16>(b.get(lane)), a,
-                                               unpacket_traits<AccPacket>::size));
+    c = F32ToBf16(__riscv_vfwmaccbf16_vf_f32m2(Bf16ToF32(c), numext::bit_cast<__bf16>(std::get<LaneIdType::value>(b)),
+                                               a, unpacket_traits<AccPacket>::size));
 #else
-    c = F32ToBf16(__riscv_vfwmaccbf16_vf_f32m4(Bf16ToF32(c), numext::bit_cast<__bf16>(b.get(lane)), a,
-                                               unpacket_traits<AccPacket>::size));
+    c = F32ToBf16(__riscv_vfwmaccbf16_vf_f32m4(Bf16ToF32(c), numext::bit_cast<__bf16>(std::get<LaneIdType::value>(b)),
+                                               a, unpacket_traits<AccPacket>::size));
 #endif
   }
 };
@@ -306,10 +294,10 @@ struct gebp_traits<std::complex<RealScalar>, std::complex<RealScalar>, ConjLhs_,
   }
 
   EIGEN_STRONG_INLINE void loadRhs(const RhsScalar* b, RhsPacketx4& dest) const {
-    loadRhs(b, dest.B_0);
-    loadRhs(b + 1, dest.B1);
-    loadRhs(b + 2, dest.B2);
-    loadRhs(b + 3, dest.B3);
+    loadRhs(b, dest[0]);
+    loadRhs(b + 1, dest[1]);
+    loadRhs(b + 2, dest[2]);
+    loadRhs(b + 3, dest[3]);
   }
 
   // Scalar path
@@ -366,26 +354,23 @@ struct gebp_traits<std::complex<RealScalar>, std::complex<RealScalar>, ConjLhs_,
   }
 #endif
 
-  template <typename LhsPacketType, typename RhsPacketType, typename ResPacketType, typename TmpType,
-            typename LaneIdType>
+  template <typename LhsPacketType, typename RhsPacketType, typename ResPacketType, typename LaneIdType>
   EIGEN_STRONG_INLINE std::enable_if_t<!is_same<RhsPacketType, RhsPacketx4>::value> madd(const LhsPacketType& a,
                                                                                          const RhsPacketType& b,
                                                                                          DoublePacket<ResPacketType>& c,
-                                                                                         TmpType& /*tmp*/,
                                                                                          const LaneIdType&) const {
     c.first = pmadd_scalar(a, b.first, c.first);
     c.second = pmadd_scalar(a, b.second, c.second);
   }
 
   template <typename LhsPacketType, typename AccPacketType, typename LaneIdType>
-  EIGEN_STRONG_INLINE void madd(const LhsPacketType& a, const RhsPacketx4& b, AccPacketType& c, RhsPacket& tmp,
+  EIGEN_STRONG_INLINE void madd(const LhsPacketType& a, const RhsPacketx4& b, AccPacketType& c,
                                 const LaneIdType& lane) const {
-    madd(a, b.get(lane), c, tmp, lane);
+    madd(a, std::get<LaneIdType::value>(b), c, lane);
   }
 
   template <typename LaneIdType>
-  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacket& b, ResPacket& c, RhsPacket& /*tmp*/,
-                                const LaneIdType&) const {
+  EIGEN_STRONG_INLINE void madd(const LhsPacket& a, const RhsPacket& b, ResPacket& c, const LaneIdType&) const {
     c = cj.pmadd(a, b, c);
   }
 
@@ -471,7 +456,7 @@ class gebp_traits<RealScalar, std::complex<RealScalar>, false, ConjRhs_, Archite
   }
 
   EIGEN_STRONG_INLINE void loadRhs(const RhsScalar* b, RhsPacketx4& dest) const {
-    pbroadcast4(b, dest.B_0, dest.B1, dest.B2, dest.B3);
+    pbroadcast4(b, dest[0], dest[1], dest[2], dest[3]);
   }
 
   template <typename RhsPacketType>
@@ -491,9 +476,9 @@ class gebp_traits<RealScalar, std::complex<RealScalar>, false, ConjRhs_, Archite
   }
 
   template <typename LhsPacketType, typename RhsPacketType, typename AccPacketType, typename LaneIdType>
-  EIGEN_STRONG_INLINE void madd(const LhsPacketType& a, const RhsPacketType& b, AccPacketType& c, RhsPacketType& tmp,
+  EIGEN_STRONG_INLINE void madd(const LhsPacketType& a, const RhsPacketType& b, AccPacketType& c,
                                 const LaneIdType&) const {
-    madd_impl(a, b, c, tmp, std::conditional_t<Vectorizable, std::true_type, std::false_type>());
+    madd_impl(a, b, c, std::conditional_t<Vectorizable, std::true_type, std::false_type>());
   }
 
   EIGEN_STRONG_INLINE Packet1Xcf pmadd_scalar(const Packet1Xf& a, std::complex<float> b, const Packet1Xcf& c) const {
@@ -532,20 +517,19 @@ class gebp_traits<RealScalar, std::complex<RealScalar>, false, ConjRhs_, Archite
 
   template <typename LhsPacketType, typename RhsPacketType, typename AccPacketType>
   EIGEN_STRONG_INLINE void madd_impl(const LhsPacketType& a, const RhsPacketType& b, AccPacketType& c,
-                                     RhsPacketType& tmp, const std::true_type&) const {
-    EIGEN_UNUSED_VARIABLE(tmp);
+                                     const std::true_type&) const {
     c = pmadd_scalar(a, b, c);
   }
 
-  EIGEN_STRONG_INLINE void madd_impl(const LhsScalar& a, const RhsScalar& b, ResScalar& c, RhsScalar& /*tmp*/,
+  EIGEN_STRONG_INLINE void madd_impl(const LhsScalar& a, const RhsScalar& b, ResScalar& c,
                                      const std::false_type&) const {
     c += a * b;
   }
 
   template <typename LhsPacketType, typename AccPacketType, typename LaneIdType>
-  EIGEN_STRONG_INLINE void madd(const LhsPacketType& a, const RhsPacketx4& b, AccPacketType& c, RhsPacket& tmp,
+  EIGEN_STRONG_INLINE void madd(const LhsPacketType& a, const RhsPacketx4& b, AccPacketType& c,
                                 const LaneIdType& lane) const {
-    madd(a, b.get(lane), c, tmp, lane);
+    madd(a, std::get<LaneIdType::value>(b), c, lane);
   }
 
   template <typename ResPacketType, typename AccPacketType>
@@ -600,7 +584,7 @@ class gebp_traits<std::complex<RealScalar>, RealScalar, ConjLhs_, false, Archite
   }
 
   EIGEN_STRONG_INLINE void loadRhs(const RhsScalar* b, RhsPacketx4& dest) const {
-    pbroadcast4(b, dest.B_0, dest.B1, dest.B2, dest.B3);
+    pbroadcast4(b, dest[0], dest[1], dest[2], dest[3]);
   }
 
   template <typename RhsPacketType>
@@ -634,9 +618,9 @@ class gebp_traits<std::complex<RealScalar>, RealScalar, ConjLhs_, false, Archite
   }
 
   template <typename LhsPacketType, typename RhsPacketType, typename AccPacketType, typename LaneIdType>
-  EIGEN_STRONG_INLINE void madd(const LhsPacketType& a, const RhsPacketType& b, AccPacketType& c, RhsPacketType& tmp,
+  EIGEN_STRONG_INLINE void madd(const LhsPacketType& a, const RhsPacketType& b, AccPacketType& c,
                                 const LaneIdType&) const {
-    madd_impl(a, b, c, tmp, std::conditional_t<Vectorizable, std::true_type, std::false_type>());
+    madd_impl(a, b, c, std::conditional_t<Vectorizable, std::true_type, std::false_type>());
   }
 
   EIGEN_STRONG_INLINE Packet1Xcf pmadd_scalar(const Packet1Xcf& a, float b, const Packet1Xcf& c) const {
@@ -669,20 +653,19 @@ class gebp_traits<std::complex<RealScalar>, RealScalar, ConjLhs_, false, Archite
 
   template <typename LhsPacketType, typename RhsPacketType, typename AccPacketType>
   EIGEN_STRONG_INLINE void madd_impl(const LhsPacketType& a, const RhsPacketType& b, AccPacketType& c,
-                                     RhsPacketType& tmp, const std::true_type&) const {
-    EIGEN_UNUSED_VARIABLE(tmp);
+                                     const std::true_type&) const {
     c = pmadd_scalar(a, b, c);
   }
 
-  EIGEN_STRONG_INLINE void madd_impl(const LhsScalar& a, const RhsScalar& b, ResScalar& c, RhsScalar& /*tmp*/,
+  EIGEN_STRONG_INLINE void madd_impl(const LhsScalar& a, const RhsScalar& b, ResScalar& c,
                                      const std::false_type&) const {
     c += a * b;
   }
 
   template <typename LhsPacketType, typename AccPacketType, typename LaneIdType>
-  EIGEN_STRONG_INLINE void madd(const LhsPacketType& a, const RhsPacketx4& b, AccPacketType& c, RhsPacket& tmp,
+  EIGEN_STRONG_INLINE void madd(const LhsPacketType& a, const RhsPacketx4& b, AccPacketType& c,
                                 const LaneIdType& lane) const {
-    madd(a, b.get(lane), c, tmp, lane);
+    madd(a, std::get<LaneIdType::value>(b), c, lane);
   }
 
   template <typename ResPacketType, typename AccPacketType>

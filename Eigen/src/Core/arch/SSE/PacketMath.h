@@ -100,26 +100,26 @@ struct shuffle_mask {
 
 #define vec4ui_swizzle2(a, b, p, q, r, s) Packet4i(vec4i_swizzle2(a, b, p, q, r, s))
 
-EIGEN_STRONG_INLINE Packet4f vec4f_movelh(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f vec4f_movelh(const Packet4f& a, const Packet4f& b) {
   return Packet4f(_mm_movelh_ps(a, b));
 }
-EIGEN_STRONG_INLINE Packet4f vec4f_movehl(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f vec4f_movehl(const Packet4f& a, const Packet4f& b) {
   return Packet4f(_mm_movehl_ps(a, b));
 }
-EIGEN_STRONG_INLINE Packet4f vec4f_unpacklo(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f vec4f_unpacklo(const Packet4f& a, const Packet4f& b) {
   return Packet4f(_mm_unpacklo_ps(a, b));
 }
-EIGEN_STRONG_INLINE Packet4f vec4f_unpackhi(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f vec4f_unpackhi(const Packet4f& a, const Packet4f& b) {
   return Packet4f(_mm_unpackhi_ps(a, b));
 }
 #define vec4f_duplane(a, p) vec4f_swizzle2(a, a, p, p, p, p)
 
 #define vec2d_swizzle2(a, b, mask) Packet2d(_mm_shuffle_pd(a, b, mask))
 
-EIGEN_STRONG_INLINE Packet2d vec2d_unpacklo(const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d vec2d_unpacklo(const Packet2d& a, const Packet2d& b) {
   return Packet2d(_mm_unpacklo_pd(a, b));
 }
-EIGEN_STRONG_INLINE Packet2d vec2d_unpackhi(const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d vec2d_unpackhi(const Packet2d& a, const Packet2d& b) {
   return Packet2d(_mm_unpackhi_pd(a, b));
 }
 #define vec2d_duplane(a, p) vec2d_swizzle2(a, a, (p << 1) | p)
@@ -380,27 +380,27 @@ struct scalar_div_cost<double, true> : std::integral_constant<int, 8> {};
 #endif
 
 template <>
-EIGEN_STRONG_INLINE Packet4f pset1<Packet4f>(const float& from) {
+EIGEN_ALWAYS_INLINE Packet4f pset1<Packet4f>(const float& from) {
   return _mm_set_ps1(from);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pset1<Packet2d>(const double& from) {
+EIGEN_ALWAYS_INLINE Packet2d pset1<Packet2d>(const double& from) {
   return _mm_set1_pd(from);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2l pset1<Packet2l>(const int64_t& from) {
+EIGEN_ALWAYS_INLINE Packet2l pset1<Packet2l>(const int64_t& from) {
   return _mm_set1_epi64x(from);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4i pset1<Packet4i>(const int& from) {
+EIGEN_ALWAYS_INLINE Packet4i pset1<Packet4i>(const int& from) {
   return _mm_set1_epi32(from);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4ui pset1<Packet4ui>(const uint32_t& from) {
+EIGEN_ALWAYS_INLINE Packet4ui pset1<Packet4ui>(const uint32_t& from) {
   return _mm_set1_epi32(numext::bit_cast<int32_t>(from));
 }
 template <>
-EIGEN_STRONG_INLINE Packet16b pset1<Packet16b>(const bool& from) {
+EIGEN_ALWAYS_INLINE Packet16b pset1<Packet16b>(const bool& from) {
   return _mm_set1_epi8(static_cast<char>(from));
 }
 
@@ -409,7 +409,7 @@ EIGEN_STRONG_INLINE Packet4f pset1frombits<Packet4f>(unsigned int from) {
   return _mm_castsi128_ps(pset1<Packet4i>(from));
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pset1frombits<Packet2d>(uint64_t from) {
+EIGEN_ALWAYS_INLINE Packet2d pset1frombits<Packet2d>(uint64_t from) {
   return _mm_castsi128_pd(_mm_set1_epi64x(from));
 }
 
@@ -420,15 +420,15 @@ EIGEN_STRONG_INLINE Packet4f peven_mask(const Packet4f& /*a*/) {
   return r;
 }
 template <>
-EIGEN_STRONG_INLINE Packet2l peven_mask(const Packet2l& /*a*/) {
+EIGEN_ALWAYS_INLINE Packet2l peven_mask(const Packet2l& /*a*/) {
   return _mm_set_epi32(0, 0, -1, -1);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4i peven_mask(const Packet4i& /*a*/) {
+EIGEN_ALWAYS_INLINE Packet4i peven_mask(const Packet4i& /*a*/) {
   return _mm_set_epi32(0, -1, 0, -1);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4ui peven_mask(const Packet4ui& /*a*/) {
+EIGEN_ALWAYS_INLINE Packet4ui peven_mask(const Packet4ui& /*a*/) {
   return _mm_set_epi32(0, -1, 0, -1);
 }
 template <>
@@ -439,23 +439,23 @@ EIGEN_STRONG_INLINE Packet2d peven_mask(const Packet2d& /*a*/) {
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f pzero(const Packet4f& /*a*/) {
+EIGEN_ALWAYS_INLINE Packet4f pzero(const Packet4f& /*a*/) {
   return _mm_setzero_ps();
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pzero(const Packet2d& /*a*/) {
+EIGEN_ALWAYS_INLINE Packet2d pzero(const Packet2d& /*a*/) {
   return _mm_setzero_pd();
 }
 template <>
-EIGEN_STRONG_INLINE Packet2l pzero(const Packet2l& /*a*/) {
+EIGEN_ALWAYS_INLINE Packet2l pzero(const Packet2l& /*a*/) {
   return _mm_setzero_si128();
 }
 template <>
-EIGEN_STRONG_INLINE Packet4i pzero(const Packet4i& /*a*/) {
+EIGEN_ALWAYS_INLINE Packet4i pzero(const Packet4i& /*a*/) {
   return _mm_setzero_si128();
 }
 template <>
-EIGEN_STRONG_INLINE Packet4ui pzero(const Packet4ui& /*a*/) {
+EIGEN_ALWAYS_INLINE Packet4ui pzero(const Packet4ui& /*a*/) {
   return _mm_setzero_si128();
 }
 
@@ -493,69 +493,69 @@ EIGEN_STRONG_INLINE Packet4ui plset<Packet4ui>(const uint32_t& a) {
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f padd<Packet4f>(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f padd<Packet4f>(const Packet4f& a, const Packet4f& b) {
   return _mm_add_ps(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d padd<Packet2d>(const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d padd<Packet2d>(const Packet2d& a, const Packet2d& b) {
   return _mm_add_pd(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2l padd<Packet2l>(const Packet2l& a, const Packet2l& b) {
+EIGEN_ALWAYS_INLINE Packet2l padd<Packet2l>(const Packet2l& a, const Packet2l& b) {
   return _mm_add_epi64(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4i padd<Packet4i>(const Packet4i& a, const Packet4i& b) {
+EIGEN_ALWAYS_INLINE Packet4i padd<Packet4i>(const Packet4i& a, const Packet4i& b) {
   return _mm_add_epi32(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4ui padd<Packet4ui>(const Packet4ui& a, const Packet4ui& b) {
+EIGEN_ALWAYS_INLINE Packet4ui padd<Packet4ui>(const Packet4ui& a, const Packet4ui& b) {
   return _mm_add_epi32(a, b);
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet16b padd<Packet16b>(const Packet16b& a, const Packet16b& b) {
+EIGEN_ALWAYS_INLINE Packet16b padd<Packet16b>(const Packet16b& a, const Packet16b& b) {
   return _mm_or_si128(a, b);
 }
 
 template <typename Packet>
 EIGEN_STRONG_INLINE Packet padds(const Packet& a, const Packet& b);
 template <>
-EIGEN_STRONG_INLINE Packet4f padds<Packet4f>(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f padds<Packet4f>(const Packet4f& a, const Packet4f& b) {
   return _mm_add_ss(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d padds<Packet2d>(const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d padds<Packet2d>(const Packet2d& a, const Packet2d& b) {
   return _mm_add_sd(a, b);
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f psub<Packet4f>(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f psub<Packet4f>(const Packet4f& a, const Packet4f& b) {
   return _mm_sub_ps(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d psub<Packet2d>(const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d psub<Packet2d>(const Packet2d& a, const Packet2d& b) {
   return _mm_sub_pd(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2l psub<Packet2l>(const Packet2l& a, const Packet2l& b) {
+EIGEN_ALWAYS_INLINE Packet2l psub<Packet2l>(const Packet2l& a, const Packet2l& b) {
   return _mm_sub_epi64(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4i psub<Packet4i>(const Packet4i& a, const Packet4i& b) {
+EIGEN_ALWAYS_INLINE Packet4i psub<Packet4i>(const Packet4i& a, const Packet4i& b) {
   return _mm_sub_epi32(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4ui psub<Packet4ui>(const Packet4ui& a, const Packet4ui& b) {
+EIGEN_ALWAYS_INLINE Packet4ui psub<Packet4ui>(const Packet4ui& a, const Packet4ui& b) {
   return _mm_sub_epi32(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet16b psub<Packet16b>(const Packet16b& a, const Packet16b& b) {
+EIGEN_ALWAYS_INLINE Packet16b psub<Packet16b>(const Packet16b& a, const Packet16b& b) {
   return _mm_xor_si128(a, b);
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f pxor<Packet4f>(const Packet4f& a, const Packet4f& b);
+EIGEN_ALWAYS_INLINE Packet4f pxor<Packet4f>(const Packet4f& a, const Packet4f& b);
 template <>
 EIGEN_STRONG_INLINE Packet4f paddsub<Packet4f>(const Packet4f& a, const Packet4f& b) {
 #ifdef EIGEN_VECTORIZE_SSE3
@@ -567,7 +567,7 @@ EIGEN_STRONG_INLINE Packet4f paddsub<Packet4f>(const Packet4f& a, const Packet4f
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet2d pxor<Packet2d>(const Packet2d&, const Packet2d&);
+EIGEN_ALWAYS_INLINE Packet2d pxor<Packet2d>(const Packet2d&, const Packet2d&);
 template <>
 EIGEN_STRONG_INLINE Packet2d paddsub<Packet2d>(const Packet2d& a, const Packet2d& b) {
 #ifdef EIGEN_VECTORIZE_SSE3
@@ -579,12 +579,12 @@ EIGEN_STRONG_INLINE Packet2d paddsub<Packet2d>(const Packet2d& a, const Packet2d
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f pnegate(const Packet4f& a) {
+EIGEN_ALWAYS_INLINE Packet4f pnegate(const Packet4f& a) {
   const Packet4f mask = _mm_castsi128_ps(_mm_setr_epi32(SIGN_MASK_I32, SIGN_MASK_I32, SIGN_MASK_I32, SIGN_MASK_I32));
   return _mm_xor_ps(a, mask);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pnegate(const Packet2d& a) {
+EIGEN_ALWAYS_INLINE Packet2d pnegate(const Packet2d& a) {
   const Packet2d mask = _mm_castsi128_pd(_mm_setr_epi32(0x0, SIGN_MASK_I32, 0x0, SIGN_MASK_I32));
   return _mm_xor_pd(a, mask);
 }
@@ -599,11 +599,11 @@ EIGEN_STRONG_INLINE Packet4i pnegate(const Packet4i& a) {
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f pmul<Packet4f>(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f pmul<Packet4f>(const Packet4f& a, const Packet4f& b) {
   return _mm_mul_ps(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pmul<Packet2d>(const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d pmul<Packet2d>(const Packet2d& a, const Packet2d& b) {
   return _mm_mul_pd(a, b);
 }
 template <>
@@ -647,16 +647,16 @@ EIGEN_STRONG_INLINE Packet4ui pmul<Packet4ui>(const Packet4ui& a, const Packet4u
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet16b pmul<Packet16b>(const Packet16b& a, const Packet16b& b) {
+EIGEN_ALWAYS_INLINE Packet16b pmul<Packet16b>(const Packet16b& a, const Packet16b& b) {
   return _mm_and_si128(a, b);
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f pdiv<Packet4f>(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f pdiv<Packet4f>(const Packet4f& a, const Packet4f& b) {
   return _mm_div_ps(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pdiv<Packet2d>(const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d pdiv<Packet2d>(const Packet2d& a, const Packet2d& b) {
   return _mm_div_pd(a, b);
 }
 
@@ -676,89 +676,89 @@ EIGEN_STRONG_INLINE Packet4i pdiv<Packet4i>(const Packet4i& a, const Packet4i& b
 template <>
 struct is_fused_madd<Packet4f> : true_type {};
 template <>
-EIGEN_STRONG_INLINE Packet4f pmadd(const Packet4f& a, const Packet4f& b, const Packet4f& c) {
+EIGEN_ALWAYS_INLINE Packet4f pmadd(const Packet4f& a, const Packet4f& b, const Packet4f& c) {
   return _mm_fmadd_ps(a, b, c);
 }
 template <>
 struct is_fused_madd<Packet2d> : true_type {};
 template <>
-EIGEN_STRONG_INLINE Packet2d pmadd(const Packet2d& a, const Packet2d& b, const Packet2d& c) {
+EIGEN_ALWAYS_INLINE Packet2d pmadd(const Packet2d& a, const Packet2d& b, const Packet2d& c) {
   return _mm_fmadd_pd(a, b, c);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4f pmsub(const Packet4f& a, const Packet4f& b, const Packet4f& c) {
+EIGEN_ALWAYS_INLINE Packet4f pmsub(const Packet4f& a, const Packet4f& b, const Packet4f& c) {
   return _mm_fmsub_ps(a, b, c);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pmsub(const Packet2d& a, const Packet2d& b, const Packet2d& c) {
+EIGEN_ALWAYS_INLINE Packet2d pmsub(const Packet2d& a, const Packet2d& b, const Packet2d& c) {
   return _mm_fmsub_pd(a, b, c);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4f pnmadd(const Packet4f& a, const Packet4f& b, const Packet4f& c) {
+EIGEN_ALWAYS_INLINE Packet4f pnmadd(const Packet4f& a, const Packet4f& b, const Packet4f& c) {
   return _mm_fnmadd_ps(a, b, c);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pnmadd(const Packet2d& a, const Packet2d& b, const Packet2d& c) {
+EIGEN_ALWAYS_INLINE Packet2d pnmadd(const Packet2d& a, const Packet2d& b, const Packet2d& c) {
   return _mm_fnmadd_pd(a, b, c);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4f pnmsub(const Packet4f& a, const Packet4f& b, const Packet4f& c) {
+EIGEN_ALWAYS_INLINE Packet4f pnmsub(const Packet4f& a, const Packet4f& b, const Packet4f& c) {
   return _mm_fnmsub_ps(a, b, c);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pnmsub(const Packet2d& a, const Packet2d& b, const Packet2d& c) {
+EIGEN_ALWAYS_INLINE Packet2d pnmsub(const Packet2d& a, const Packet2d& b, const Packet2d& c) {
   return _mm_fnmsub_pd(a, b, c);
 }
 
 template <typename Packet>
 EIGEN_STRONG_INLINE Packet pmadds(const Packet& a, const Packet& b, const Packet& c);
 template <>
-EIGEN_STRONG_INLINE Packet4f pmadds<Packet4f>(const Packet4f& a, const Packet4f& b, const Packet4f& c) {
+EIGEN_ALWAYS_INLINE Packet4f pmadds<Packet4f>(const Packet4f& a, const Packet4f& b, const Packet4f& c) {
   return _mm_fmadd_ss(a, b, c);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pmadds<Packet2d>(const Packet2d& a, const Packet2d& b, const Packet2d& c) {
+EIGEN_ALWAYS_INLINE Packet2d pmadds<Packet2d>(const Packet2d& a, const Packet2d& b, const Packet2d& c) {
   return _mm_fmadd_sd(a, b, c);
 }
 #endif
 
 #ifdef EIGEN_VECTORIZE_SSE4_1
 template <>
-EIGEN_STRONG_INLINE Packet4f pselect(const Packet4f& mask, const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f pselect(const Packet4f& mask, const Packet4f& a, const Packet4f& b) {
   return _mm_blendv_ps(b, a, mask);
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet2l pselect(const Packet2l& mask, const Packet2l& a, const Packet2l& b) {
+EIGEN_ALWAYS_INLINE Packet2l pselect(const Packet2l& mask, const Packet2l& a, const Packet2l& b) {
   return _mm_castpd_si128(_mm_blendv_pd(_mm_castsi128_pd(b), _mm_castsi128_pd(a), _mm_castsi128_pd(mask)));
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4i pselect(const Packet4i& mask, const Packet4i& a, const Packet4i& b) {
+EIGEN_ALWAYS_INLINE Packet4i pselect(const Packet4i& mask, const Packet4i& a, const Packet4i& b) {
   return _mm_castps_si128(_mm_blendv_ps(_mm_castsi128_ps(b), _mm_castsi128_ps(a), _mm_castsi128_ps(mask)));
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4ui pselect(const Packet4ui& mask, const Packet4ui& a, const Packet4ui& b) {
+EIGEN_ALWAYS_INLINE Packet4ui pselect(const Packet4ui& mask, const Packet4ui& a, const Packet4ui& b) {
   return _mm_castps_si128(_mm_blendv_ps(_mm_castsi128_ps(b), _mm_castsi128_ps(a), _mm_castsi128_ps(mask)));
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet2d pselect(const Packet2d& mask, const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d pselect(const Packet2d& mask, const Packet2d& a, const Packet2d& b) {
   return _mm_blendv_pd(b, a, mask);
 }
 #endif
 
 template <>
-EIGEN_STRONG_INLINE Packet2l ptrue<Packet2l>(const Packet2l& a) {
+EIGEN_ALWAYS_INLINE Packet2l ptrue<Packet2l>(const Packet2l& a) {
   return _mm_cmpeq_epi32(a, a);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4i ptrue<Packet4i>(const Packet4i& a) {
+EIGEN_ALWAYS_INLINE Packet4i ptrue<Packet4i>(const Packet4i& a) {
   return _mm_cmpeq_epi32(a, a);
 }
 template <>
-EIGEN_STRONG_INLINE Packet16b ptrue<Packet16b>(const Packet16b& /*a*/) {
+EIGEN_ALWAYS_INLINE Packet16b ptrue<Packet16b>(const Packet16b& /*a*/) {
   return pset1<Packet16b>(true);
 }
 template <>
@@ -777,147 +777,147 @@ EIGEN_STRONG_INLINE Packet2d ptrue<Packet2d>(const Packet2d& a) {
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f pand<Packet4f>(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f pand<Packet4f>(const Packet4f& a, const Packet4f& b) {
   return _mm_and_ps(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pand<Packet2d>(const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d pand<Packet2d>(const Packet2d& a, const Packet2d& b) {
   return _mm_and_pd(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2l pand<Packet2l>(const Packet2l& a, const Packet2l& b) {
+EIGEN_ALWAYS_INLINE Packet2l pand<Packet2l>(const Packet2l& a, const Packet2l& b) {
   return _mm_and_si128(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4i pand<Packet4i>(const Packet4i& a, const Packet4i& b) {
+EIGEN_ALWAYS_INLINE Packet4i pand<Packet4i>(const Packet4i& a, const Packet4i& b) {
   return _mm_and_si128(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4ui pand<Packet4ui>(const Packet4ui& a, const Packet4ui& b) {
+EIGEN_ALWAYS_INLINE Packet4ui pand<Packet4ui>(const Packet4ui& a, const Packet4ui& b) {
   return _mm_and_si128(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet16b pand<Packet16b>(const Packet16b& a, const Packet16b& b) {
+EIGEN_ALWAYS_INLINE Packet16b pand<Packet16b>(const Packet16b& a, const Packet16b& b) {
   return _mm_and_si128(a, b);
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f por<Packet4f>(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f por<Packet4f>(const Packet4f& a, const Packet4f& b) {
   return _mm_or_ps(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d por<Packet2d>(const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d por<Packet2d>(const Packet2d& a, const Packet2d& b) {
   return _mm_or_pd(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2l por<Packet2l>(const Packet2l& a, const Packet2l& b) {
+EIGEN_ALWAYS_INLINE Packet2l por<Packet2l>(const Packet2l& a, const Packet2l& b) {
   return _mm_or_si128(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4i por<Packet4i>(const Packet4i& a, const Packet4i& b) {
+EIGEN_ALWAYS_INLINE Packet4i por<Packet4i>(const Packet4i& a, const Packet4i& b) {
   return _mm_or_si128(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4ui por<Packet4ui>(const Packet4ui& a, const Packet4ui& b) {
+EIGEN_ALWAYS_INLINE Packet4ui por<Packet4ui>(const Packet4ui& a, const Packet4ui& b) {
   return _mm_or_si128(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet16b por<Packet16b>(const Packet16b& a, const Packet16b& b) {
+EIGEN_ALWAYS_INLINE Packet16b por<Packet16b>(const Packet16b& a, const Packet16b& b) {
   return _mm_or_si128(a, b);
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f pxor<Packet4f>(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f pxor<Packet4f>(const Packet4f& a, const Packet4f& b) {
   return _mm_xor_ps(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pxor<Packet2d>(const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d pxor<Packet2d>(const Packet2d& a, const Packet2d& b) {
   return _mm_xor_pd(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2l pxor<Packet2l>(const Packet2l& a, const Packet2l& b) {
+EIGEN_ALWAYS_INLINE Packet2l pxor<Packet2l>(const Packet2l& a, const Packet2l& b) {
   return _mm_xor_si128(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4i pxor<Packet4i>(const Packet4i& a, const Packet4i& b) {
+EIGEN_ALWAYS_INLINE Packet4i pxor<Packet4i>(const Packet4i& a, const Packet4i& b) {
   return _mm_xor_si128(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4ui pxor<Packet4ui>(const Packet4ui& a, const Packet4ui& b) {
+EIGEN_ALWAYS_INLINE Packet4ui pxor<Packet4ui>(const Packet4ui& a, const Packet4ui& b) {
   return _mm_xor_si128(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet16b pxor<Packet16b>(const Packet16b& a, const Packet16b& b) {
+EIGEN_ALWAYS_INLINE Packet16b pxor<Packet16b>(const Packet16b& a, const Packet16b& b) {
   return _mm_xor_si128(a, b);
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f pandnot<Packet4f>(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f pandnot<Packet4f>(const Packet4f& a, const Packet4f& b) {
   return _mm_andnot_ps(b, a);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pandnot<Packet2d>(const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d pandnot<Packet2d>(const Packet2d& a, const Packet2d& b) {
   return _mm_andnot_pd(b, a);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2l pandnot<Packet2l>(const Packet2l& a, const Packet2l& b) {
+EIGEN_ALWAYS_INLINE Packet2l pandnot<Packet2l>(const Packet2l& a, const Packet2l& b) {
   return _mm_andnot_si128(b, a);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4i pandnot<Packet4i>(const Packet4i& a, const Packet4i& b) {
+EIGEN_ALWAYS_INLINE Packet4i pandnot<Packet4i>(const Packet4i& a, const Packet4i& b) {
   return _mm_andnot_si128(b, a);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4ui pandnot<Packet4ui>(const Packet4ui& a, const Packet4ui& b) {
+EIGEN_ALWAYS_INLINE Packet4ui pandnot<Packet4ui>(const Packet4ui& a, const Packet4ui& b) {
   return _mm_andnot_si128(b, a);
 }
 template <>
-EIGEN_STRONG_INLINE Packet16b pandnot<Packet16b>(const Packet16b& a, const Packet16b& b) {
+EIGEN_ALWAYS_INLINE Packet16b pandnot<Packet16b>(const Packet16b& a, const Packet16b& b) {
   return _mm_andnot_si128(b, a);
 }
 template <>
-EIGEN_STRONG_INLINE Packet16b pcmp_lt(const Packet16b& a, const Packet16b& b) {
+EIGEN_ALWAYS_INLINE Packet16b pcmp_lt(const Packet16b& a, const Packet16b& b) {
   return _mm_andnot_si128(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4f pcmp_le(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f pcmp_le(const Packet4f& a, const Packet4f& b) {
   return _mm_cmple_ps(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4f pcmp_lt(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f pcmp_lt(const Packet4f& a, const Packet4f& b) {
   return _mm_cmplt_ps(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4f pcmp_lt_or_nan(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f pcmp_lt_or_nan(const Packet4f& a, const Packet4f& b) {
   return _mm_cmpnge_ps(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4f pcmp_eq(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f pcmp_eq(const Packet4f& a, const Packet4f& b) {
   return _mm_cmpeq_ps(a, b);
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet2d pcmp_le(const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d pcmp_le(const Packet2d& a, const Packet2d& b) {
   return _mm_cmple_pd(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pcmp_lt(const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d pcmp_lt(const Packet2d& a, const Packet2d& b) {
   return _mm_cmplt_pd(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pcmp_lt_or_nan(const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d pcmp_lt_or_nan(const Packet2d& a, const Packet2d& b) {
   return _mm_cmpnge_pd(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pcmp_eq(const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d pcmp_eq(const Packet2d& a, const Packet2d& b) {
   return _mm_cmpeq_pd(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4i pcmp_lt(const Packet4i& a, const Packet4i& b) {
+EIGEN_ALWAYS_INLINE Packet4i pcmp_lt(const Packet4i& a, const Packet4i& b) {
   return _mm_cmplt_epi32(a, b);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4i pcmp_eq(const Packet4i& a, const Packet4i& b) {
+EIGEN_ALWAYS_INLINE Packet4i pcmp_eq(const Packet4i& a, const Packet4i& b) {
   return _mm_cmpeq_epi32(a, b);
 }
 template <>
@@ -965,12 +965,12 @@ EIGEN_STRONG_INLINE Packet16b pcmp_eq(const Packet16b& a, const Packet16b& b) {
   return _mm_and_si128(_mm_cmpeq_epi8(a, b), kBoolMask);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4ui pcmp_eq(const Packet4ui& a, const Packet4ui& b) {
+EIGEN_ALWAYS_INLINE Packet4ui pcmp_eq(const Packet4ui& a, const Packet4ui& b) {
   return _mm_cmpeq_epi32(a, b);
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f pmin<Packet4f>(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f pmin<Packet4f>(const Packet4f& a, const Packet4f& b) {
 #if EIGEN_GNUC_STRICT_LESS_THAN(6, 3, 0)
 // There appears to be a bug in GCC, by which the optimizer may
 // flip the argument order in calls to _mm_min_ps, so we have to
@@ -990,7 +990,7 @@ EIGEN_STRONG_INLINE Packet4f pmin<Packet4f>(const Packet4f& a, const Packet4f& b
 #endif
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pmin<Packet2d>(const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d pmin<Packet2d>(const Packet2d& a, const Packet2d& b) {
 #if EIGEN_GNUC_STRICT_LESS_THAN(6, 3, 0)
 // There appears to be a bug in GCC, by which the optimizer may
 // flip the argument order in calls to _mm_min_pd, so we have to
@@ -1036,7 +1036,7 @@ EIGEN_STRONG_INLINE Packet4ui pmin<Packet4ui>(const Packet4ui& a, const Packet4u
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f pmax<Packet4f>(const Packet4f& a, const Packet4f& b) {
+EIGEN_ALWAYS_INLINE Packet4f pmax<Packet4f>(const Packet4f& a, const Packet4f& b) {
 #if EIGEN_GNUC_STRICT_LESS_THAN(6, 3, 0)
 // There appears to be a bug in GCC, by which the optimizer may
 // flip the argument order in calls to _mm_max_ps, so we have to
@@ -1056,7 +1056,7 @@ EIGEN_STRONG_INLINE Packet4f pmax<Packet4f>(const Packet4f& a, const Packet4f& b
 #endif
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pmax<Packet2d>(const Packet2d& a, const Packet2d& b) {
+EIGEN_ALWAYS_INLINE Packet2d pmax<Packet2d>(const Packet2d& a, const Packet2d& b) {
 #if EIGEN_GNUC_STRICT_LESS_THAN(6, 3, 0)
 // There appears to be a bug in GCC, by which the optimizer may
 // flip the argument order in calls to _mm_max_pd, so we have to
@@ -1174,7 +1174,7 @@ EIGEN_STRONG_INLINE Packet2d pmax<PropagateNaN, Packet2d>(const Packet2d& a, con
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f psignbit(const Packet4f& a) {
+EIGEN_ALWAYS_INLINE Packet4f psignbit(const Packet4f& a) {
   return _mm_castsi128_ps(_mm_srai_epi32(_mm_castps_si128(a), 31));
 }
 template <>
@@ -1187,7 +1187,7 @@ EIGEN_STRONG_INLINE Packet2d psignbit(const Packet2d& a) {
 #endif  // EIGEN_VECTORIZE_AVX
 }
 template <>
-EIGEN_STRONG_INLINE Packet4i psignbit(const Packet4i& a) {
+EIGEN_ALWAYS_INLINE Packet4i psignbit(const Packet4i& a) {
   return _mm_srai_epi32(a, 31);
 }
 template <>
@@ -1202,45 +1202,45 @@ EIGEN_STRONG_INLINE Packet2l parithmetic_shift_right(const Packet2l& a) {
   return por(_mm_slli_epi64(signbit, 64 - N), _mm_srli_epi64(a, N));
 }
 template <int N>
-EIGEN_STRONG_INLINE Packet2l plogical_shift_right(const Packet2l& a) {
+EIGEN_ALWAYS_INLINE Packet2l plogical_shift_right(const Packet2l& a) {
   return _mm_srli_epi64(a, N);
 }
 template <int N>
-EIGEN_STRONG_INLINE Packet2l plogical_shift_left(const Packet2l& a) {
+EIGEN_ALWAYS_INLINE Packet2l plogical_shift_left(const Packet2l& a) {
   return _mm_slli_epi64(a, N);
 }
 template <int N>
-EIGEN_STRONG_INLINE Packet4i parithmetic_shift_right(const Packet4i& a) {
+EIGEN_ALWAYS_INLINE Packet4i parithmetic_shift_right(const Packet4i& a) {
   return _mm_srai_epi32(a, N);
 }
 template <int N>
-EIGEN_STRONG_INLINE Packet4i plogical_shift_right(const Packet4i& a) {
+EIGEN_ALWAYS_INLINE Packet4i plogical_shift_right(const Packet4i& a) {
   return _mm_srli_epi32(a, N);
 }
 template <int N>
-EIGEN_STRONG_INLINE Packet4i plogical_shift_left(const Packet4i& a) {
+EIGEN_ALWAYS_INLINE Packet4i plogical_shift_left(const Packet4i& a) {
   return _mm_slli_epi32(a, N);
 }
 template <int N>
-EIGEN_STRONG_INLINE Packet4ui parithmetic_shift_right(const Packet4ui& a) {
+EIGEN_ALWAYS_INLINE Packet4ui parithmetic_shift_right(const Packet4ui& a) {
   return _mm_srli_epi32(a, N);
 }
 template <int N>
-EIGEN_STRONG_INLINE Packet4ui plogical_shift_right(const Packet4ui& a) {
+EIGEN_ALWAYS_INLINE Packet4ui plogical_shift_right(const Packet4ui& a) {
   return _mm_srli_epi32(a, N);
 }
 template <int N>
-EIGEN_STRONG_INLINE Packet4ui plogical_shift_left(const Packet4ui& a) {
+EIGEN_ALWAYS_INLINE Packet4ui plogical_shift_left(const Packet4ui& a) {
   return _mm_slli_epi32(a, N);
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f pabs(const Packet4f& a) {
+EIGEN_ALWAYS_INLINE Packet4f pabs(const Packet4f& a) {
   const __m128i mask = _mm_setr_epi32(0x7FFFFFFF, 0x7FFFFFFF, 0x7FFFFFFF, 0x7FFFFFFF);
   return _mm_castsi128_ps(_mm_and_si128(mask, _mm_castps_si128(a)));
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pabs(const Packet2d& a) {
+EIGEN_ALWAYS_INLINE Packet2d pabs(const Packet2d& a) {
   const __m128i mask = _mm_setr_epi32(-1, 0x7FFFFFFF, -1, 0x7FFFFFFF);
   return _mm_castsi128_pd(_mm_and_si128(mask, _mm_castpd_si128(a)));
 }
@@ -1275,95 +1275,95 @@ EIGEN_STRONG_INLINE Packet2d pround<Packet2d>(const Packet2d& a) {
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f print<Packet4f>(const Packet4f& a) {
+EIGEN_ALWAYS_INLINE Packet4f print<Packet4f>(const Packet4f& a) {
   return _mm_round_ps(a, _MM_FROUND_CUR_DIRECTION);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d print<Packet2d>(const Packet2d& a) {
+EIGEN_ALWAYS_INLINE Packet2d print<Packet2d>(const Packet2d& a) {
   return _mm_round_pd(a, _MM_FROUND_CUR_DIRECTION);
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f pceil<Packet4f>(const Packet4f& a) {
+EIGEN_ALWAYS_INLINE Packet4f pceil<Packet4f>(const Packet4f& a) {
   return _mm_ceil_ps(a);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pceil<Packet2d>(const Packet2d& a) {
+EIGEN_ALWAYS_INLINE Packet2d pceil<Packet2d>(const Packet2d& a) {
   return _mm_ceil_pd(a);
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f pfloor<Packet4f>(const Packet4f& a) {
+EIGEN_ALWAYS_INLINE Packet4f pfloor<Packet4f>(const Packet4f& a) {
   return _mm_floor_ps(a);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pfloor<Packet2d>(const Packet2d& a) {
+EIGEN_ALWAYS_INLINE Packet2d pfloor<Packet2d>(const Packet2d& a) {
   return _mm_floor_pd(a);
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f ptrunc<Packet4f>(const Packet4f& a) {
+EIGEN_ALWAYS_INLINE Packet4f ptrunc<Packet4f>(const Packet4f& a) {
   return _mm_round_ps(a, _MM_FROUND_TRUNC);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d ptrunc<Packet2d>(const Packet2d& a) {
+EIGEN_ALWAYS_INLINE Packet2d ptrunc<Packet2d>(const Packet2d& a) {
   return _mm_round_pd(a, _MM_FROUND_TRUNC);
 }
 #endif
 
 template <>
-EIGEN_STRONG_INLINE Packet4f pload<Packet4f>(const float* from) {
+EIGEN_ALWAYS_INLINE Packet4f pload<Packet4f>(const float* from) {
   EIGEN_DEBUG_ALIGNED_LOAD return _mm_load_ps(from);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d pload<Packet2d>(const double* from) {
+EIGEN_ALWAYS_INLINE Packet2d pload<Packet2d>(const double* from) {
   EIGEN_DEBUG_ALIGNED_LOAD return _mm_load_pd(from);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2l pload<Packet2l>(const int64_t* from) {
+EIGEN_ALWAYS_INLINE Packet2l pload<Packet2l>(const int64_t* from) {
   EIGEN_DEBUG_ALIGNED_LOAD return _mm_load_si128(reinterpret_cast<const __m128i*>(from));
 }
 template <>
-EIGEN_STRONG_INLINE Packet4i pload<Packet4i>(const int* from) {
+EIGEN_ALWAYS_INLINE Packet4i pload<Packet4i>(const int* from) {
   EIGEN_DEBUG_ALIGNED_LOAD return _mm_load_si128(reinterpret_cast<const __m128i*>(from));
 }
 template <>
-EIGEN_STRONG_INLINE Packet4ui pload<Packet4ui>(const uint32_t* from) {
+EIGEN_ALWAYS_INLINE Packet4ui pload<Packet4ui>(const uint32_t* from) {
   EIGEN_DEBUG_ALIGNED_LOAD return _mm_load_si128(reinterpret_cast<const __m128i*>(from));
 }
 template <>
-EIGEN_STRONG_INLINE Packet16b pload<Packet16b>(const bool* from) {
+EIGEN_ALWAYS_INLINE Packet16b pload<Packet16b>(const bool* from) {
   EIGEN_DEBUG_ALIGNED_LOAD return _mm_load_si128(reinterpret_cast<const __m128i*>(from));
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f ploadu<Packet4f>(const float* from) {
+EIGEN_ALWAYS_INLINE Packet4f ploadu<Packet4f>(const float* from) {
   EIGEN_DEBUG_UNALIGNED_LOAD
   return _mm_loadu_ps(from);
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet2d ploadu<Packet2d>(const double* from) {
+EIGEN_ALWAYS_INLINE Packet2d ploadu<Packet2d>(const double* from) {
   EIGEN_DEBUG_UNALIGNED_LOAD
   return _mm_loadu_pd(from);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2l ploadu<Packet2l>(const int64_t* from) {
+EIGEN_ALWAYS_INLINE Packet2l ploadu<Packet2l>(const int64_t* from) {
   EIGEN_DEBUG_UNALIGNED_LOAD
   return _mm_loadu_si128(reinterpret_cast<const __m128i*>(from));
 }
 template <>
-EIGEN_STRONG_INLINE Packet4i ploadu<Packet4i>(const int* from) {
+EIGEN_ALWAYS_INLINE Packet4i ploadu<Packet4i>(const int* from) {
   EIGEN_DEBUG_UNALIGNED_LOAD
   return _mm_loadu_si128(reinterpret_cast<const __m128i*>(from));
 }
 template <>
-EIGEN_STRONG_INLINE Packet4ui ploadu<Packet4ui>(const uint32_t* from) {
+EIGEN_ALWAYS_INLINE Packet4ui ploadu<Packet4ui>(const uint32_t* from) {
   EIGEN_DEBUG_UNALIGNED_LOAD
   return _mm_loadu_si128(reinterpret_cast<const __m128i*>(from));
 }
 template <>
-EIGEN_STRONG_INLINE Packet16b ploadu<Packet16b>(const bool* from) {
+EIGEN_ALWAYS_INLINE Packet16b ploadu<Packet16b>(const bool* from) {
   EIGEN_DEBUG_UNALIGNED_LOAD
   return _mm_loadu_si128(reinterpret_cast<const __m128i*>(from));
 }
@@ -1388,7 +1388,7 @@ EIGEN_STRONG_INLINE Packet4f ploadl<Packet4f>(const float* from) {
   EIGEN_DEBUG_UNALIGNED_LOAD return _mm_castsi128_ps(ploadu_si64(reinterpret_cast<const void*>(from)));
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d ploadl<Packet2d>(const double* from) {
+EIGEN_ALWAYS_INLINE Packet2d ploadl<Packet2d>(const double* from) {
   EIGEN_DEBUG_UNALIGNED_LOAD return _mm_load_sd(from);
 }
 
@@ -1396,11 +1396,11 @@ EIGEN_STRONG_INLINE Packet2d ploadl<Packet2d>(const double* from) {
 template <typename Packet>
 EIGEN_STRONG_INLINE Packet ploads(const typename unpacket_traits<Packet>::type* from);
 template <>
-EIGEN_STRONG_INLINE Packet4f ploads<Packet4f>(const float* from) {
+EIGEN_ALWAYS_INLINE Packet4f ploads<Packet4f>(const float* from) {
   EIGEN_DEBUG_UNALIGNED_LOAD return _mm_load_ss(from);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d ploads<Packet2d>(const double* from) {
+EIGEN_ALWAYS_INLINE Packet2d ploads<Packet2d>(const double* from) {
   EIGEN_DEBUG_UNALIGNED_LOAD return _mm_load_sd(from);
 }
 
@@ -1442,95 +1442,95 @@ EIGEN_STRONG_INLINE Packet16b ploadquad<Packet16b>(const bool* from) {
 }
 
 template <>
-EIGEN_STRONG_INLINE void pstore<float>(float* to, const Packet4f& from) {
+EIGEN_ALWAYS_INLINE void pstore<float>(float* to, const Packet4f& from) {
   EIGEN_DEBUG_ALIGNED_STORE _mm_store_ps(to, from);
 }
 template <>
-EIGEN_STRONG_INLINE void pstore<double>(double* to, const Packet2d& from) {
+EIGEN_ALWAYS_INLINE void pstore<double>(double* to, const Packet2d& from) {
   EIGEN_DEBUG_ALIGNED_STORE _mm_store_pd(to, from);
 }
 template <>
-EIGEN_STRONG_INLINE void pstore<int64_t>(int64_t* to, const Packet2l& from) {
+EIGEN_ALWAYS_INLINE void pstore<int64_t>(int64_t* to, const Packet2l& from) {
   EIGEN_DEBUG_ALIGNED_STORE _mm_store_si128(reinterpret_cast<__m128i*>(to), from);
 }
 template <>
-EIGEN_STRONG_INLINE void pstore<int>(int* to, const Packet4i& from) {
+EIGEN_ALWAYS_INLINE void pstore<int>(int* to, const Packet4i& from) {
   EIGEN_DEBUG_ALIGNED_STORE _mm_store_si128(reinterpret_cast<__m128i*>(to), from);
 }
 template <>
-EIGEN_STRONG_INLINE void pstore<uint32_t>(uint32_t* to, const Packet4ui& from) {
+EIGEN_ALWAYS_INLINE void pstore<uint32_t>(uint32_t* to, const Packet4ui& from) {
   EIGEN_DEBUG_ALIGNED_STORE _mm_store_si128(reinterpret_cast<__m128i*>(to), from);
 }
 template <>
-EIGEN_STRONG_INLINE void pstore<bool>(bool* to, const Packet16b& from) {
+EIGEN_ALWAYS_INLINE void pstore<bool>(bool* to, const Packet16b& from) {
   EIGEN_DEBUG_ALIGNED_STORE _mm_store_si128(reinterpret_cast<__m128i*>(to), from);
 }
 
 template <>
-EIGEN_STRONG_INLINE void pstoreu<double>(double* to, const Packet2d& from) {
+EIGEN_ALWAYS_INLINE void pstoreu<double>(double* to, const Packet2d& from) {
   EIGEN_DEBUG_UNALIGNED_STORE _mm_storeu_pd(to, from);
 }
 template <>
-EIGEN_STRONG_INLINE void pstoreu<float>(float* to, const Packet4f& from) {
+EIGEN_ALWAYS_INLINE void pstoreu<float>(float* to, const Packet4f& from) {
   EIGEN_DEBUG_UNALIGNED_STORE _mm_storeu_ps(to, from);
 }
 template <>
-EIGEN_STRONG_INLINE void pstoreu<int64_t>(int64_t* to, const Packet2l& from) {
+EIGEN_ALWAYS_INLINE void pstoreu<int64_t>(int64_t* to, const Packet2l& from) {
   EIGEN_DEBUG_UNALIGNED_STORE _mm_storeu_si128(reinterpret_cast<__m128i*>(to), from);
 }
 template <>
-EIGEN_STRONG_INLINE void pstoreu<int>(int* to, const Packet4i& from) {
+EIGEN_ALWAYS_INLINE void pstoreu<int>(int* to, const Packet4i& from) {
   EIGEN_DEBUG_UNALIGNED_STORE _mm_storeu_si128(reinterpret_cast<__m128i*>(to), from);
 }
 template <>
-EIGEN_STRONG_INLINE void pstoreu<uint32_t>(uint32_t* to, const Packet4ui& from) {
+EIGEN_ALWAYS_INLINE void pstoreu<uint32_t>(uint32_t* to, const Packet4ui& from) {
   EIGEN_DEBUG_UNALIGNED_STORE _mm_storeu_si128(reinterpret_cast<__m128i*>(to), from);
 }
 template <>
-EIGEN_STRONG_INLINE void pstoreu<bool>(bool* to, const Packet16b& from) {
+EIGEN_ALWAYS_INLINE void pstoreu<bool>(bool* to, const Packet16b& from) {
   EIGEN_DEBUG_UNALIGNED_STORE _mm_storeu_si128(reinterpret_cast<__m128i*>(to), from);
 }
 
 template <typename Scalar, typename Packet>
 EIGEN_STRONG_INLINE void pstorel(Scalar* to, const Packet& from);
 template <>
-EIGEN_STRONG_INLINE void pstorel(float* to, const Packet4f& from) {
+EIGEN_ALWAYS_INLINE void pstorel(float* to, const Packet4f& from) {
   EIGEN_DEBUG_UNALIGNED_STORE _mm_storel_pi(reinterpret_cast<__m64*>(to), from);
 }
 template <>
-EIGEN_STRONG_INLINE void pstorel(double* to, const Packet2d& from) {
+EIGEN_ALWAYS_INLINE void pstorel(double* to, const Packet2d& from) {
   EIGEN_DEBUG_UNALIGNED_STORE _mm_storel_pd(to, from);
 }
 
 template <typename Scalar, typename Packet>
 EIGEN_STRONG_INLINE void pstores(Scalar* to, const Packet& from);
 template <>
-EIGEN_STRONG_INLINE void pstores(float* to, const Packet4f& from) {
+EIGEN_ALWAYS_INLINE void pstores(float* to, const Packet4f& from) {
   EIGEN_DEBUG_UNALIGNED_STORE _mm_store_ss(to, from);
 }
 template <>
-EIGEN_STRONG_INLINE void pstores(double* to, const Packet2d& from) {
+EIGEN_ALWAYS_INLINE void pstores(double* to, const Packet2d& from) {
   EIGEN_DEBUG_UNALIGNED_STORE _mm_store_sd(to, from);
 }
 
 template <>
-EIGEN_STRONG_INLINE Packet4f preverse(const Packet4f& a) {
+EIGEN_ALWAYS_INLINE Packet4f preverse(const Packet4f& a) {
   return _mm_shuffle_ps(a, a, 0x1B);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2d preverse(const Packet2d& a) {
+EIGEN_ALWAYS_INLINE Packet2d preverse(const Packet2d& a) {
   return _mm_shuffle_pd(a, a, 0x1);
 }
 template <>
-EIGEN_STRONG_INLINE Packet2l preverse(const Packet2l& a) {
+EIGEN_ALWAYS_INLINE Packet2l preverse(const Packet2l& a) {
   return _mm_castpd_si128(preverse(_mm_castsi128_pd(a)));
 }
 template <>
-EIGEN_STRONG_INLINE Packet4i preverse(const Packet4i& a) {
+EIGEN_ALWAYS_INLINE Packet4i preverse(const Packet4i& a) {
   return _mm_shuffle_epi32(a, 0x1B);
 }
 template <>
-EIGEN_STRONG_INLINE Packet4ui preverse(const Packet4ui& a) {
+EIGEN_ALWAYS_INLINE Packet4ui preverse(const Packet4ui& a) {
   return _mm_shuffle_epi32(a, 0x1B);
 }
 template <>
@@ -1546,27 +1546,27 @@ EIGEN_STRONG_INLINE Packet16b preverse(const Packet16b& a) {
 }
 
 template <>
-EIGEN_STRONG_INLINE float pfirst<Packet4f>(const Packet4f& a) {
+EIGEN_ALWAYS_INLINE float pfirst<Packet4f>(const Packet4f& a) {
   return _mm_cvtss_f32(a);
 }
 template <>
-EIGEN_STRONG_INLINE double pfirst<Packet2d>(const Packet2d& a) {
+EIGEN_ALWAYS_INLINE double pfirst<Packet2d>(const Packet2d& a) {
   return _mm_cvtsd_f64(a);
 }
 template <>
-EIGEN_STRONG_INLINE int64_t pfirst<Packet2l>(const Packet2l& a) {
+EIGEN_ALWAYS_INLINE int64_t pfirst<Packet2l>(const Packet2l& a) {
   return _mm_extract_epi64_0(a);
 }
 template <>
-EIGEN_STRONG_INLINE int pfirst<Packet4i>(const Packet4i& a) {
+EIGEN_ALWAYS_INLINE int pfirst<Packet4i>(const Packet4i& a) {
   return _mm_cvtsi128_si32(a);
 }
 template <>
-EIGEN_STRONG_INLINE uint32_t pfirst<Packet4ui>(const Packet4ui& a) {
+EIGEN_ALWAYS_INLINE uint32_t pfirst<Packet4ui>(const Packet4ui& a) {
   return numext::bit_cast<uint32_t>(_mm_cvtsi128_si32(a));
 }
 template <>
-EIGEN_STRONG_INLINE bool pfirst<Packet16b>(const Packet16b& a) {
+EIGEN_ALWAYS_INLINE bool pfirst<Packet16b>(const Packet16b& a) {
   int x = _mm_cvtsi128_si32(a);
   return static_cast<bool>(x & 1);
 }
@@ -1679,23 +1679,23 @@ using SsePrefetchPtrType = const char*;
 
 #ifndef EIGEN_VECTORIZE_AVX
 template <>
-EIGEN_STRONG_INLINE void prefetch<float>(const float* addr) {
+EIGEN_ALWAYS_INLINE void prefetch<float>(const float* addr) {
   _mm_prefetch((SsePrefetchPtrType)(addr), _MM_HINT_T0);
 }
 template <>
-EIGEN_STRONG_INLINE void prefetch<double>(const double* addr) {
+EIGEN_ALWAYS_INLINE void prefetch<double>(const double* addr) {
   _mm_prefetch((SsePrefetchPtrType)(addr), _MM_HINT_T0);
 }
 template <>
-EIGEN_STRONG_INLINE void prefetch<int>(const int* addr) {
+EIGEN_ALWAYS_INLINE void prefetch<int>(const int* addr) {
   _mm_prefetch((SsePrefetchPtrType)(addr), _MM_HINT_T0);
 }
 template <>
-EIGEN_STRONG_INLINE void prefetch<int64_t>(const int64_t* addr) {
+EIGEN_ALWAYS_INLINE void prefetch<int64_t>(const int64_t* addr) {
   _mm_prefetch((SsePrefetchPtrType)(addr), _MM_HINT_T0);
 }
 template <>
-EIGEN_STRONG_INLINE void prefetch<uint32_t>(const uint32_t* addr) {
+EIGEN_ALWAYS_INLINE void prefetch<uint32_t>(const uint32_t* addr) {
   _mm_prefetch((SsePrefetchPtrType)(addr), _MM_HINT_T0);
 }
 #endif
