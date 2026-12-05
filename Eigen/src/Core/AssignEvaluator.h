@@ -383,6 +383,7 @@ struct dense_assignment_loop_impl<Kernel, AllAtOnceTraversal, Unrolling> {
 template <typename Kernel>
 struct dense_assignment_loop_impl<Kernel, DefaultTraversal, NoUnrolling> {
   EIGEN_DEVICE_FUNC static void EIGEN_STRONG_INLINE constexpr run(Kernel& kernel) {
+    if (kernel.innerSize() == 0) return;
     for (Index outer = 0; outer < kernel.outerSize(); ++outer) {
       for (Index inner = 0; inner < kernel.innerSize(); ++inner) {
         kernel.assignCoeffByOuterInner(outer, inner);
@@ -704,6 +705,7 @@ struct dense_assignment_loop_impl<Kernel, SliceVectorizedTraversal, NoUnrolling>
   // and strides are reloaded after every store. Neither GCC nor Clang inlines them reliably unforced.
   EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE constexpr void run(Kernel& kernel) {
     const Index innerSize = kernel.innerSize();
+    if (innerSize == 0) return;
     const Index outerSize = kernel.outerSize();
 #if EIGEN_UNALIGNED_VECTORIZE
     EIGEN_IF_CONSTEXPR (DstIsAligned) {

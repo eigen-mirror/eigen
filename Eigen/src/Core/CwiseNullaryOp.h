@@ -767,6 +767,7 @@ MatrixBase<Derived>::Identity() {
  */
 template <typename Derived>
 bool MatrixBase<Derived>::isIdentity(const RealScalar& prec) const {
+  if (rows() == 0 || cols() == 0) return true;
   typename internal::nested_eval<Derived, 1>::type self(derived());
   for (Index j = 0; j < cols(); ++j) {
     for (Index i = 0; i < rows(); ++i) {

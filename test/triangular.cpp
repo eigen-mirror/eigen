@@ -673,6 +673,24 @@ void bug_159() {
   EIGEN_UNUSED_VARIABLE(m);
 }
 
+template <int Options>
+void triangular_empty_extents() {
+  using Mat = Matrix<double, Dynamic, Dynamic, Options>;
+  const Index huge = NumTraits<Index>::highest() / 2;
+  for (const Index rows : {Index(0), huge}) {
+    const Index cols = rows == 0 ? huge : 0;
+    Mat src(rows, cols), dst;
+    VERIFY(src.isUpperTriangular());
+    VERIFY(src.isLowerTriangular());
+    dst = src.template triangularView<Upper>();
+    VERIFY_IS_EQUAL(dst.rows(), rows);
+    VERIFY_IS_EQUAL(dst.cols(), cols);
+    dst.template triangularView<Lower>() = src;
+    dst.template triangularView<Upper>().setZero();
+    dst.template triangularView<Lower>().setConstant(1.0);
+  }
+}
+
 EIGEN_DECLARE_TEST(triangular) {
   int maxsize = (std::min)(EIGEN_TEST_MAX_SIZE, 20);
   for (int i = 0; i < g_repeat; i++) {
@@ -713,6 +731,8 @@ EIGEN_DECLARE_TEST(triangular) {
     CALL_SUBTEST_12(triangular_predicates(Matrix<float, Dynamic, Dynamic, RowMajor>(r, c)));
   }
 
+  CALL_SUBTEST_12(triangular_empty_extents<ColMajor>());
+  CALL_SUBTEST_12(triangular_empty_extents<RowMajor>());
   CALL_SUBTEST_1(bug_159());
   CALL_SUBTEST_1(triangular_nested_expression<>());
 

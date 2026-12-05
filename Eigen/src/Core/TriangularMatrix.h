@@ -776,6 +776,7 @@ MatrixBase<Derived>::triangularView() const {
  */
 template <typename Derived>
 bool MatrixBase<Derived>::isUpperTriangular(const RealScalar& prec) const {
+  if (rows() == 0 || cols() == 0) return true;
   RealScalar maxAbsOnUpperPart = static_cast<RealScalar>(-1);
   for (Index j = 0; j < cols(); ++j) {
     Index maxi = numext::mini(j, rows() - 1);
@@ -798,6 +799,7 @@ bool MatrixBase<Derived>::isUpperTriangular(const RealScalar& prec) const {
  */
 template <typename Derived>
 bool MatrixBase<Derived>::isLowerTriangular(const RealScalar& prec) const {
+  if (rows() == 0 || cols() == 0) return true;
   RealScalar maxAbsOnLowerPart = static_cast<RealScalar>(-1);
   for (Index j = 0; j < cols(); ++j)
     for (Index i = j; i < rows(); ++i) {
@@ -1050,6 +1052,7 @@ struct triangular_assignment_loop<Kernel, Mode, Dynamic, SetOpposite> {
   EIGEN_DEVICE_FUNC static inline void run(Kernel& kernel) {
     const Index outerSize = IsRowMajor ? kernel.rows() : kernel.cols();
     const Index innerSize = IsRowMajor ? kernel.cols() : kernel.rows();
+    if (innerSize == 0) return;
 
     for (Index outer = 0; outer < outerSize; ++outer) {
       const Index maxi = numext::mini(outer, innerSize);

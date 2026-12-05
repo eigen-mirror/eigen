@@ -112,12 +112,14 @@ class Serializer<T, std::enable_if_t<std::is_trivially_copyable<T>::value && std
   }
 };
 
-// Specialization for DenseBase.
+// Specialization for DenseBase with trivially copyable coefficients.
 // Serializes [rows, cols, data...].
 template <typename Derived>
 class Serializer<DenseBase<Derived>, void> {
  public:
   using Scalar = typename Derived::Scalar;
+  static_assert(std::is_trivially_copyable<Scalar>::value,
+                "Bytewise serialization requires trivially copyable coefficients");
 
   struct Header {
     typename Derived::Index rows;
@@ -171,8 +173,9 @@ class Serializer<DenseBase<Derived>, void> {
     const size_t data_bytes = sizeof(Scalar) * header.rows * header.cols;
     if (EIGEN_PREDICT_FALSE(!internal::valid_serialized_values<Scalar>(src, header.rows * header.cols))) return nullptr;
     value.resize(header.rows, header.cols);
+    if (data_bytes == 0) return src;
     EIGEN_IF_CONSTEXPR (Derived::IsPlainObjectBase) {
-      if (data_bytes > 0) memcpy(value.data(), src, data_bytes);
+      memcpy(value.data(), src, data_bytes);
     } else {
       // A Map, Ref or Block can have strides, so the coefficients are not one contiguous run: store them one by one,
       // in the storage order that serialize() wrote.

@@ -474,13 +474,16 @@ struct sparse_vector_assign_selector<Dest, Src, SVA_RuntimeSwitch> {
 
 }  // namespace internal
 
-// Specialization for SparseVector.
+// Specialization for SparseVector with trivially copyable coefficients.
 // Serializes [size, numNonZeros, innerIndices, values].
 // deserialize() returns sorted inner indices, so an unsorted vector does not round-trip byte for byte, and rejects a
 // repeated inner index.
 template <typename Scalar, int Options, typename StorageIndex>
 class Serializer<SparseVector<Scalar, Options, StorageIndex>, void> {
  public:
+  static_assert(std::is_trivially_copyable<Scalar>::value,
+                "Bytewise serialization requires trivially copyable coefficients");
+
   using SparseMat = SparseVector<Scalar, Options, StorageIndex>;
 
   struct Header {

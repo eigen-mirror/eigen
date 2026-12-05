@@ -128,6 +128,7 @@ EIGEN_DEVICE_FUNC inline typename DenseBase<Derived>::ReverseReturnType DenseBas
  * \sa VectorwiseOp::reverseInPlace(), reverse() */
 template <typename Derived>
 EIGEN_DEVICE_FUNC inline void DenseBase<Derived>::reverseInPlace() {
+  if (rows() == 0 || cols() == 0) return;
   constexpr int HalfRowsAtCompileTime = RowsAtCompileTime == Dynamic ? Dynamic : RowsAtCompileTime / 2;
   constexpr int HalfColsAtCompileTime = ColsAtCompileTime == Dynamic ? Dynamic : ColsAtCompileTime / 2;
   // The middle column or row is a block rather than col()/row(): both branches compile for every shape, and with a
@@ -197,6 +198,7 @@ struct vectorwise_reverse_inplace_impl<Horizontal> {
  * \sa DenseBase::reverseInPlace(), reverse() */
 template <typename ExpressionType, int Direction>
 EIGEN_DEVICE_FUNC void VectorwiseOp<ExpressionType, Direction>::reverseInPlace() {
+  if (m_matrix.rows() == 0 || m_matrix.cols() == 0) return;
   internal::vectorwise_reverse_inplace_impl<Direction>::run(m_matrix);
 }
 

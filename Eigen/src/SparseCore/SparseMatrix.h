@@ -1982,7 +1982,7 @@ struct evaluator<SparseMatrix<Scalar_, Options_, StorageIndex_>>
 
 }  // namespace internal
 
-// Specialization for SparseMatrix.
+// Specialization for SparseMatrix with trivially copyable coefficients.
 // Serializes [rows, cols, isCompressed, outerSize, innerBufferSize,
 // innerNonZeros, outerIndices, innerIndices, values].
 // deserialize() returns sorted inner vectors, so an unsorted matrix does not round-trip byte for byte, and rejects a
@@ -1990,6 +1990,9 @@ struct evaluator<SparseMatrix<Scalar_, Options_, StorageIndex_>>
 template <typename Scalar, int Options, typename StorageIndex>
 class Serializer<SparseMatrix<Scalar, Options, StorageIndex>, void> {
  public:
+  static_assert(std::is_trivially_copyable<Scalar>::value,
+                "Bytewise serialization requires trivially copyable coefficients");
+
   using SparseMat = SparseMatrix<Scalar, Options, StorageIndex>;
 
   struct Header {

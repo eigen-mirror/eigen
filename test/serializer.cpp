@@ -219,6 +219,32 @@ void test_dense_view_destination(VectorXd& storage, Dest dest) {
   }
 }
 
+template <int Options>
+void test_empty_dense_extents() {
+  using Mat = Matrix<double, Dynamic, Dynamic, Options>;
+  const Index huge = NumTraits<Index>::highest() / 2;
+  for (const Index rows : {Index(0), huge}) {
+    const Index cols = rows == 0 ? huge : 0;
+    const Mat src(rows, cols);
+    std::vector<uint8_t> buffer(Eigen::serialize_size(src));
+    auto end = buffer.data() + buffer.size();
+    VERIFY(Eigen::serialize(buffer.data(), end, src) == end);
+    Mat dst(1, 1);
+    VERIFY(Eigen::deserialize(buffer.data(), end, dst) == end);
+    VERIFY_IS_EQUAL(dst.rows(), rows);
+    VERIFY_IS_EQUAL(dst.cols(), cols);
+    Map<Mat> view(dst.data(), rows, cols);
+    VERIFY(Serializer<DenseBase<decltype(view)>>().deserialize(buffer.data(), end, view) == end);
+    VERIFY(dst.isIdentity());
+    dst.reverseInPlace();
+    dst.colwise().reverseInPlace();
+    dst.rowwise().reverseInPlace();
+    dst.transposeInPlace();
+    VERIFY_IS_EQUAL(dst.rows(), cols);
+    VERIFY_IS_EQUAL(dst.cols(), rows);
+  }
+}
+
 void test_dense_view_destinations() {
   VectorXd storage = VectorXd::Random(12);
   test_dense_view_destination(storage, Map<VectorXd>(storage.data(), 4));
@@ -711,6 +737,8 @@ EIGEN_DECLARE_TEST(serializer) {
   CALL_SUBTEST_1(test_padding<std::complex<long double>>());
   CALL_SUBTEST_1(test_malformed_dense_headers());
   CALL_SUBTEST_1(test_dense_view_destinations());
+  CALL_SUBTEST_1(test_empty_dense_extents<ColMajor>());
+  CALL_SUBTEST_1(test_empty_dense_extents<RowMajor>());
   CALL_SUBTEST_1(test_strided_dense_view_destinations<ColMajor>());
   CALL_SUBTEST_1(test_strided_dense_view_destinations<RowMajor>());
   CALL_SUBTEST_1(test_uncompressed_unused_slots<ColMajor>());
