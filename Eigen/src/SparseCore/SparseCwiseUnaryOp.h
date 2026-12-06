@@ -88,6 +88,8 @@ struct unary_evaluator<CwiseUnaryView<ViewOp, ArgType>, IteratorBased>
     EIGEN_INTERNAL_CHECK_COST_VALUE(CoeffReadCost);
   }
 
+  Index nonZerosEstimate() const { return m_argImpl.nonZerosEstimate(); }
+
  protected:
   using EvalIterator = typename evaluator<ArgType>::InnerIterator;
 

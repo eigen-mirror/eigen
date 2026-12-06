@@ -27,6 +27,11 @@ inline void on_dense_temporary_creation(long int size, int) {
 #define EIGEN_DENSE_STORAGE_CTOR_PLUGIN \
   { on_dense_temporary_creation(size, Size); }
 
+static long long max_sparse_reallocation;
+
+#define EIGEN_SPARSE_COMPRESSED_STORAGE_REALLOCATE_PLUGIN \
+  if (static_cast<long long>(size) > max_sparse_reallocation) max_sparse_reallocation = static_cast<long long>(size);
+
 #include "sparse.h"
 #include <map>
 #include <set>
@@ -1165,6 +1170,108 @@ void test_pruned_product_row_vector() {
   VERIFY_IS_APPROX(MatrixXd(R.toDense()), MatrixXd(P.toDense() * Q.toDense() * S.toDense()));
 }
 
+// With OpenMP, the row-major sparse-dense kernels for an lhs without compressed storage read nonZerosEstimate() from
+// its evaluator to decide on threading. n is chosen so that both views exceed their 20000-entry threshold.
+// D.sparseView() * B evaluates the view first (nested_eval<., Dynamic>); the other products pass it to the kernels.
+template <int Order>
+void test_sparse_view_dense_product() {
+  using DenseMat = Matrix<double, Dynamic, Dynamic, Order>;
+  using RowMajorMat = Matrix<double, Dynamic, Dynamic, RowMajor>;
+  const Index n = 256;
+  const DenseMat D = (DenseMat::Random(n, n).array().abs() < 0.5).select(DenseMat::Random(n, n), 0.0);
+  const SparseMatrix<double, Order> A = D.sparseView();
+  const VectorXd v = VectorXd::Random(n);
+  const RowMajorMat B = RowMajorMat::Random(n, 3);
+  const VectorXd refv = D * v;
+  const MatrixXd refB = D * B;
+
+  auto estimate = [](const auto& xpr) {
+    return internal::evaluator<std::decay_t<decltype(xpr)>>(xpr).nonZerosEstimate();
+  };
+  VERIFY_IS_EQUAL(estimate(D.sparseView()), n * n);
+  VERIFY_IS_EQUAL(estimate(A.pruned()), A.nonZeros());
+  VERIFY(A.nonZeros() > 20000);
+
+  VectorXd resv = D.sparseView() * v;
+  VERIFY_IS_APPROX(resv, refv);
+  resv = A.pruned() * v;
+  VERIFY_IS_APPROX(resv, refv);
+  MatrixXd resB = D.sparseView() * B;
+  VERIFY_IS_APPROX(resB, refB);
+  resB = A.pruned() * B;
+  VERIFY_IS_APPROX(resB, refB);
+}
+
+// Non-const real() and imag() return a CwiseUnaryView, which reaches the same kernels with a vector rhs.
+template <int Order>
+void test_sparse_unary_view_dense_product() {
+  using Scalar = std::complex<double>;
+  using DenseMat = Matrix<Scalar, Dynamic, Dynamic, Order>;
+  using RealMat = Matrix<double, Dynamic, Dynamic, Order>;
+  using RowMajorMat = Matrix<double, Dynamic, Dynamic, RowMajor>;
+  const Index n = 256;
+  const DenseMat D = (RealMat::Random(n, n).array().abs() < 0.5).select(DenseMat::Random(n, n), Scalar(0));
+  SparseMatrix<Scalar, Order> A = D.sparseView();
+  const VectorXd v = VectorXd::Random(n);
+  const RowMajorMat B = RowMajorMat::Random(n, 3);
+
+  auto estimate = [](const auto& xpr) {
+    return internal::evaluator<std::decay_t<decltype(xpr)>>(xpr).nonZerosEstimate();
+  };
+  VERIFY_IS_EQUAL(estimate(A.real()), A.nonZeros());
+  VERIFY_IS_EQUAL(estimate(A.imag()), A.nonZeros());
+  VERIFY(A.nonZeros() > 20000);
+
+  VectorXd resv = A.real() * v;
+  VERIFY_IS_APPROX(resv, (D.real() * v).eval());
+  resv = A.imag() * v;
+  VERIFY_IS_APPROX(resv, (D.imag() * v).eval());
+  MatrixXd resB = A.real() * B;
+  VERIFY_IS_APPROX(resB, (D.real() * B).eval());
+  resB = A.imag() * B;
+  VERIFY_IS_APPROX(resB, (D.imag() * B).eval());
+}
+
+// A sparse-sparse product evaluates a dense-backed view first: it reserves nonZerosEstimate() entries, size() for that
+// view, and traverses a column of its lhs once per rhs entry. A pruned sparse operand is passed through.
+template <int Order>
+void test_sparse_view_sparse_product() {
+  using DenseMat = Matrix<double, Dynamic, Dynamic, Order>;
+  using SpMat = SparseMatrix<double, Order>;
+  using OtherSpMat = SparseMatrix<double, Order == ColMajor ? RowMajor : ColMajor>;
+  using DenseView = SparseView<DenseMat>;
+  using SparseOperandView = SparseView<SpMat>;
+  STATIC_CHECK(
+      (std::is_same<typename internal::nested_eval<DenseView, Dynamic>::type, typename DenseView::PlainObject>::value));
+  STATIC_CHECK(
+      (!std::is_same<typename internal::nested_eval<DenseView, 1>::type, typename DenseView::PlainObject>::value));
+  STATIC_CHECK((!std::is_same<typename internal::nested_eval<SparseOperandView, Dynamic>::type,
+                              typename SparseOperandView::PlainObject>::value));
+
+  const Index n = 200;
+  const DenseMat D = (DenseMat::Random(n, n).array().abs() < 0.5).select(DenseMat::Random(n, n), 0.0);
+  const SpMat A = D.sparseView();
+  const SpMat S = (DenseMat::Random(n, n).array().abs() < 0.05).select(DenseMat::Random(n, n), 0.0).sparseView();
+  const MatrixXd denseS = S.toDense();
+
+  SpMat C = D.sparseView() * S;
+  VERIFY_IS_APPROX(C.toDense(), (D * denseS).eval());
+  C = S * D.sparseView();
+  VERIFY_IS_APPROX(C.toDense(), (denseS * D).eval());
+  C = A.pruned() * S;
+  VERIFY_IS_APPROX(C.toDense(), (D * denseS).eval());
+  C = S * A.pruned();
+  VERIFY_IS_APPROX(C.toDense(), (denseS * D).eval());
+  OtherSpMat Ct = D.sparseView() * S;
+  VERIFY_IS_APPROX(Ct.toDense(), (D * denseS).eval());
+
+  // The identity view has n entries; reserving its size() would take n * n.
+  max_sparse_reallocation = 0;
+  C = DenseMat::Identity(n, n).sparseView() * S;
+  VERIFY_IS_APPROX(C.toDense(), denseS);
+  VERIFY(max_sparse_reallocation < n * n / 4);
+}
+
 template <typename = void>
 void test_sparse_product_mul_assign() {
   SparseMatrix<double> A(3, 3), B(3, 3);
@@ -2279,6 +2386,12 @@ EIGEN_DECLARE_TEST(sparse_product) {
     CALL_SUBTEST_10((test_dense_sparse_array_destination<ColMajor>()));
     CALL_SUBTEST_10((test_dense_sparse_array_destination<RowMajor>()));
     CALL_SUBTEST_12((test_sparse_outer_quaternion_order<>()));
+    CALL_SUBTEST_12((test_sparse_view_dense_product<ColMajor>()));
+    CALL_SUBTEST_12((test_sparse_view_dense_product<RowMajor>()));
+    CALL_SUBTEST_12((test_sparse_unary_view_dense_product<ColMajor>()));
+    CALL_SUBTEST_12((test_sparse_unary_view_dense_product<RowMajor>()));
+    CALL_SUBTEST_12((test_sparse_view_sparse_product<ColMajor>()));
+    CALL_SUBTEST_12((test_sparse_view_sparse_product<RowMajor>()));
     CALL_SUBTEST_14((test_dense_sparse_quaternion_order<ColMajor>()));
     CALL_SUBTEST_14((test_dense_sparse_quaternion_order<RowMajor>()));
     CALL_SUBTEST_11((test_sparse_product_operand_order<true, ColMajor, ColMajor, ColMajor>()));
