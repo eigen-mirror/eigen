@@ -91,6 +91,10 @@ struct functor_traits<compound_assign_op<DstScalar, SrcScalar, Func>> {
 template <typename DstScalar, typename SrcScalar = DstScalar>
 struct add_assign_op : compound_assign_op<DstScalar, SrcScalar, scalar_sum_op<DstScalar, SrcScalar>> {};
 
+// Empty specialization for a void source scalar (dense += permutation).
+template <typename DstScalar>
+struct add_assign_op<DstScalar, void> {};
+
 template <typename DstScalar, typename SrcScalar>
 struct functor_traits<add_assign_op<DstScalar, SrcScalar>> : add_assign_op<DstScalar, SrcScalar>::traits {};
 
@@ -104,6 +108,10 @@ struct sub_assign_op : compound_assign_op<DstScalar, SrcScalar, scalar_differenc
   EIGEN_STATIC_ASSERT((!std::is_same<DstScalar, bool>::value || !std::is_same<SrcScalar, bool>::value),
                       BOOLEAN_SUBTRACTION_IS_NOT_SUPPORTED__CAST_TO_A_SIGNED_INTEGER_TYPE)
 };
+
+// Empty specialization for a void source scalar (dense -= permutation).
+template <typename DstScalar>
+struct sub_assign_op<DstScalar, void> {};
 
 template <typename DstScalar, typename SrcScalar>
 struct functor_traits<sub_assign_op<DstScalar, SrcScalar>> : sub_assign_op<DstScalar, SrcScalar>::traits {};

@@ -698,6 +698,12 @@ m3 -= s1 * m2.conjugate() * m1.adjoint().triangularView<Eigen::Lower>()
 m3  = m1.triangularView<Eigen::Upper>() * m2.triangularView<Eigen::Lower>()  // dense result \endcode
 </td></tr>
 <tr><td>
+Lazy sums with dense matrices:\n (dense result, no dense copy of the view is formed)
+</td><td>\code
+m3 = m2 + m1.triangularView<Eigen::Upper>()
+m3 = m1.triangularView<Eigen::UnitLower>() - m2 \endcode
+</td></tr>
+<tr><td>
 Solving linear equations:\n
 \f$ M_2 := L_1^{-1} M_2 \f$ \n
 \f$ M_3 := {L_1^*}^{-1} M_3 \f$ \n

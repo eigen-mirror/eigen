@@ -696,6 +696,25 @@ class InverseImpl<PermutationType, PermutationStorage> : public EigenBase<Invers
     return Product<InverseType, OtherDerived, DefaultProduct>(derived(), matrix.derived());
   }
 
+  /** \returns the product of the inverse permutations \c *this and \a other, as a plain permutation.
+   *
+   * With \c *this \f$ = P^{-1} \f$ and \a other \f$ = Q^{-1} \f$, the result is \f$ (QP)^{-1} \f$. It is formed in
+   * one pass over the indices; neither inverse is evaluated.
+   */
+  template <typename Other>
+  PlainPermutationType operator*(const InverseImpl<Other, PermutationStorage>& other) const {
+    using StorageIndex = typename PlainPermutationType::StorageIndex;
+    const auto& lhs = derived().nestedExpression();
+    const auto& rhs = other.derived().nestedExpression();
+    EIGEN_INTERNAL_ASSERT_SAME_ROWS(lhs, rhs);
+    PlainPermutationType result(lhs.size());
+    // (P^-1 * Q^-1)(Q(P(i))) = i.
+    for (Index i = 0; i < lhs.size(); ++i)
+      result.indices().coeffRef(Index(rhs.indices().coeff(Index(lhs.indices().coeff(i))))) =
+          internal::convert_index<StorageIndex>(i);
+    return result;
+  }
+
   // Lazy sums with a dense or diagonal matrix, as for PermutationBase; the inverse is read as the transposed 0/1
   // matrix.
   /** \returns the lazy sum of the inverse permutation and the dense matrix \a matrix */
@@ -754,9 +773,55 @@ const PermutationWrapper<const Derived> MatrixBase<Derived>::asPermutation() con
 
 namespace internal {
 
+struct Permutation2Dense {};
+
 template <>
 struct AssignmentKind<DenseShape, PermutationShape> {
-  using Kind = EigenBase2EigenBase;
+  using Kind = Permutation2Dense;
+};
+
+// dst(i, j) = func(dst(i, j), 1) at the n ones of a permutation, which are at (indices(k), k).
+template <typename Dst, typename PermutationType, typename Functor>
+EIGEN_DEVICE_FUNC void permutation_dense_update(Dst& dst, const PermutationBase<PermutationType>& perm,
+                                                const Functor& func) {
+  using Scalar = typename Dst::Scalar;
+  evaluator<Dst> dstEval(dst);
+  for (Index k = 0; k < perm.size(); ++k)
+    func.assignCoeff(dstEval.coeffRef(Index(perm.indices().coeff(k)), k), Scalar(1));
+}
+// The inverse is the transpose: the same update of the transposed destination.
+template <typename Dst, typename PermutationType, typename Functor>
+EIGEN_DEVICE_FUNC void permutation_dense_update(Dst& dst, const Inverse<PermutationType>& inverse,
+                                                const Functor& func) {
+  auto transposed = dst.transpose();
+  permutation_dense_update(transposed, inverse.nestedExpression(), func);
+}
+
+// Dense ?= permutation or inverse permutation. Assignment resizes the destination and writes the whole matrix;
+// += and -= require matching sizes and touch only the n coefficients where the permutation has a one.
+template <typename DstXprType, typename SrcXprType, typename Functor>
+struct Assignment<DstXprType, SrcXprType, Functor, Permutation2Dense> {
+  using Scalar = typename DstXprType::Scalar;
+
+  EIGEN_DEVICE_FUNC static void run(DstXprType& dst, const SrcXprType& src, const assign_op<Scalar, void>& /*func*/) {
+    const Index dstRows = src.rows();
+    const Index dstCols = src.cols();
+    if ((dst.rows() != dstRows) || (dst.cols() != dstCols)) dst.resize(dstRows, dstCols);
+    EIGEN_INTERNAL_ASSERT_SAME_SHAPE(dst, src);
+    src.evalTo(dst);
+  }
+
+  EIGEN_DEVICE_FUNC static void run(DstXprType& dst, const SrcXprType& src,
+                                    const add_assign_op<Scalar, void>& /*func*/) {
+    EIGEN_INTERNAL_ASSERT_SAME_SHAPE(dst, src);
+    permutation_dense_update(dst, src, add_assign_op<Scalar, Scalar>());
+  }
+
+  EIGEN_DEVICE_FUNC static void run(DstXprType& dst, const SrcXprType& src,
+                                    const sub_assign_op<Scalar, void>& /*func*/) {
+    EIGEN_INTERNAL_ASSERT_SAME_SHAPE(dst, src);
+    permutation_dense_update(dst, src, sub_assign_op<Scalar, Scalar>());
+  }
 };
 
 // Dense ?= (dense or diagonal) +/- permutation, in either order. The permutation's one in column k is at row

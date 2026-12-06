@@ -272,6 +272,28 @@ void permutation_inverse_product(Index size) {
   VERIFY(result.toDenseMatrix().template cast<int>() == lhsDense.transpose());
   const OtherPermutationType inverse = strided.asPermutation().inverse();
   VERIFY(inverse.toDenseMatrix().template cast<int>() == rhsDense.transpose());
+
+  // P^-1 * Q^-1 is a plain permutation of the left factor's type, for every kind of permutation expression.
+  const MatrixXi inverseProduct = lhsDense.transpose() * rhsDense.transpose();
+  STATIC_CHECK(
+      (std::is_same<decltype(lhs.inverse() * rhs.inverse()), typename PermutationType::PlainPermutationType>::value));
+  result = lhs.inverse() * rhs.inverse();
+  VERIFY(result.toDenseMatrix().template cast<int>() == inverseProduct);
+  result = lhs.transpose() * rhs.adjoint();
+  VERIFY(result.toDenseMatrix().template cast<int>() == inverseProduct);
+  result = lhs.indices().asPermutation().inverse() * strided.asPermutation().inverse();
+  VERIFY(result.toDenseMatrix().template cast<int>() == inverseProduct);
+  result = Map<PermutationType>(lhs.indices().data(), size).inverse() *
+           Map<OtherPermutationType>(rhs.indices().data(), size).inverse();
+  VERIFY(result.toDenseMatrix().template cast<int>() == inverseProduct);
+  result = lhs;
+  result = result.inverse() * rhs.inverse();
+  VERIFY(result.toDenseMatrix().template cast<int>() == inverseProduct);
+  result = lhs;
+  result = result.inverse() * result.inverse();
+  VERIFY(result.toDenseMatrix().template cast<int>() == MatrixXi(lhsDense.transpose() * lhsDense.transpose()));
+  result = lhs.inverse() * lhs.inverse().eval().inverse();
+  VERIFY(result.toDenseMatrix().isIdentity());
 }
 
 template <typename PermutationType>
@@ -407,6 +429,65 @@ void permutation_dense_sums(Index size) {
   VERIFY_IS_EQUAL(rowResult, RowMajorMatrixType(a + permDense));
 }
 
+// m += P and m -= P update the n coefficients where the permutation has its ones, for any destination scalar.
+// The dense reference adds the same 0/1 values, so the results are bit-exact.
+template <typename Scalar, int Size, int Options>
+void permutation_dense_compound_assignment(Index size) {
+  using PermutationType = PermutationMatrix<Size>;
+  using MatrixType = Matrix<Scalar, Size, Size, Options>;
+  using DynamicMatrixType = Matrix<Scalar, Dynamic, Dynamic, Options>;
+
+  Matrix<int, Size, 1> indices(size);
+  randomPermutationVector(indices, size);
+  const PermutationType perm(indices);
+  const MatrixType permDense = perm.toDenseMatrix().template cast<Scalar>();
+  const MatrixType a = MatrixType::Random(size, size);
+
+  MatrixType result = a, expected = a;
+  VERIFY_EVALUATION_COUNT(result += perm, 0);
+  expected += permDense;
+  VERIFY_IS_EQUAL(result, expected);
+  VERIFY_EVALUATION_COUNT(result -= perm.inverse(), 0);
+  expected -= permDense.transpose();
+  VERIFY_IS_EQUAL(result, expected);
+  result -= indices.asPermutation();
+  expected -= permDense;
+  VERIFY_IS_EQUAL(result, expected);
+  result += Map<PermutationType>(indices.data(), size).transpose();
+  expected += permDense.transpose();
+  VERIFY_IS_EQUAL(result, expected);
+  VERIFY(&(result += perm) == &result);
+  VERIFY(&(result -= perm) == &result);
+
+  // Destinations that are expressions: a block, and views without direct access.
+  DynamicMatrixType big = DynamicMatrixType::Random(size + 2, size + 3);
+  DynamicMatrixType bigExpected = big;
+  big.block(1, 2, size, size) += perm;
+  bigExpected.block(1, 2, size, size) += permDense;
+  VERIFY_IS_EQUAL(big, bigExpected);
+  big.bottomRightCorner(size, size) -= perm.inverse();
+  bigExpected.bottomRightCorner(size, size) -= permDense.transpose();
+  VERIFY_IS_EQUAL(big, bigExpected);
+  big.block(1, 2, size, size).transpose() += perm;
+  bigExpected.block(1, 2, size, size) += permDense.transpose();
+  VERIFY_IS_EQUAL(big, bigExpected);
+  big.topLeftCorner(size, size).reverse() -= perm.inverse();
+  bigExpected.topLeftCorner(size, size) -= permDense.transpose().reverse();
+  VERIFY_IS_EQUAL(big, bigExpected);
+
+  // += and -= never resize: a destination of another size is an error and stays untouched.
+  DynamicMatrixType larger = DynamicMatrixType::Zero(size + 1, size + 1);
+  VERIFY_RAISES_ASSERT(larger += perm);
+  VERIFY_RAISES_ASSERT(larger -= perm.inverse());
+  VERIFY_IS_EQUAL(larger, DynamicMatrixType(DynamicMatrixType::Zero(size + 1, size + 1)));
+  // Plain assignment still resizes.
+  larger = perm;
+  VERIFY_IS_EQUAL(larger, DynamicMatrixType(permDense));
+  larger.resize(size + 1, size + 1);
+  larger = perm.inverse();
+  VERIFY_IS_EQUAL(larger, DynamicMatrixType(permDense.transpose()));
+}
+
 // Operands for which a two-pass assignment (other operand, then the ones) differs from the coefficient-wise sum.
 void permutation_dense_sum_assignment_regressions() {
   // dst + (a + 1) = 0 for dst = -2^53 and a = 2^53, (dst + a) + 1 = 1.
@@ -447,6 +528,15 @@ void permutation_inverse_product_temporaries() {
   VERIFY_RAISES_ASSERT(lhs * mismatched.inverse());
   PermutationMatrix<Dynamic> empty(0);
   VERIFY_EVALUATION_COUNT(result = empty * empty.inverse(), 0);
+  VERIFY_IS_EQUAL(result.size(), 0);
+
+  // P^-1 * Q^-1 allocates only its result and checks the sizes, as the other products do.
+  result.resize(17);
+  VERIFY_EVALUATION_COUNT(result = lhs.inverse() * rhs.inverse(), 1);
+  VERIFY(result.toDenseMatrix() == MatrixXi(lhs.toDenseMatrix().transpose() * rhs.toDenseMatrix().transpose()));
+  VERIFY_RAISES_ASSERT(lhs.inverse() * mismatched.inverse());
+  VERIFY_RAISES_ASSERT(mismatched.inverse() * lhs.inverse());
+  VERIFY_EVALUATION_COUNT(result = empty.inverse() * empty.inverse(), 0);
   VERIFY_IS_EQUAL(result.size(), 0);
 }
 
@@ -543,5 +633,15 @@ EIGEN_DECLARE_TEST(permutationmatrices) {
     CALL_SUBTEST_10((permutation_dense_sums<double, Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
     CALL_SUBTEST_10(
         (permutation_dense_sums<std::complex<double>, Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
+  }
+  CALL_SUBTEST_11((permutation_dense_compound_assignment<float, 1, ColMajor>(1)));
+  CALL_SUBTEST_11((permutation_dense_compound_assignment<double, 3, RowMajor>(3)));
+  CALL_SUBTEST_11((permutation_dense_compound_assignment<std::complex<double>, 4, ColMajor>(4)));
+  CALL_SUBTEST_11((permutation_dense_compound_assignment<int, 5, ColMajor>(5)));
+  for (int i = 0; i < g_repeat; i++) {
+    CALL_SUBTEST_11((permutation_dense_compound_assignment<float, Dynamic, RowMajor>(
+        internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
+    CALL_SUBTEST_11((permutation_dense_compound_assignment<std::complex<float>, Dynamic, ColMajor>(
+        internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
   }
 }

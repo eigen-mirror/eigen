@@ -12,6 +12,8 @@
 #define EIGEN_NO_DEPRECATED_WARNING
 #endif
 
+#define TEST_ENABLE_TEMPORARY_TRACKING
+
 #include "main.h"
 
 template <typename ViewType, typename = void>
@@ -282,6 +284,211 @@ void triangular_diagonal_sum(const MatrixType& m) {
   VERIFY_IS_APPROX(result, viewDense + diagDense);
 }
 
+// dense +/- view is a lazy dense expression. Its value is the dense sum with the densified view: zero outside a
+// triangular view's triangle, the mirrored conjugate for a self-adjoint view, and the implicit unit or zero diagonal.
+template <unsigned int Mode, typename MatrixType>
+void triangular_dense_sum(const MatrixType& m) {
+  using Scalar = typename MatrixType::Scalar;
+  using DynamicMatrixType = Matrix<Scalar, Dynamic, Dynamic>;
+  using OtherOrderMatrixType = Matrix<Scalar, MatrixType::RowsAtCompileTime, MatrixType::ColsAtCompileTime,
+                                      MatrixType::IsRowMajor ? ColMajor : RowMajor>;
+
+  const Index rows = m.rows();
+  const Index cols = m.cols();
+  const MatrixType a = MatrixType::Random(rows, cols);
+  const MatrixType t = MatrixType::Random(rows, cols);
+  const auto view = internal::make_triangular_base_cwise_view<Mode>(t);
+  const MatrixType viewDense = view.toDenseMatrix();
+
+  MatrixType result(rows, cols);
+  VERIFY_EVALUATION_COUNT(result.noalias() = a + view, 0);
+  VERIFY_IS_EQUAL(result, MatrixType(a + viewDense));
+  VERIFY_EVALUATION_COUNT(result.noalias() = view - a, 0);
+  VERIFY_IS_EQUAL(result, MatrixType(viewDense - a));
+  result = view + a;
+  VERIFY_IS_EQUAL(result, MatrixType(viewDense + a));
+  result = a - view;
+  VERIFY_IS_EQUAL(result, MatrixType(a - viewDense));
+
+  // The sum is an ordinary dense expression: coefficients, compound assignment, nesting, products.
+  const Index i = internal::random<Index>(0, rows - 1);
+  const Index j = internal::random<Index>(0, cols - 1);
+  VERIFY_IS_EQUAL((a + view)(i, j), a(i, j) + viewDense(i, j));
+  MatrixType expected = a;
+  result = a;
+  result += a + view;
+  expected += a + viewDense;
+  VERIFY_IS_EQUAL(result, expected);
+  result -= view - a;
+  expected -= viewDense - a;
+  VERIFY_IS_EQUAL(result, expected);
+  VERIFY_IS_APPROX(MatrixType(Scalar(2) * (a - view) + view), Scalar(2) * (a - viewDense) + viewDense);
+  VERIFY_IS_APPROX((a + view) * a.adjoint(), (a + viewDense) * a.adjoint());
+  VERIFY_IS_APPROX((view - a).transpose().eval(), (viewDense - a).transpose());
+
+  // Operands of the other storage order, and a view of an expression.
+  const OtherOrderMatrixType otherA = a;
+  const OtherOrderMatrixType otherT = t;
+  result = a + internal::make_triangular_base_cwise_view<Mode>(otherT);
+  VERIFY_IS_EQUAL(result, MatrixType(a + viewDense));
+  result = view - otherA;
+  VERIFY_IS_EQUAL(result, MatrixType(viewDense - a));
+  result = a + internal::make_triangular_base_cwise_view<Mode>(t + t);
+  VERIFY_IS_EQUAL(result, MatrixType(a + internal::make_triangular_base_cwise_view<Mode>(t + t).toDenseMatrix()));
+
+  // A block as the destination, and a view of a block.
+  DynamicMatrixType big = DynamicMatrixType::Random(rows + 2, cols + 3);
+  DynamicMatrixType bigExpected = big;
+  big.block(1, 2, rows, cols) = a - view;
+  bigExpected.block(1, 2, rows, cols) = a - viewDense;
+  VERIFY_IS_EQUAL(big, bigExpected);
+  big.block(1, 2, rows, cols) += view + a;
+  bigExpected.block(1, 2, rows, cols) += viewDense + a;
+  VERIFY_IS_EQUAL(big, bigExpected);
+  const DynamicMatrixType padded = DynamicMatrixType::Random(rows + 2, cols + 3);
+  const auto blockView = internal::make_triangular_base_cwise_view<Mode>(padded.block(1, 2, rows, cols));
+  result = blockView + a;
+  VERIFY_IS_EQUAL(result, MatrixType(blockView.toDenseMatrix() + a));
+
+  // The destination may be the dense operand and the nested matrix of the view. A triangular view reads only
+  // coefficient (i, j) of it, so the sum is evaluated in place. A self-adjoint view also reads (j, i), which makes
+  // the sum evaluate into a temporary first unless noalias() promises there is no alias.
+  const MatrixType viewOfA = internal::make_triangular_base_cwise_view<Mode>(a).toDenseMatrix();
+  result = a;
+  result = result + internal::make_triangular_base_cwise_view<Mode>(result);
+  VERIFY_IS_EQUAL(result, MatrixType(a + viewOfA));
+  result = a;
+  result = internal::make_triangular_base_cwise_view<Mode>(result) - t;
+  VERIFY_IS_EQUAL(result, MatrixType(viewOfA - t));
+  result = a;
+  result = t - internal::make_triangular_base_cwise_view<Mode>(result);
+  VERIFY_IS_EQUAL(result, MatrixType(t - viewOfA));
+  result = a;
+  result += internal::make_triangular_base_cwise_view<Mode>(result) + t;
+  VERIFY_IS_EQUAL(result, MatrixType(a + (viewOfA + t)));
+  result = a;
+  result = Scalar(2) * (internal::make_triangular_base_cwise_view<Mode>(result) - t);
+  VERIFY_IS_EQUAL(result, MatrixType(Scalar(2) * (viewOfA - t)));
+  result = a;
+  result = -((t + internal::make_triangular_base_cwise_view<Mode>(result)) + t);
+  VERIFY_IS_EQUAL(result, MatrixType(-((t + viewOfA) + t)));
+
+  // The same holds through select(), the array wrappers and a triangular view of the sum. A triangular view of such
+  // a sum, assigned alone, zeroes the opposite triangle while the self-adjoint view still reads it.
+  using MaskType = Array<bool, MatrixType::RowsAtCompileTime, MatrixType::ColsAtCompileTime>;
+  const MatrixType sumOfA = viewOfA + t;
+  const MatrixType upperOfSum = sumOfA.template triangularView<Upper>();
+  const MaskType mask = MatrixType::Random(rows, cols).real().array() > typename NumTraits<Scalar>::Real(0);
+  result = a;
+  result =
+      t - internal::make_triangular_base_cwise_view<Upper>(internal::make_triangular_base_cwise_view<Mode>(result) + t);
+  VERIFY_IS_EQUAL(result, MatrixType(t - upperOfSum));
+  result = a;
+  result = mask.select(internal::make_triangular_base_cwise_view<Mode>(result) + t, t);
+  VERIFY_IS_EQUAL(result, MatrixType(mask.select(sumOfA, t)));
+  result = a;
+  result.array() = (internal::make_triangular_base_cwise_view<Mode>(result) + t).array() * Scalar(2);
+  VERIFY_IS_EQUAL(result, MatrixType(sumOfA * Scalar(2)));
+  result = a;
+  result = ((internal::make_triangular_base_cwise_view<Mode>(result) + t).array() * t.array()).matrix();
+  VERIFY_IS_APPROX(result, MatrixType(sumOfA.cwiseProduct(t)));
+  result = a;
+  result = (internal::make_triangular_base_cwise_view<Mode>(result) + t).template triangularView<Upper>();
+  VERIFY_IS_EQUAL(result, upperOfSum);
+  result = a;
+  result = (t - internal::make_triangular_base_cwise_view<Mode>(result)).template triangularView<StrictlyLower>();
+  VERIFY_IS_EQUAL(result, MatrixType(MatrixType(t - viewOfA).template triangularView<StrictlyLower>()));
+
+  EIGEN_IF_CONSTEXPR (MatrixType::SizeAtCompileTime == Dynamic) {
+    const int temporaries = (Mode & SelfAdjoint) != 0 ? 1 : 0;
+    VERIFY_EVALUATION_COUNT(result = a + view, temporaries);
+    VERIFY_EVALUATION_COUNT(result = Scalar(2) * (a - view), temporaries);
+    VERIFY_EVALUATION_COUNT(result = mask.select(a + view, t), temporaries);
+    VERIFY_EVALUATION_COUNT(result = (a + view).template triangularView<Upper>(), temporaries);
+  }
+}
+
+// A product nested in the view is evaluated once, and before the destination is written. The view is rebuilt by
+// each evaluator an enclosing expression makes (one per column of a column-wise reduction), so a view that did not
+// ask for evaluation before nesting would redo the product each time, and the Dense + Diagonal assignment would read
+// the destination while writing it.
+template <unsigned int Mode, typename MatrixType>
+void triangular_dense_sum_nested_product(const MatrixType& m) {
+  using Scalar = typename MatrixType::Scalar;
+  const Index n = m.rows();
+  const MatrixType x = MatrixType::Random(n, n);
+  const MatrixType y = MatrixType::Random(n, n);
+  const MatrixType z = MatrixType::Random(n, n);
+  const Matrix<Scalar, MatrixType::RowsAtCompileTime, 1> d =
+      Matrix<Scalar, MatrixType::RowsAtCompileTime, 1>::Random(n);
+  const MatrixType yz = y * z;
+  const MatrixType viewDense = internal::make_triangular_base_cwise_view<Mode>(yz).toDenseMatrix();
+  const MatrixType denseSum = x + viewDense;
+
+  EIGEN_IF_CONSTEXPR (MatrixType::SizeAtCompileTime == Dynamic) {
+    // The product, and the sum that the column-wise reduction nests as a temporary. Not one product per column.
+    Matrix<Scalar, 1, Dynamic> sums(n);
+    VERIFY_EVALUATION_COUNT(sums = (x + internal::make_triangular_base_cwise_view<Mode>(y * z)).colwise().sum(), 2);
+    VERIFY_IS_APPROX(sums, denseSum.colwise().sum());
+  }
+
+  // The destination is the left operand of the nested product.
+  MatrixType c = y;
+  c = (x + internal::make_triangular_base_cwise_view<Mode>(c * z)) + d.asDiagonal();
+  VERIFY_IS_APPROX(c, MatrixType(x + internal::make_triangular_base_cwise_view<Mode>(y * z).toDenseMatrix() +
+                                 MatrixType(d.asDiagonal())));
+  c = z;
+  c = (internal::make_triangular_base_cwise_view<Mode>(y * c) - x) - d.asDiagonal();
+  VERIFY_IS_APPROX(c, MatrixType(internal::make_triangular_base_cwise_view<Mode>(y * z).toDenseMatrix() - x -
+                                 MatrixType(d.asDiagonal())));
+}
+
+// A real dense operand with a complex view, and a 1x1 view.
+template <int>
+void triangular_dense_sum_mixed() {
+  const MatrixXd a = MatrixXd::Random(5, 5);
+  const MatrixXcd t = MatrixXcd::Random(5, 5);
+  MatrixXcd result = a + t.triangularView<UnitUpper>();
+  VERIFY_IS_EQUAL(result, MatrixXcd(a + t.triangularView<UnitUpper>().toDenseMatrix()));
+  result = t.selfadjointView<Lower>() - a;
+  VERIFY_IS_EQUAL(result, MatrixXcd(t.selfadjointView<Lower>().toDenseMatrix() - a));
+
+  const Matrix<float, 1, 1> a1 = Matrix<float, 1, 1>::Random();
+  const Matrix<float, 1, 1> t1 = Matrix<float, 1, 1>::Random();
+  VERIFY_IS_EQUAL((a1 + t1.triangularView<Upper>()).sum(), a1(0) + t1(0));
+  VERIFY_IS_EQUAL((a1 - t1.triangularView<UnitLower>()).sum(), a1(0) - 1.0f);
+  VERIFY_IS_EQUAL((t1.triangularView<StrictlyUpper>() - a1).sum(), -a1(0));
+
+  // A self-adjoint view of Random(), which returns a new value on each read, reads each stored coefficient once.
+  const MatrixXd symmetric = MatrixXd::Zero(5, 5) + MatrixXd::Random(5, 5).selfadjointView<Upper>();
+  VERIFY_IS_EQUAL(symmetric, MatrixXd(symmetric.transpose()));
+  const MatrixXcd hermitian = MatrixXcd::Random(5, 5).selfadjointView<Lower>() - MatrixXcd::Zero(5, 5);
+  VERIFY_IS_EQUAL(MatrixXcd(hermitian.triangularView<StrictlyUpper>()),
+                  MatrixXcd(hermitian.adjoint().triangularView<StrictlyUpper>()));
+
+  // A triangular view of the transposed destination aliases it as a.transpose() does, and debug builds report it.
+  const MatrixXd b = MatrixXd::Random(5, 5);
+  MatrixXd r = b;
+  VERIFY_RAISES_ASSERT(r = r.triangularView<Lower>().transpose() + a);
+  VERIFY_RAISES_ASSERT(r = a - r.transpose().triangularView<StrictlyUpper>());
+  VERIFY_IS_EQUAL(r, b);
+  r = b.triangularView<Lower>().transpose() + a;
+  VERIFY_IS_EQUAL(r, MatrixXd(b.triangularView<Lower>().toDenseMatrix().transpose() + a));
+
+  // A vector-shaped view has no linear access; its coefficients are read by (row, column).
+  using Vector4 = Matrix<double, 4, 1>;
+  using RowVector4 = Matrix<double, 1, 4>;
+  const Vector4 av = Vector4::Random();
+  const Vector4 tv = Vector4::Random();
+  const Vector4 tvDense = tv.triangularView<Upper>().toDenseMatrix();
+  VERIFY_IS_EQUAL((av + tv.triangularView<Upper>()).eval(), Vector4(av + tvDense));
+  VERIFY_IS_EQUAL((tv.triangularView<Upper>() - av)(2, 0), tvDense(2) - av(2));
+  const RowVector4 aw = av.transpose();
+  const RowVector4 tw = tv.transpose();
+  VERIFY_IS_EQUAL((aw - tw.triangularView<UnitLower>()).eval(),
+                  RowVector4(aw - tw.triangularView<UnitLower>().toDenseMatrix()));
+}
+
 template <typename MatrixType>
 void triangular_deprecated(const MatrixType& m) {
   Index rows = m.rows();
@@ -321,6 +528,17 @@ void triangular_square(const MatrixType& m) {
   triangular_diagonal_sum<Lower>(m);
   triangular_diagonal_sum<Upper | SelfAdjoint>(m);
   triangular_diagonal_sum<Lower | SelfAdjoint>(m);
+  triangular_dense_sum<Upper>(m);
+  triangular_dense_sum<Lower>(m);
+  triangular_dense_sum<StrictlyUpper>(m);
+  triangular_dense_sum<StrictlyLower>(m);
+  triangular_dense_sum<UnitUpper>(m);
+  triangular_dense_sum<UnitLower>(m);
+  triangular_dense_sum<Upper | SelfAdjoint>(m);
+  triangular_dense_sum<Lower | SelfAdjoint>(m);
+  triangular_dense_sum_nested_product<Upper>(m);
+  triangular_dense_sum_nested_product<UnitLower>(m);
+  triangular_dense_sum_nested_product<Lower | SelfAdjoint>(m);
   triangular_setters(m);
 
   RealScalar largerEps = 10 * test_precision<RealScalar>();
@@ -521,6 +739,12 @@ void triangular_rect(const MatrixType& m) {
   triangular_structured_sum<Lower>(m1);
   triangular_structured_sum<StrictlyUpper>(m1);
   triangular_structured_sum<StrictlyLower>(m1);
+  triangular_dense_sum<Upper>(m1);
+  triangular_dense_sum<Lower>(m1);
+  triangular_dense_sum<StrictlyUpper>(m1);
+  triangular_dense_sum<StrictlyLower>(m1);
+  triangular_dense_sum<UnitUpper>(m1);
+  triangular_dense_sum<UnitLower>(m1);
   triangular_setters(m1);
   m1.setRandom();
   m2 = m1.template triangularView<Upper>();
@@ -735,6 +959,7 @@ EIGEN_DECLARE_TEST(triangular) {
   CALL_SUBTEST_12(triangular_empty_extents<RowMajor>());
   CALL_SUBTEST_1(bug_159());
   CALL_SUBTEST_1(triangular_nested_expression<>());
+  CALL_SUBTEST_1(triangular_dense_sum_mixed<0>());
 
   // Triangular solve/product at blocking boundaries (deterministic, outside g_repeat).
   CALL_SUBTEST_11(triangular_at_blocking_boundaries<0>());

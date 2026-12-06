@@ -57,6 +57,37 @@ make_triangular_base_cwise_view(const Expression& expression) {
   return ReturnType(expression);
 }
 
+template <typename ViewType>
+class TriangularDenseView;
+
+template <typename ViewType>
+struct traits<TriangularDenseView<ViewType>> : traits<typename traits<ViewType>::FullMatrixType> {
+  static constexpr unsigned int Flags = traits<typename traits<ViewType>::FullMatrixType>::Flags & RowMajorBit;
+};
+
+/** \internal
+ * Dense expression of a triangular or self-adjoint view, for coefficient-wise expressions that mix the view with a
+ * dense operand. With the view's triangle \f$ T \f$ and nested expression \f$ A \f$, coefficient \f$ (i,j) \f$ is
+ * \f$ A_{ij} \f$ in the strict part of \f$ T \f$, and outside \f$ T \f$ it is 0 for a triangular view and
+ * \f$ \overline{A_{ji}} \f$ for a self-adjoint one. The diagonal is \f$ A_{ii} \f$, or the implicit 1 or 0 of
+ * the #UnitDiag and #ZeroDiag modes. The view is not copied to a dense matrix.
+ */
+template <typename ViewType>
+class TriangularDenseView : public MatrixBase<TriangularDenseView<ViewType>> {
+ public:
+  using Base = MatrixBase<TriangularDenseView>;
+  EIGEN_DENSE_PUBLIC_INTERFACE(TriangularDenseView)
+
+  EIGEN_DEVICE_FUNC explicit TriangularDenseView(const ViewType& view) : m_view(view) {}
+
+  EIGEN_DEVICE_FUNC constexpr Index rows() const noexcept { return m_view.rows(); }
+  EIGEN_DEVICE_FUNC constexpr Index cols() const noexcept { return m_view.cols(); }
+  EIGEN_DEVICE_FUNC constexpr const ViewType& nestedView() const noexcept { return m_view; }
+
+ protected:
+  const ViewType m_view;
+};
+
 }  // namespace internal
 
 /** \class TriangularBase
@@ -275,6 +306,44 @@ class TriangularBase : public EigenBase<Derived> {
             std::enable_if_t<(int(Mode_) & (int(UnitDiag) | int(ZeroDiag))) == 0, int> = 0>
   friend EIGEN_DEVICE_FUNC inline auto operator-(const DiagonalBase<OtherDerived>& lhs, const Derived& rhs) {
     return internal::make_triangular_base_cwise_view<Mode>(lhs.derived() - rhs.nestedExpression());
+  }
+
+  // Sums with a dense matrix are dense and lazy: the view is read through internal::TriangularDenseView, which
+  // synthesizes the coefficients outside the stored triangle and a unit or zero diagonal. No dense copy of the view
+  // is formed, so `A + T` composes with the enclosing expression like `A + B` does. Coefficient (i, j) of a
+  // self-adjoint view also reads coefficient (j, i) of its nested expression, so an assignment of such a sum is
+  // evaluated into a temporary first, unless noalias() promises that the destination is not that expression.
+
+  /** \returns the lazy dense sum of \c *this and the dense matrix \a other. Outside the stored triangle the view is
+   * zero, or the conjugate transpose of the stored one for a self-adjoint view. Assigning a sum with a self-adjoint
+   * view evaluates it into a temporary, because the view reads both \c (i,j) and \c (j,i) of its nested matrix and the
+   * destination may be that matrix. Use \c noalias() when it is not. A view of the transposed destination, as in
+   * <tt>a = a.triangularView&lt;Lower&gt;().transpose() + b</tt>, aliases it as <tt>a = a.transpose() + b</tt> does;
+   * debug builds report it. */
+  template <typename OtherDerived>
+  EIGEN_DEVICE_FUNC auto operator+(const MatrixBase<OtherDerived>& other) const {
+    return internal::TriangularDenseView<Derived>(derived()) + other.derived();
+  }
+
+  /** \returns the lazy dense difference of \c *this and the dense matrix \a other. The same holds as for the sum: a
+   * self-adjoint view is assigned through a temporary unless the assignment uses \c noalias(). */
+  template <typename OtherDerived>
+  EIGEN_DEVICE_FUNC auto operator-(const MatrixBase<OtherDerived>& other) const {
+    return internal::TriangularDenseView<Derived>(derived()) - other.derived();
+  }
+
+  /** \returns the lazy dense sum of the dense matrix \a lhs and the view \a rhs. The same holds as for the sum
+   * \c view+matrix: a self-adjoint view is assigned through a temporary unless the assignment uses \c noalias(). */
+  template <typename OtherDerived>
+  friend EIGEN_DEVICE_FUNC auto operator+(const MatrixBase<OtherDerived>& lhs, const Derived& rhs) {
+    return lhs.derived() + internal::TriangularDenseView<Derived>(rhs);
+  }
+
+  /** \returns the lazy dense difference of the dense matrix \a lhs and the view \a rhs. The same holds as for the sum
+   * \c view+matrix: a self-adjoint view is assigned through a temporary unless the assignment uses \c noalias(). */
+  template <typename OtherDerived>
+  friend EIGEN_DEVICE_FUNC auto operator-(const MatrixBase<OtherDerived>& lhs, const Derived& rhs) {
+    return lhs.derived() - internal::TriangularDenseView<Derived>(rhs);
   }
 
   template <typename OtherDerived>
@@ -842,6 +911,108 @@ struct unary_evaluator<TriangularView<MatrixType, Mode>, IndexBased> : evaluator
   EIGEN_DEVICE_FUNC unary_evaluator(const XprType& xpr) : Base(xpr.nestedExpression()) {}
 };
 
+// Index-based evaluator of the dense expression of a view. Coefficients outside the stored triangle are
+// synthesized, so there is no packet, direct, or linear access.
+template <typename ViewType>
+struct evaluator<TriangularDenseView<ViewType>> : evaluator_base<TriangularDenseView<ViewType>> {
+  using XprType = TriangularDenseView<ViewType>;
+  using NestedExpression = typename ViewType::NestedExpression;
+  using Scalar = typename XprType::Scalar;
+  using CoeffReturnType = Scalar;
+
+  static constexpr unsigned int Mode = ViewType::Mode;
+  // A self-adjoint view reads a stored coefficient twice, at (i, j) and (j, i). A nested expression that asks to be
+  // evaluated before nesting may not return the same value twice (Random()), so it is evaluated once into a
+  // temporary. A nested product holds such a temporary already; this one replaces it.
+  using NestedEvaluator =
+      std::conditional_t<(Mode & SelfAdjoint) != 0 && (evaluator<NestedExpression>::Flags & EvalBeforeNestingBit) != 0,
+                         evaluator<EvalToTemp<NestedExpression>>, evaluator<NestedExpression>>;
+  static constexpr int CoeffReadCost = int(NestedEvaluator::CoeffReadCost) + int(NumTraits<Scalar>::AddCost);
+  // A nested product is evaluated once into a temporary, as in a dense sum, instead of by every evaluator built
+  // from this expression.
+  static constexpr unsigned int Flags =
+      traits<XprType>::Flags | (evaluator<NestedExpression>::Flags & EvalBeforeNestingBit);
+  static constexpr int Alignment = 0;
+
+  EIGEN_DEVICE_FUNC explicit evaluator(const XprType& xpr) : m_nested(xpr.nestedView().nestedExpression()) {
+    EIGEN_INTERNAL_CHECK_COST_VALUE(CoeffReadCost);
+  }
+
+  EIGEN_DEVICE_FUNC Scalar coeff(Index row, Index col) const {
+    if (row == col)
+      return (Mode & UnitDiag) != 0 ? Scalar(1) : (Mode & ZeroDiag) != 0 ? Scalar(0) : Scalar(m_nested.coeff(row, col));
+    if ((Mode & Upper) != 0 ? row < col : row > col) return m_nested.coeff(row, col);
+    return (Mode & SelfAdjoint) != 0 ? Scalar(numext::conj(m_nested.coeff(col, row))) : Scalar(0);
+  }
+
+ protected:
+  NestedEvaluator m_nested;
+};
+
+// Coefficient (i, j) of a self-adjoint view reads coefficient (j, i) of its nested expression, so an assignment
+// that writes the nested expression column by column changes values still to be read. Like a transpose, that
+// expression is assumed to alias its destination, which makes `A = A.selfadjointView<Lower>() - B` evaluate the
+// right-hand side into a temporary first. A triangular view reads only coefficient (i, j), so it needs none, unless
+// its nested expression contains a self-adjoint view. The rule sees through the coefficient-wise expressions, which
+// keep coefficient (i, j) at (i, j); a Block, Transpose or Reverse of such an expression is not detected.
+template <typename T>
+struct reads_mirrored_coefficients : std::false_type {};
+template <typename ViewType>
+struct reads_mirrored_coefficients<TriangularDenseView<ViewType>>
+    : bool_constant<(int(ViewType::Mode) & int(SelfAdjoint)) != 0 ||
+                    reads_mirrored_coefficients<remove_all_t<typename ViewType::NestedExpression>>::value> {};
+template <typename BinaryOp, typename Lhs, typename Rhs>
+struct reads_mirrored_coefficients<CwiseBinaryOp<BinaryOp, Lhs, Rhs>>
+    : bool_constant<reads_mirrored_coefficients<remove_all_t<Lhs>>::value ||
+                    reads_mirrored_coefficients<remove_all_t<Rhs>>::value> {};
+template <typename UnaryOp, typename Arg>
+struct reads_mirrored_coefficients<CwiseUnaryOp<UnaryOp, Arg>> : reads_mirrored_coefficients<remove_all_t<Arg>> {};
+template <typename TernaryOp, typename Arg1, typename Arg2, typename Arg3>
+struct reads_mirrored_coefficients<CwiseTernaryOp<TernaryOp, Arg1, Arg2, Arg3>>
+    : bool_constant<reads_mirrored_coefficients<remove_all_t<Arg1>>::value ||
+                    reads_mirrored_coefficients<remove_all_t<Arg2>>::value ||
+                    reads_mirrored_coefficients<remove_all_t<Arg3>>::value> {};
+template <typename ExpressionType>
+struct reads_mirrored_coefficients<ArrayWrapper<ExpressionType>>
+    : reads_mirrored_coefficients<remove_all_t<ExpressionType>> {};
+template <typename ExpressionType>
+struct reads_mirrored_coefficients<MatrixWrapper<ExpressionType>>
+    : reads_mirrored_coefficients<remove_all_t<ExpressionType>> {};
+
+// Added to the aliasing the evaluator of the whole expression already assumes (a product, say).
+template <typename Src>
+struct assume_aliasing_or_reads_mirrored
+    : bool_constant<evaluator_assume_aliasing<Src>::value || reads_mirrored_coefficients<Src>::value> {};
+template <typename BinaryOp, typename Lhs, typename Rhs, typename Func>
+struct assignment_assume_aliasing<CwiseBinaryOp<BinaryOp, Lhs, Rhs>, Func>
+    : assume_aliasing_or_reads_mirrored<CwiseBinaryOp<BinaryOp, Lhs, Rhs>> {};
+template <typename UnaryOp, typename Arg, typename Func>
+struct assignment_assume_aliasing<CwiseUnaryOp<UnaryOp, Arg>, Func>
+    : assume_aliasing_or_reads_mirrored<CwiseUnaryOp<UnaryOp, Arg>> {};
+template <typename TernaryOp, typename Arg1, typename Arg2, typename Arg3, typename Func>
+struct assignment_assume_aliasing<CwiseTernaryOp<TernaryOp, Arg1, Arg2, Arg3>, Func>
+    : assume_aliasing_or_reads_mirrored<CwiseTernaryOp<TernaryOp, Arg1, Arg2, Arg3>> {};
+template <typename ExpressionType, typename Func>
+struct assignment_assume_aliasing<ArrayWrapper<ExpressionType>, Func>
+    : assume_aliasing_or_reads_mirrored<ArrayWrapper<ExpressionType>> {};
+template <typename ExpressionType, typename Func>
+struct assignment_assume_aliasing<MatrixWrapper<ExpressionType>, Func>
+    : assume_aliasing_or_reads_mirrored<MatrixWrapper<ExpressionType>> {};
+
+#ifndef EIGEN_NO_DEBUG
+// The dense form of a view reads the view's nested expression, which may be transposed, as in
+// `a = a.triangularView<Lower>().transpose() + b`. The debug check for transpose aliasing looks through it, as it
+// does for `a = a.transpose() + b`.
+template <typename ViewType>
+struct transpose_aliasing_operand<TriangularDenseView<ViewType>> {
+  using NestedExpression = typename ViewType::NestedExpression;
+  static constexpr bool IsTransposed = transpose_aliasing_operand<NestedExpression>::IsTransposed;
+  EIGEN_DEVICE_FUNC static const typename NestedExpression::Scalar* data(const TriangularDenseView<ViewType>& operand) {
+    return transpose_aliasing_operand<NestedExpression>::data(operand.nestedView().nestedExpression());
+  }
+};
+#endif
+
 // Additional assignment kinds:
 struct Triangular2Triangular {};
 struct Triangular2Dense {};
@@ -976,8 +1147,25 @@ struct Assignment<DstXprType, SrcXprType, Functor, Triangular2Triangular> {
 
 template <typename DstXprType, typename SrcXprType, typename Functor>
 struct Assignment<DstXprType, SrcXprType, Functor, Triangular2Dense> {
+  static constexpr unsigned int Mode = SrcXprType::Mode;
+  static constexpr bool SetOpposite = (Mode & SelfAdjoint) == 0;
+  using NestedExpression = remove_all_t<typename SrcXprType::NestedExpression>;
+
   EIGEN_DEVICE_FUNC static void run(DstXprType& dst, const SrcXprType& src, const Functor& func) {
-    call_triangular_assignment_loop<SrcXprType::Mode, (int(SrcXprType::Mode) & int(SelfAdjoint)) == 0>(dst, src, func);
+    run(dst, src, func, reads_mirrored_coefficients<NestedExpression>());
+  }
+
+ private:
+  EIGEN_DEVICE_FUNC static void run(DstXprType& dst, const SrcXprType& src, const Functor& func, std::false_type) {
+    call_triangular_assignment_loop<Mode, SetOpposite>(dst, src, func);
+  }
+
+  // The nested expression contains a self-adjoint view, which reads (j, i) for (i, j), and the loop zeroes the
+  // opposite triangle of a destination that may be the view's matrix. Evaluate the nested expression first. The loop
+  // reads only the nested expression's coefficients, so it takes the plain matrix in place of the view.
+  EIGEN_DEVICE_FUNC static void run(DstXprType& dst, const SrcXprType& src, const Functor& func, std::true_type) {
+    const typename plain_matrix_type<NestedExpression>::type nested(src.nestedExpression());
+    call_triangular_assignment_loop<Mode, SetOpposite>(dst, nested, func);
   }
 };
 

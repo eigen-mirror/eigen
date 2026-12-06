@@ -373,14 +373,26 @@ EIGEN_DEVICE_FUNC inline void MatrixBase<Derived>::adjointInPlace() {
 
 namespace internal {
 
+// Whether an operand of a coefficient-wise binary expression reads its data transposed, and that data. Specialized
+// for operands that blas_traits does not see through, such as the dense form of a triangular view.
+template <typename Operand>
+struct transpose_aliasing_operand {
+  static constexpr bool IsTransposed = blas_traits<Operand>::IsTransposed;
+  EIGEN_DEVICE_FUNC static const typename Operand::Scalar* data(const Operand& operand) {
+    return extract_data(operand);
+  }
+};
+template <typename Operand>
+struct transpose_aliasing_operand<const Operand> : transpose_aliasing_operand<Operand> {};
+
 template <bool DestIsTransposed, typename OtherDerived>
 struct check_transpose_aliasing_compile_time_selector
     : bool_constant<bool(blas_traits<OtherDerived>::IsTransposed) != DestIsTransposed> {};
 
 template <bool DestIsTransposed, typename BinOp, typename DerivedA, typename DerivedB>
 struct check_transpose_aliasing_compile_time_selector<DestIsTransposed, CwiseBinaryOp<BinOp, DerivedA, DerivedB>>
-    : bool_constant<bool(blas_traits<DerivedA>::IsTransposed) != DestIsTransposed ||
-                    bool(blas_traits<DerivedB>::IsTransposed) != DestIsTransposed> {};
+    : bool_constant<transpose_aliasing_operand<DerivedA>::IsTransposed != DestIsTransposed ||
+                    transpose_aliasing_operand<DerivedB>::IsTransposed != DestIsTransposed> {};
 
 template <typename Scalar, bool DestIsTransposed, typename OtherDerived>
 struct check_transpose_aliasing_run_time_selector {
@@ -393,10 +405,10 @@ struct check_transpose_aliasing_run_time_selector {
 template <typename Scalar, bool DestIsTransposed, typename BinOp, typename DerivedA, typename DerivedB>
 struct check_transpose_aliasing_run_time_selector<Scalar, DestIsTransposed, CwiseBinaryOp<BinOp, DerivedA, DerivedB>> {
   EIGEN_DEVICE_FUNC static bool run(const Scalar* dest, const CwiseBinaryOp<BinOp, DerivedA, DerivedB>& src) {
-    return ((blas_traits<DerivedA>::IsTransposed != DestIsTransposed) &&
-            (dest != 0 && dest == (const Scalar*)extract_data(src.lhs()))) ||
-           ((blas_traits<DerivedB>::IsTransposed != DestIsTransposed) &&
-            (dest != 0 && dest == (const Scalar*)extract_data(src.rhs())));
+    return ((transpose_aliasing_operand<DerivedA>::IsTransposed != DestIsTransposed) &&
+            (dest != 0 && dest == (const Scalar*)transpose_aliasing_operand<DerivedA>::data(src.lhs()))) ||
+           ((transpose_aliasing_operand<DerivedB>::IsTransposed != DestIsTransposed) &&
+            (dest != 0 && dest == (const Scalar*)transpose_aliasing_operand<DerivedB>::data(src.rhs())));
   }
 };
 
