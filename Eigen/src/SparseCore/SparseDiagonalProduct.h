@@ -238,11 +238,15 @@ struct sparse_diagonal_product_evaluator<SparseXprType, DiagonalCoeffType, SDP_A
   };
 
   sparse_diagonal_product_evaluator(const SparseXprType& sparseXpr, const DiagonalCoeffType& diagCoeff)
-      : m_sparseXprImpl(sparseXpr), m_diagCoeffImpl(diagCoeff) {}
+      : m_sparseXpr(sparseXpr), m_diagCoeff(diagCoeff), m_sparseXprImpl(m_sparseXpr), m_diagCoeffImpl(m_diagCoeff) {}
 
   Index nonZerosEstimate() const { return m_sparseXprImpl.nonZerosEstimate(); }
 
  protected:
+  // The evaluators refer to their expressions, and "scalar * (a * b)" is evaluated from the temporary product
+  // "(scalar * a) * b": hold the operands here, as the product does.
+  typename ref_selector<SparseXprType>::type m_sparseXpr;
+  typename ref_selector<DiagonalCoeffType>::type m_diagCoeff;
   evaluator<SparseXprType> m_sparseXprImpl;
   vector_evaluator<DiagonalCoeffType> m_diagCoeffImpl;
 };
@@ -288,11 +292,16 @@ struct sparse_diagonal_product_evaluator<SparseXprType, DiagCoeffType, SDP_AsCwi
   };
 
   sparse_diagonal_product_evaluator(const SparseXprType& sparseXpr, const DiagCoeffType& diagCoeff)
-      : m_sparseXprEval(sparseXpr), m_diagCoeffNested(diagCoeff), m_diagCoeffImpl(m_diagCoeffNested) {}
+      : m_sparseXpr(sparseXpr),
+        m_sparseXprEval(m_sparseXpr),
+        m_diagCoeffNested(diagCoeff),
+        m_diagCoeffImpl(m_diagCoeffNested) {}
 
   Index nonZerosEstimate() const { return m_sparseXprEval.nonZerosEstimate(); }
 
  protected:
+  // See the scalar-product case: the operands are held here.
+  typename ref_selector<SparseXprType>::type m_sparseXpr;
   evaluator<SparseXprType> m_sparseXprEval;
   DiagCoeffNested m_diagCoeffNested;
   DiagCoeffEval m_diagCoeffImpl;

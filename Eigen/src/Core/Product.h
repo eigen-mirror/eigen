@@ -54,6 +54,15 @@ struct traits<Product<Lhs, Rhs, Option>> {
       typename product_storage_index<typename LhsTraits::StorageIndex, typename RhsTraits::StorageIndex,
                                      typename LhsTraits::StorageKind, typename RhsTraits::StorageKind>::type;
 
+  // The outer product of a dense and a sparse vector is not materialized: it is iterated in the storage order of the
+  // sparse factor.
+  static constexpr bool LhsIsDense = std::is_same<typename LhsTraits::StorageKind, Dense>::value;
+  static constexpr bool RhsIsDense = std::is_same<typename RhsTraits::StorageKind, Dense>::value;
+  static constexpr bool SparseDenseOuter = std::is_same<StorageKind, Sparse>::value && LhsIsDense != RhsIsDense &&
+                                           int(internal::product_type<Lhs, Rhs>::value) == OuterProduct;
+  static constexpr bool SparseFactorRowMajor =
+      ((LhsIsDense ? int(RhsTraits::Flags) : int(LhsTraits::Flags)) & RowMajorBit) != 0;
+
   enum {
     RowsAtCompileTime = LhsTraits::RowsAtCompileTime,
     ColsAtCompileTime = RhsTraits::ColsAtCompileTime,
@@ -79,7 +88,8 @@ struct traits<Product<Lhs, Rhs, Option>> {
                                (LhsTraits::Flags & RowMajorBit))),
 
     // For other products the storage order is somewhat arbitrary: their evaluators materialize a PlainObject of it.
-    Flags = (MaxRowsAtCompileTime == 1 && MaxColsAtCompileTime != 1)   ? RowMajorBit
+    Flags = SparseDenseOuter ? (SparseFactorRowMajor ? RowMajorBit : NoPreferredStorageOrderBit)
+            : (MaxRowsAtCompileTime == 1 && MaxColsAtCompileTime != 1) ? RowMajorBit
             : (MaxColsAtCompileTime == 1 && MaxRowsAtCompileTime != 1) ? 0
             : (((LhsTraits::Flags & NoPreferredStorageOrderBit) && (RhsTraits::Flags & RowMajorBit)) ||
                ((RhsTraits::Flags & NoPreferredStorageOrderBit) && (LhsTraits::Flags & RowMajorBit)) ||

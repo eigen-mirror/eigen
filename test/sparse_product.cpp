@@ -35,6 +35,7 @@ static long long max_sparse_reallocation;
 #include "sparse.h"
 #include <map>
 #include <set>
+#include <functional>
 
 #define EIGEN_TEST_ANNOYING_SCALAR_DONT_THROW
 #include "AnnoyingScalar.h"
@@ -1501,6 +1502,219 @@ void test_selfadjoint_diagonal_narrow_index() {
   VERIFY_IS_EQUAL(farCoeff(right), SpMat::IsRowMajor ? 6.0 : 0.0);
 }
 
+// Checks the expressions that nest the sparse product xpr against the dense reference ref. A lazily evaluated
+// sparse product is iterated in the storage order of its evaluator, which its traits have to report.
+template <typename Xpr, typename DenseMat>
+void check_nested_lazy_sparse_product(const Xpr& xpr, const DenseMat& ref) {
+  using Scalar = typename Xpr::Scalar;
+  const bool rowMajor = (int(internal::evaluator<Xpr>::Flags) & RowMajorBit) != 0;
+  VERIFY_IS_EQUAL((int(internal::traits<Xpr>::Flags) & RowMajorBit) != 0, rowMajor);
+  VERIFY_IS_EQUAL(bool(xpr.eval().IsRowMajor), rowMajor);
+  VERIFY_IS_APPROX(xpr.eval().toDense(), ref);
+
+  const Scalar factor = internal::random<Scalar>();
+  SparseMatrix<Scalar, ColMajor> colRes;
+  SparseMatrix<Scalar, RowMajor> rowRes;
+  DenseMat denseRes;
+  VERIFY_IS_APPROX(colRes = xpr, ref);
+  VERIFY_IS_APPROX(rowRes = xpr, ref);
+  VERIFY_IS_APPROX(denseRes = xpr, ref);
+  VERIFY_IS_APPROX(colRes = xpr.transpose(), ref.transpose());
+  VERIFY_IS_APPROX(rowRes = xpr.transpose(), ref.transpose());
+  VERIFY_IS_APPROX(colRes = xpr.adjoint(), ref.adjoint());
+  VERIFY_IS_APPROX(colRes = xpr + xpr, ref + ref);
+  VERIFY_IS_APPROX(rowRes = xpr - xpr * factor, ref - ref * factor);
+  VERIFY_IS_APPROX(colRes = -xpr, -ref);
+  VERIFY_IS_APPROX(colRes = xpr.cwiseProduct(xpr), ref.cwiseProduct(ref));
+  VERIFY_IS_APPROX(colRes = xpr.template triangularView<Upper>(), DenseMat(ref.template triangularView<Upper>()));
+  VERIFY_IS_APPROX(rowRes = xpr.block(1, 0, ref.rows() - 1, ref.cols()), ref.block(1, 0, ref.rows() - 1, ref.cols()));
+  const DenseMat x = DenseMat::Random(ref.cols(), 2);
+  VERIFY_IS_APPROX(denseRes = xpr * x, ref * x);
+  VERIFY_IS_APPROX(colRes = xpr * factor, ref * factor);
+  // factor * (a * b) is evaluated as (factor * a) * b, a product that does not outlive the evaluator's construction.
+  VERIFY_IS_APPROX(colRes = factor * xpr, factor * ref);
+  VERIFY_IS_APPROX(rowRes = factor * xpr, factor * ref);
+  VERIFY_IS_APPROX(denseRes = factor * xpr, factor * ref);
+  VERIFY_IS_APPROX(colRes = (factor * xpr).transpose(), factor * ref.transpose());
+  VERIFY_IS_APPROX(rowRes = factor * xpr + factor * xpr, factor * ref + factor * ref);
+}
+
+// The operands are expressions whose evaluators refer to them: blocks, a sparse view and a triangular view.
+template <typename Scalar, int Order>
+void test_sparse_diagonal_product_nesting() {
+  using SparseMat = SparseMatrix<Scalar, Order>;
+  using DenseMat = Matrix<Scalar, Dynamic, Dynamic>;
+  using DenseVec = Matrix<Scalar, Dynamic, 1>;
+  const Index rows = internal::random<Index>(4, 12), cols = internal::random<Index>(4, 12);
+  DenseMat refS = DenseMat::Zero(rows, cols);
+  SparseMat s(rows, cols);
+  initSparse<Scalar>(0.5, refS, s);
+  const DenseVec dr = DenseVec::Random(rows), dc = DenseVec::Random(cols);
+  const DiagonalMatrix<Scalar, Dynamic> diagRows(dr), diagCols(dc);
+  const Index r0 = internal::random<Index>(0, rows - 2), nr = internal::random<Index>(1, rows - r0);
+  const Index c0 = internal::random<Index>(0, cols - 2), nc = internal::random<Index>(1, cols - c0);
+  const Index n = (std::min)(rows, cols);
+
+  check_nested_lazy_sparse_product(diagRows * s, DenseMat(diagRows * refS));
+  check_nested_lazy_sparse_product(s * diagCols, DenseMat(refS * diagCols));
+  check_nested_lazy_sparse_product(dc.asDiagonal() * s.transpose(), DenseMat(dc.asDiagonal() * refS.transpose()));
+  check_nested_lazy_sparse_product(s.adjoint() * dr.asDiagonal(), DenseMat(refS.adjoint() * dr.asDiagonal()));
+  check_nested_lazy_sparse_product(diagRows * s.middleCols(c0, nc), DenseMat(diagRows * refS.middleCols(c0, nc)));
+  check_nested_lazy_sparse_product(s.middleRows(r0, nr) * diagCols, DenseMat(refS.middleRows(r0, nr) * diagCols));
+  check_nested_lazy_sparse_product(dr.segment(r0, nr).asDiagonal() * s.middleRows(r0, nr),
+                                   DenseMat(dr.segment(r0, nr).asDiagonal() * refS.middleRows(r0, nr)));
+  check_nested_lazy_sparse_product(s.middleCols(c0, nc) * dc.segment(c0, nc).asDiagonal(),
+                                   DenseMat(refS.middleCols(c0, nc) * dc.segment(c0, nc).asDiagonal()));
+  check_nested_lazy_sparse_product(s.block(r0, c0, nr, nc) * dc.segment(c0, nc).asDiagonal(),
+                                   DenseMat(refS.block(r0, c0, nr, nc) * dc.segment(c0, nc).asDiagonal()));
+  check_nested_lazy_sparse_product((dr + dr).asDiagonal() * (s + s), DenseMat((dr + dr).asDiagonal() * (refS + refS)));
+  const Scalar factor = internal::random<Scalar>();
+  SparseMat res;
+  VERIFY_IS_APPROX(res = factor * (diagRows * refS.sparseView()), factor * (diagRows * refS));
+  VERIFY_IS_APPROX(res = factor * (refS.sparseView() * diagCols), factor * (refS * diagCols));
+  const DenseMat refUpper = refS.topLeftCorner(n, n).template triangularView<Upper>();
+  check_nested_lazy_sparse_product(dr.head(n).asDiagonal() * s.topLeftCorner(n, n).template triangularView<Upper>(),
+                                   DenseMat(dr.head(n).asDiagonal() * refUpper));
+  check_nested_lazy_sparse_product(s.topLeftCorner(n, n).template triangularView<Upper>() * dc.head(n).asDiagonal(),
+                                   DenseMat(refUpper * dc.head(n).asDiagonal()));
+}
+
+// A sparse selfadjoint view is assigned to a sparse matrix of another StorageIndex, and multiplied by one. The
+// scaled product is such a product: (factor * t) has the StorageIndex of the dense constant.
+template <typename Scalar, int Order>
+void test_sparse_selfadjoint_other_index() {
+  using SparseMat = SparseMatrix<Scalar, Order, int>;
+  using DenseMat = Matrix<Scalar, Dynamic, Dynamic>;
+  const Index size = internal::random<Index>(2, 12);
+  DenseMat refT = DenseMat::Zero(size, size), refUp = DenseMat::Zero(size, size);
+  SparseMat t(size, size), up(size, size);
+  initSparse<Scalar>(0.5, refT, t);
+  initSparse<Scalar>(0.5, refUp, up, ForceRealDiag | MakeUpperTriangular);
+  const DenseMat refA = refUp.template selfadjointView<Upper>();
+  const Scalar factor = internal::random<Scalar>();
+
+  SparseMatrix<Scalar, Order, long long> wide = up.template selfadjointView<Upper>();
+  VERIFY_IS_APPROX(wide.toDense(), refA);
+  SparseMatrix<Scalar, Order, short> narrow = up.template selfadjointView<Upper>();
+  VERIFY_IS_APPROX(narrow.toDense(), refA);
+  wide += up.template selfadjointView<Upper>();
+  VERIFY_IS_APPROX(wide.toDense(), refA + refA);
+  narrow -= up.template selfadjointView<Upper>();
+  VERIFY_IS_APPROX(narrow.toDense(), DenseMat::Zero(size, size));
+
+  const SparseMatrix<Scalar, Order, long long> wideT = t;
+  VERIFY_IS_APPROX(wide = wideT * up.template selfadjointView<Upper>(), refT * refA);
+  VERIFY_IS_APPROX(wide = up.template selfadjointView<Upper>() * wideT, refA * refT);
+
+  SparseMat res;
+  VERIFY_IS_APPROX(res = factor * (t * up.template selfadjointView<Upper>()), factor * (refT * refA));
+  VERIFY_IS_APPROX(res = factor * (up.template selfadjointView<Upper>() * t), factor * (refA * refT));
+  VERIFY_IS_APPROX(res = (factor * (t * up.template selfadjointView<Upper>())).transpose(),
+                   (factor * (refT * refA)).transpose());
+  VERIFY_IS_APPROX(
+      res = factor * (t * up.template selfadjointView<Upper>()) + factor * (up.template selfadjointView<Upper>() * t),
+      factor * (refT * refA) + factor * (refA * refT));
+  VERIFY_IS_APPROX(res = factor * (t.adjoint() * up.template selfadjointView<Upper>()),
+                   factor * (refT.adjoint() * refA));
+}
+
+// The full matrix has up to twice the entries of the stored triangle. With short indices, the 19900 entries above the
+// diagonal of a 200 by 200 matrix make 39800, which fit a long long index and not a short one: a short destination
+// throws std::bad_alloc.
+template <int Order>
+void test_sparse_selfadjoint_index_limit() {
+  using ShortMat = SparseMatrix<double, Order, short>;
+  const Index size = 200;
+  ShortMat up(size, size);
+  Matrix<double, Dynamic, Dynamic> ref = Matrix<double, Dynamic, Dynamic>::Zero(size, size);
+  std::vector<Triplet<double, short>> triplets;
+  for (Index j = 0; j < size; ++j)
+    for (Index i = 0; i < j; ++i) {
+      const double value = double(1 + i + size * j);
+      triplets.emplace_back(short(i), short(j), value);
+      ref(i, j) = ref(j, i) = value;
+    }
+  up.setFromTriplets(triplets.begin(), triplets.end());
+  VERIFY_IS_EQUAL(up.nonZeros(), size * (size - 1) / 2);
+  const Matrix<double, Dynamic, Dynamic> refSym = ref.template selfadjointView<Upper>();
+
+  SparseMatrix<double, Order, long long> wide;
+  wide = up.template selfadjointView<Upper>();
+  VERIFY_IS_EQUAL(wide.nonZeros(), size * (size - 1));
+  VERIFY_IS_EQUAL(wide.toDense(), refSym);
+  wide.setZero();
+  wide += up.template selfadjointView<Upper>();
+  VERIFY_IS_EQUAL(wide.toDense(), refSym);
+
+  SparseMatrix<double, Order, int> mid;
+  mid = up.template selfadjointView<Upper>();
+  VERIFY_IS_EQUAL(mid.toDense(), refSym);
+
+#ifdef EIGEN_EXCEPTIONS
+  const auto throwsBadAlloc = [](const std::function<void()>& assign) {
+    try {
+      assign();
+    } catch (const std::bad_alloc&) {
+      return true;
+    }
+    return false;
+  };
+  ShortMat narrow;
+  VERIFY(throwsBadAlloc([&] { narrow = up.template selfadjointView<Upper>(); }));
+  VERIFY(throwsBadAlloc([&] { narrow += up.template selfadjointView<Upper>(); }));
+#endif
+}
+
+// A 257 by 257 matrix fits a signed char destination when its stored inner indices do; one that would need inner index
+// 256 throws std::bad_alloc and leaves the destination as it was.
+template <int Order>
+void test_sparse_selfadjoint_narrow_coordinates() {
+  using IntMat = SparseMatrix<double, Order, int>;
+  using CharMat = SparseMatrix<double, Order, signed char>;
+  using DenseMat = Matrix<double, Dynamic, Dynamic>;
+  const Index size = 257;
+  const auto makeMatrix = [size](const std::vector<Triplet<double, int>>& triplets) {
+    IntMat m(size, size);
+    m.setFromTriplets(triplets.begin(), triplets.end());
+    return m;
+  };
+
+  const IntMat fits = makeMatrix({{2, 2, 1.0}, {10, 2, 2.0}, {100, 50, 3.0}});
+  DenseMat ref = DenseMat::Zero(size, size);
+  ref(2, 2) = 1.0;
+  ref(10, 2) = ref(2, 10) = 2.0;
+  ref(100, 50) = ref(50, 100) = 3.0;
+  CharMat narrow = fits.template selfadjointView<Lower>();
+  VERIFY_IS_EQUAL(narrow.toDense(), ref);
+  narrow = fits.transpose().template selfadjointView<Upper>();
+  VERIFY_IS_EQUAL(narrow.toDense(), ref);
+  const IntMat full = ref.sparseView();
+  narrow = full.template selfadjointView<Upper | Lower>();
+  VERIFY_IS_EQUAL(narrow.toDense(), ref);
+
+#ifdef EIGEN_EXCEPTIONS
+  const auto throwsBadAlloc = [](const std::function<void()>& assign) {
+    try {
+      assign();
+    } catch (const std::bad_alloc&) {
+      return true;
+    }
+    return false;
+  };
+  // A diagonal entry at inner index 256, and an off-diagonal entry at (200, 1), one of whose two mirror images needs
+  // inner index 200.
+  const IntMat diagonal = makeMatrix({{256, 256, 1.0}});
+  const IntMat offDiagonal = makeMatrix({{200, 1, 1.0}});
+  VERIFY(throwsBadAlloc([&] { narrow = diagonal.template selfadjointView<Lower>(); }));
+  VERIFY(throwsBadAlloc([&] { narrow = diagonal.template selfadjointView<Upper>(); }));
+  VERIFY(throwsBadAlloc([&] { narrow = offDiagonal.template selfadjointView<Lower>(); }));
+  VERIFY(throwsBadAlloc([&] { narrow = offDiagonal.transpose().template selfadjointView<Upper>(); }));
+  const IntMat fullOffDiagonal = DenseMat(offDiagonal.toDense().template selfadjointView<Lower>()).sparseView();
+  VERIFY(throwsBadAlloc([&] { narrow = fullOffDiagonal.template selfadjointView<Upper | Lower>(); }));
+  VERIFY_IS_EQUAL(narrow.toDense(), ref);
+#endif
+}
+
 // Pruned selects the pruned product and drops the entries whose product row or column is empty.
 template <bool Pruned, int LOrder, int ROrder, int DstOrder>
 void test_sparse_product_operand_order() {
@@ -1743,6 +1957,92 @@ void test_sparse_outer_operand_types() {
     VERIFY_IS_EQUAL(it.col(), 2);
     VERIFY_IS_EQUAL(it.value().value, denseColumn(i).value * 5);
   }
+}
+
+template <typename Scalar, int Order>
+void test_sparse_dense_outer_product_nesting() {
+  using SparseMat = SparseMatrix<Scalar, Order>;
+  using DenseMat = Matrix<Scalar, Dynamic, Dynamic>;
+  using DenseVec = Matrix<Scalar, Dynamic, 1>;
+  using RowDenseVec = Matrix<Scalar, 1, Dynamic>;
+  const Index rows = internal::random<Index>(2, 12), cols = internal::random<Index>(2, 12);
+  const Index r = internal::random<Index>(0, rows - 1), c = internal::random<Index>(0, cols - 1);
+  DenseMat refS = DenseMat::Zero(rows, cols);
+  SparseMat s(rows, cols);
+  initSparse<Scalar>(0.5, refS, s);
+  const DenseVec v = DenseVec::Random(rows);
+  const RowDenseVec w = RowDenseVec::Random(cols);
+  const SparseVector<Scalar> sparseCol = s.col(c);
+  const SparseVector<Scalar, RowMajor> sparseRow = s.row(r);
+
+  // dense column * sparse row
+  check_nested_lazy_sparse_product(v * s.row(r), DenseMat(v * refS.row(r)));
+  check_nested_lazy_sparse_product(v * s.middleRows(r, 1), DenseMat(v * refS.row(r)));
+  check_nested_lazy_sparse_product(v * sparseRow, DenseMat(v * refS.row(r)));
+  check_nested_lazy_sparse_product(v * s.col(c).transpose(), DenseMat(v * refS.col(c).transpose()));
+  check_nested_lazy_sparse_product(v * sparseCol.adjoint(), DenseMat(v * refS.col(c).adjoint()));
+  check_nested_lazy_sparse_product((v + v) * (s.row(r) + sparseRow), DenseMat((v + v) * (refS.row(r) + refS.row(r))));
+  // sparse column * dense row
+  check_nested_lazy_sparse_product(s.col(c) * w, DenseMat(refS.col(c) * w));
+  check_nested_lazy_sparse_product(s.middleCols(c, 1) * w, DenseMat(refS.col(c) * w));
+  check_nested_lazy_sparse_product(sparseCol * w, DenseMat(refS.col(c) * w));
+  check_nested_lazy_sparse_product(s.row(r).transpose() * w, DenseMat(refS.row(r).transpose() * w));
+  check_nested_lazy_sparse_product(sparseRow.adjoint() * w, DenseMat(refS.row(r).adjoint() * w));
+  check_nested_lazy_sparse_product((s.col(c) + sparseCol) * (w + w), DenseMat((refS.col(c) + refS.col(c)) * (w + w)));
+}
+
+// An outer product has size1 * size2 entries; the product with a dense operand takes its threaded path (OpenMP) above
+// 20000 of them, and has to estimate the count from the evaluator.
+template <typename Scalar, int Order>
+void test_sparse_dense_outer_product_estimate() {
+  using SparseMat = SparseMatrix<Scalar, Order>;
+  using DenseMat = Matrix<Scalar, Dynamic, Dynamic>;
+  using DenseVec = Matrix<Scalar, Dynamic, 1>;
+  using RowDenseVec = Matrix<Scalar, 1, Dynamic>;
+  const Index n = 160;
+  DenseMat refS = DenseMat::Zero(n, n);
+  SparseMat s(n, n);
+  initSparse<Scalar>(0.99, refS, s);
+  const DenseVec v = DenseVec::Random(n);
+  const RowDenseVec w = RowDenseVec::Random(n);
+  const DenseMat x = DenseMat::Random(n, 2);
+  const DenseMat refRow = v * refS.row(3), refCol = refS.col(3) * w;
+  DenseMat res;
+  VERIFY_IS_APPROX(res = (v * s.row(3)) * x, refRow * x);
+  VERIFY_IS_APPROX(res = (v * s.row(3)) * x.col(0), refRow * x.col(0));
+  VERIFY_IS_APPROX(res = (s.col(3) * w) * x, refCol * x);
+  VERIFY_IS_APPROX(res = (s.col(3) * w) * x.col(0), refCol * x.col(0));
+  const SparseMatrix<Scalar, RowMajor> rowS = s;
+  VERIFY_IS_APPROX(res = (v * s.row(3) + rowS) * x, (refRow + refS) * x);
+
+  // The evaluator of a sparse view of a dense vector need not have an estimate: every coefficient counts as an entry.
+  const auto viewRow = v * w.sparseView();
+  const auto viewCol = v.sparseView() * w;
+  VERIFY_IS_EQUAL(internal::evaluator<std::decay_t<decltype(viewRow)>>(viewRow).nonZerosEstimate(), n * n);
+  VERIFY_IS_EQUAL(internal::evaluator<std::decay_t<decltype(viewCol)>>(viewCol).nonZerosEstimate(), n * n);
+  const DenseMat refOuter = v * w;
+  VERIFY_IS_APPROX(res = viewRow * x, refOuter * x);
+  VERIFY_IS_APPROX(res = viewRow * x.col(0), refOuter * x.col(0));
+  VERIFY_IS_APPROX(res = viewCol * x, refOuter * x);
+  VERIFY_IS_APPROX(res = viewCol * x.col(0), refOuter * x.col(0));
+}
+
+// The estimate of an outer product is the product of the entry counts of its factors, which need not fit Index. It
+// saturates at the largest Index. The dense factor is a constant expression, which allocates nothing.
+template <typename = void>
+void test_sparse_dense_outer_product_estimate_saturates() {
+  const Index huge = NumTraits<Index>::highest() / 2 + 1;
+  SparseVector<double> sparseCol(3);
+  SparseVector<double, RowMajor> sparseRow(3);
+  for (Index i = 0; i < 3; ++i) sparseCol.insert(i) = sparseRow.insert(i) = 1.0;
+  const auto rowOuter = VectorXd::Ones(huge) * sparseRow;
+  const auto colOuter = sparseCol * RowVectorXd::Ones(huge);
+  VERIFY_IS_EQUAL(internal::evaluator<std::decay_t<decltype(rowOuter)>>(rowOuter).nonZerosEstimate(),
+                  NumTraits<Index>::highest());
+  VERIFY_IS_EQUAL(internal::evaluator<std::decay_t<decltype(colOuter)>>(colOuter).nonZerosEstimate(),
+                  NumTraits<Index>::highest());
+  const auto small = VectorXd::Ones(4) * sparseRow;
+  VERIFY_IS_EQUAL(internal::evaluator<std::decay_t<decltype(small)>>(small).nonZerosEstimate(), 12);
 }
 
 template <typename = void>
@@ -2358,6 +2658,18 @@ EIGEN_DECLARE_TEST(sparse_product) {
     CALL_SUBTEST_8((test_selfadjoint_diagonal_narrow_index<RowMajor>()));
     CALL_SUBTEST_8((test_selfadjoint_diagonal_product_evaluates_diagonal_once<ColMajor>()));
     CALL_SUBTEST_8((test_selfadjoint_diagonal_product_evaluates_diagonal_once<RowMajor>()));
+    CALL_SUBTEST_8((test_sparse_diagonal_product_nesting<double, ColMajor>()));
+    CALL_SUBTEST_8((test_sparse_diagonal_product_nesting<double, RowMajor>()));
+    CALL_SUBTEST_8((test_sparse_diagonal_product_nesting<std::complex<double>, ColMajor>()));
+    CALL_SUBTEST_8((test_sparse_diagonal_product_nesting<std::complex<double>, RowMajor>()));
+    CALL_SUBTEST_8((test_sparse_selfadjoint_other_index<double, ColMajor>()));
+    CALL_SUBTEST_8((test_sparse_selfadjoint_other_index<double, RowMajor>()));
+    CALL_SUBTEST_8((test_sparse_selfadjoint_other_index<std::complex<double>, ColMajor>()));
+    CALL_SUBTEST_8((test_sparse_selfadjoint_other_index<std::complex<double>, RowMajor>()));
+    CALL_SUBTEST_8((test_sparse_selfadjoint_index_limit<ColMajor>()));
+    CALL_SUBTEST_8((test_sparse_selfadjoint_index_limit<RowMajor>()));
+    CALL_SUBTEST_8((test_sparse_selfadjoint_narrow_coordinates<ColMajor>()));
+    CALL_SUBTEST_8((test_sparse_selfadjoint_narrow_coordinates<RowMajor>()));
     CALL_SUBTEST_9((test_sparse_product_operand_order<false, ColMajor, ColMajor, ColMajor>()));
     CALL_SUBTEST_9((test_sparse_product_operand_order<false, ColMajor, ColMajor, RowMajor>()));
     CALL_SUBTEST_9((test_sparse_product_operand_order<false, ColMajor, RowMajor, ColMajor>()));
@@ -2383,6 +2695,14 @@ EIGEN_DECLARE_TEST(sparse_product) {
     CALL_SUBTEST_9((test_sparse_product_narrow_index<RowMajor, RowMajor, ColMajor, int>()));
     CALL_SUBTEST_9((test_sparse_product_narrow_index<RowMajor, RowMajor, RowMajor, int>()));
     CALL_SUBTEST_10((test_sparse_outer_operand_types<>()));
+    CALL_SUBTEST_10((test_sparse_dense_outer_product_nesting<double, ColMajor>()));
+    CALL_SUBTEST_10((test_sparse_dense_outer_product_nesting<double, RowMajor>()));
+    CALL_SUBTEST_10((test_sparse_dense_outer_product_nesting<std::complex<double>, ColMajor>()));
+    CALL_SUBTEST_10((test_sparse_dense_outer_product_nesting<std::complex<double>, RowMajor>()));
+    CALL_SUBTEST_10((test_sparse_dense_outer_product_estimate<double, ColMajor>()));
+    CALL_SUBTEST_10((test_sparse_dense_outer_product_estimate<double, RowMajor>()));
+    CALL_SUBTEST_10((test_sparse_dense_outer_product_estimate<std::complex<double>, RowMajor>()));
+    CALL_SUBTEST_10((test_sparse_dense_outer_product_estimate_saturates<>()));
     CALL_SUBTEST_10((test_dense_sparse_array_destination<ColMajor>()));
     CALL_SUBTEST_10((test_dense_sparse_array_destination<RowMajor>()));
     CALL_SUBTEST_12((test_sparse_outer_quaternion_order<>()));
