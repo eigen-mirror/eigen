@@ -162,6 +162,60 @@ void lu_partial_piv(Index size = MatrixType::ColsAtCompileTime) {
   VERIFY(rcond_est > rcond / 10 && rcond_est < rcond * 10);
 }
 
+// solve() writes P * rhs straight into the destination when both are matrices that own their storage, and permutes
+// in place when they are the same matrix. Any other rhs that reads the destination's memory (an expression of it, a
+// transposed view, an overlapping block) must still be evaluated before the destination is written.
+template <typename Scalar, int StorageOrder>
+void lu_partial_piv_solve_aliasing() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using Mat = Matrix<Scalar, Dynamic, Dynamic, StorageOrder>;
+  const Index n = 13;
+  // Diagonally dominant with the rows reversed: well conditioned, and P moves every row but the middle one.
+  Mat a = Mat::Random(n, n);
+  a.diagonal().array() += RealScalar(2 * n);
+  a = a.colwise().reverse().eval();
+  const PartialPivLU<Mat> plu(a);
+  VERIFY_IS_EQUAL(plu.permutationP().indices()(0), n - 1);
+
+  for (Index nrhs : {Index(1), Index(3)}) {
+    const Mat b = Mat::Random(n, nrhs);
+    Mat x = b;
+    x = plu.solve(x);
+    VERIFY_IS_APPROX(a * x, b);
+
+    x = b;
+    x = plu.solve(Scalar(2) * x);
+    VERIFY_IS_APPROX(a * x, Scalar(2) * b);
+
+    x = b;
+    x = plu.solve(x.colwise().reverse());
+    VERIFY_IS_APPROX(a * x, b.colwise().reverse());
+
+    // A block that is both rhs and destination; the coefficients around it stay as they were.
+    const Mat original = Mat::Random(n + 2, nrhs + 2);
+    Mat padded = original;
+    padded.block(1, 1, n, nrhs) = plu.solve(padded.block(1, 1, n, nrhs));
+    VERIFY_IS_APPROX(a * padded.block(1, 1, n, nrhs), original.block(1, 1, n, nrhs));
+    padded.block(1, 1, n, nrhs) = original.block(1, 1, n, nrhs);
+    VERIFY_IS_EQUAL(padded, original);
+
+    // Blocks of one matrix that overlap in all but one row.
+    Mat shifted = Mat::Random(n + 1, nrhs);
+    const Mat tail = shifted.bottomRows(n);
+    shifted.topRows(n) = plu.solve(shifted.bottomRows(n));
+    VERIFY_IS_APPROX(a * shifted.topRows(n), tail);
+  }
+
+  // A transposed view has the data pointer and the strides of the matrix it views.
+  const Mat c = Mat::Random(n, n);
+  Mat y = c;
+  y = plu.solve(y.transpose());
+  VERIFY_IS_APPROX(a * y, c.transpose());
+  y = c;
+  y.transpose() = plu.solve(y);
+  VERIFY_IS_APPROX(a * y.transpose(), c);
+}
+
 // Regression test: FullPivLU took the maximum of an empty column-sum vector when computing its l1 norm,
 // so it could not be constructed at all from a matrix with zero columns. PartialPivLU already guarded the
 // same reduction. The determinant of an empty matrix is the empty product, 1.
@@ -653,6 +707,11 @@ EIGEN_DECLARE_TEST(lu) {
   CALL_SUBTEST_13((lu_strided_pivots<std::complex<double>, ColMajor>()));
   CALL_SUBTEST_14((lu_strided_pivots<double, RowMajor>()));
   CALL_SUBTEST_15((lu_strided_pivots<std::complex<double>, RowMajor>()));
+
+  CALL_SUBTEST_20((lu_partial_piv_solve_aliasing<double, ColMajor>()));
+  CALL_SUBTEST_20((lu_partial_piv_solve_aliasing<std::complex<float>, ColMajor>()));
+  CALL_SUBTEST_20((lu_partial_piv_solve_aliasing<double, RowMajor>()));
+  CALL_SUBTEST_20((lu_partial_piv_solve_aliasing<std::complex<double>, RowMajor>()));
 
   // Blocking and vectorization boundary tests (deterministic, outside g_repeat).
   CALL_SUBTEST_3(lu_blocking_boundary<float>());

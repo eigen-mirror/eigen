@@ -226,6 +226,28 @@ void selfadjoint_direct_operands_no_malloc() {
   y.noalias() += a.template selfadjointView<Upper>() * v;
 }
 
+// x = lu.solve(b) permutes b straight into x, with no temporary for P * b.
+template <typename Scalar>
+void partial_piv_lu_solve_no_malloc() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+  using Vec = Matrix<Scalar, Dynamic, 1>;
+  const Index n = 9;
+  Eigen::internal::set_is_malloc_allowed(true);
+  // Diagonally dominant with the rows reversed: well conditioned, with a permutation that is not the identity.
+  Mat a = Mat::Random(n, n);
+  a.diagonal().array() += RealScalar(2 * n);
+  a = a.colwise().reverse().eval();
+  const PartialPivLU<Mat> lu(a);
+  const Vec b = Vec::Random(n);
+  Vec x(n);
+  Eigen::internal::set_is_malloc_allowed(false);
+  x = lu.solve(b);
+  Eigen::internal::set_is_malloc_allowed(true);
+  VERIFY_IS_APPROX(a * x, b);
+  Eigen::internal::set_is_malloc_allowed(false);
+}
+
 // isOrthogonal() compares dynamic vectors without a temporary, also where it scales them by powers of two.
 template <typename Scalar>
 void is_orthogonal_no_malloc() {
@@ -333,6 +355,8 @@ EIGEN_DECLARE_TEST(nomalloc) {
   CALL_SUBTEST_11(is_orthogonal_no_malloc<std::complex<double>>());
   CALL_SUBTEST_11(is_orthogonal_no_malloc<half>());
   CALL_SUBTEST_11(is_orthogonal_no_malloc<bfloat16>());
+  CALL_SUBTEST_15(partial_piv_lu_solve_no_malloc<double>());
+  CALL_SUBTEST_15(partial_piv_lu_solve_no_malloc<std::complex<float>>());
 
   CALL_SUBTEST_6(test_reference(Matrix<float, 32, 32>()));
   CALL_SUBTEST_7(test_reference(R1));

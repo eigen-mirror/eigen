@@ -49,6 +49,27 @@ static void BM_PartialPivLU_Solve(benchmark::State& state) {
   state.SetItemsProcessed(state.iterations());
 }
 
+// Fixed sizes: P * b is held on the stack, and the whole solve can inline into the caller.
+template <typename Scalar, int N>
+static void BM_PartialPivLU_SolveFixed(benchmark::State& state) {
+  using Mat = Matrix<Scalar, N, N>;
+  using Vec = Matrix<Scalar, N, 1>;
+  const Mat A = Mat::Random();
+  const PartialPivLU<Mat> lu(A);
+  Vec b = Vec::Random();
+  Vec x;
+  // The factors escape, so ClobberMemory() makes every iteration read them, as a solve with a stored LU would.
+  benchmark::DoNotOptimize(lu.matrixLU().data());
+  benchmark::DoNotOptimize(lu.permutationP().indices().data());
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(b.data());
+    x = lu.solve(b);
+    benchmark::DoNotOptimize(x.data());
+    benchmark::ClobberMemory();
+  }
+  state.SetItemsProcessed(state.iterations());
+}
+
 template <typename Scalar>
 static void BM_PartialPivLU_Inverse(benchmark::State& state) {
   const Index n = state.range(0);
@@ -118,8 +139,14 @@ static void BM_FullPivLU_Solve(benchmark::State& state) {
 // clang-format off
 BENCHMARK(BM_PartialPivLU_Compute<float>)->Arg(8)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Arg(512)->Arg(1024)->Name("PartialPivLU_Compute_float");
 BENCHMARK(BM_PartialPivLU_Compute<double>)->Arg(8)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Arg(512)->Arg(1024)->Name("PartialPivLU_Compute_double");
-BENCHMARK(BM_PartialPivLU_Solve<float>)->ArgsProduct({{32, 128, 512, 1024}, {1, 16, 64}})->Name("PartialPivLU_Solve_float");
-BENCHMARK(BM_PartialPivLU_Solve<double>)->ArgsProduct({{32, 128, 512, 1024}, {1, 16, 64}})->Name("PartialPivLU_Solve_double");
+BENCHMARK(BM_PartialPivLU_Solve<float>)->ArgsProduct({{8, 32, 128, 512, 1024}, {1, 16, 64}})->Name("PartialPivLU_Solve_float");
+BENCHMARK(BM_PartialPivLU_Solve<double>)->ArgsProduct({{8, 32, 128, 512, 1024}, {1, 16, 64}})->Name("PartialPivLU_Solve_double");
+BENCHMARK(BM_PartialPivLU_SolveFixed<float, 4>)->Name("PartialPivLU_SolveFixed_float/4");
+BENCHMARK(BM_PartialPivLU_SolveFixed<double, 2>)->Name("PartialPivLU_SolveFixed_double/2");
+BENCHMARK(BM_PartialPivLU_SolveFixed<double, 3>)->Name("PartialPivLU_SolveFixed_double/3");
+BENCHMARK(BM_PartialPivLU_SolveFixed<double, 4>)->Name("PartialPivLU_SolveFixed_double/4");
+BENCHMARK(BM_PartialPivLU_SolveFixed<double, 6>)->Name("PartialPivLU_SolveFixed_double/6");
+BENCHMARK(BM_PartialPivLU_SolveFixed<double, 8>)->Name("PartialPivLU_SolveFixed_double/8");
 BENCHMARK(BM_PartialPivLU_Inverse<float>)->Arg(8)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Arg(512)->Arg(1024)->Name("PartialPivLU_Inverse_float");
 BENCHMARK(BM_PartialPivLU_Inverse<double>)->Arg(8)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Arg(512)->Arg(1024)->Name("PartialPivLU_Inverse_double");
 BENCHMARK(BM_PartialPivLU_Determinant<float>)->Arg(8)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Arg(512)->Arg(1024)->Name("PartialPivLU_Determinant_float");

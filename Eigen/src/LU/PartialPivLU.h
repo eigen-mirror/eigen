@@ -273,8 +273,18 @@ class PartialPivLU : public SolverBase<PartialPivLU<MatrixType_, PermutationInde
      * Step 3: replace c by the solution x to Ux = c.
      */
 
-    // Step 1
-    dst = permutationP() * rhs;
+    // Step 1. Two objects that own their storage share no memory unless they are one object, which the permutation
+    // product permutes in place. Any other rhs can read the memory of dst, so P * rhs goes through a temporary.
+    // Only a temporary on the heap is skipped: one of fixed maximum size is on the stack.
+    using PermutedRhs = typename Product<PermutationType, RhsType, AliasFreeProduct>::PlainObject;
+    constexpr bool SkipTemporary = std::is_base_of<PlainObjectBase<DstType>, DstType>::value &&
+                                   std::is_base_of<PlainObjectBase<RhsType>, RhsType>::value &&
+                                   int(PermutedRhs::MaxSizeAtCompileTime) == Dynamic;
+    EIGEN_IF_CONSTEXPR (SkipTemporary) {
+      dst.noalias() = permutationP() * rhs;
+    } else {
+      dst = permutationP() * rhs;
+    }
 
     // Step 2
     m_lu.template triangularView<UnitLower>().solveInPlace(dst);
