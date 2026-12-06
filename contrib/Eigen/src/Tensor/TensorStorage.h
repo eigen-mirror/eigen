@@ -83,10 +83,9 @@ class TensorStorage<T, DSizes<IndexType, NumIndices_>, Options_> {
   }
 
   EIGEN_DEVICE_FUNC TensorStorage(const Self& other)
-      : m_data(internal::conditional_aligned_new_auto<T, (Options_ & DontAlign) == 0>(
-            internal::array_prod(other.m_dimensions))),
+      : m_data(internal::conditional_aligned_new_auto<T, (Options_ & DontAlign) == 0>(other.size())),
         m_dimensions(other.m_dimensions) {
-    internal::smart_copy(other.m_data, other.m_data + internal::array_prod(other.m_dimensions), m_data);
+    internal::smart_copy(other.m_data, other.m_data + other.size(), m_data);
   }
   EIGEN_DEVICE_FUNC Self& operator=(const Self& other) {
     if (this != &other) {
@@ -105,8 +104,7 @@ class TensorStorage<T, DSizes<IndexType, NumIndices_>, Options_> {
   }
 
   EIGEN_DEVICE_FUNC ~TensorStorage() {
-    internal::conditional_aligned_delete_auto<T, (Options_ & DontAlign) == 0>(m_data,
-                                                                              internal::array_prod(m_dimensions));
+    internal::conditional_aligned_delete_auto<T, (Options_ & DontAlign) == 0>(m_data, size());
   }
   EIGEN_DEVICE_FUNC void swap(Self& other) {
     numext::swap(m_data, other.m_data);
@@ -116,7 +114,7 @@ class TensorStorage<T, DSizes<IndexType, NumIndices_>, Options_> {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_dimensions; }
 
   EIGEN_DEVICE_FUNC void resize(Index size, const array<Index, NumIndices_>& nbDimensions) {
-    const Index currentSz = internal::array_prod(m_dimensions);
+    const Index currentSz = this->size();
     if (size != currentSz) {
       internal::conditional_aligned_delete_auto<T, (Options_ & DontAlign) == 0>(m_data, currentSz);
       // Leave a valid empty object if the allocation below throws.

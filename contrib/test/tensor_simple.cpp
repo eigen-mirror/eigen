@@ -373,7 +373,6 @@ static void test_size_overflow() {
   // 4 * wraps_to_4 == 4 modulo 2^(bits of Index): the wrapped product is a small, valid allocation size.
   const Index wraps_to_4 = (Index(1) << (8 * sizeof(Index) - 2)) + 1;
 
-#ifndef EIGEN_NO_DEBUG  // the overflow check is compiled out under EIGEN_NO_DEBUG
   const auto throws_bad_alloc = [](const auto& make_tensor) {
     try {
       make_tensor();
@@ -393,13 +392,15 @@ static void test_size_overflow() {
     Tensor<float, 2> tensor;
     tensor.resize(wraps_to_4, 4);
   }));
-#endif
-
   // The product is zero here: nothing overflows, and the constructor must keep accepting it.
   Tensor<float, 2> empty(wraps_to_4, 0);
   VERIFY_IS_EQUAL(empty.size(), 0);
   VERIFY_IS_EQUAL(empty.dimension(0), wraps_to_4);
+  VERIFY(throws_bad_alloc([] { Tensor<float, 3, ColMajor, int> invalid(0, 1, -1); }));
 #endif
+  Tensor<float, 3, ColMajor, int> trailing_zero(50000, 50000, 0);
+  VERIFY_IS_EQUAL(trailing_zero.size(), 0);
+  trailing_zero.setZero();
 }
 
 // Regression test for issue #1616: unsigned index and dimension types must not

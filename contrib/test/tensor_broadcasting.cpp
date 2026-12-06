@@ -320,6 +320,16 @@ static void test_empty_broadcasting() {
   Tensor<float, 2, DataLayout> broadcast = tensor.broadcast(broadcasts);
   VERIFY_IS_EQUAL(broadcast.dimension(0), 0);
   VERIFY_IS_EQUAL(broadcast.dimension(1), 9);
+
+  // The two inner output extents would overflow an int stride even though the outer extent is zero.
+  constexpr bool col_major = DataLayout == ColMajor;
+  Tensor<float, 3, DataLayout, int> input(col_major ? 50000 : 0, 1, col_major ? 0 : 50000);
+  const auto expr = input.broadcast(array<int, 3>{{1, 50000, 1}});
+  DefaultDevice device;
+  TensorEvaluator<decltype(expr), DefaultDevice> evaluator(expr, device);
+  VERIFY_IS_EQUAL(evaluator.dimensions()[0], input.dimension(0));
+  VERIFY_IS_EQUAL(evaluator.dimensions()[1], 50000);
+  VERIFY_IS_EQUAL(evaluator.dimensions()[2], input.dimension(2));
 }
 
 // broadcast() applied twice: the op's accessor of the same name must not hide TensorBase::broadcast(bcast).
@@ -342,7 +352,34 @@ static void test_chained_broadcasting() {
   }
 }
 
+template <int Layout>
+static void test_broadcast_size_overflow() {
+#ifdef EIGEN_EXCEPTIONS
+  Tensor<float, 2, Layout, int> tensor(2, 2);
+  const auto rejected = [](const auto& input, const array<long long, 2>& factors) {
+    const auto expr = input.broadcast(factors);
+    DefaultDevice device;
+    try {
+      TensorEvaluator<const decltype(expr), DefaultDevice> evaluator(expr, device);
+      EIGEN_UNUSED_VARIABLE(evaluator);
+    } catch (const std::bad_alloc&) {
+      return true;
+    }
+    return false;
+  };
+  const Tensor<float, 2, Layout, int> unit(1, 1);
+  VERIFY(!rejected(unit, {{(std::numeric_limits<int>::max)(), 1}}));
+  VERIFY(rejected(tensor, {{1LL << 32, 1}}));  // factor itself does not fit int
+  VERIFY(rejected(tensor, {{1 << 30, 1}}));    // one output extent overflows
+  VERIFY(rejected(tensor, {{32768, 32768}}));  // both extents fit, their product does not
+  TensorFixedSize<float, Sizes<2, 2>, Layout, int> fixed;
+  VERIFY(rejected(fixed, {{1LL << 31, 1}}));
+#endif
+}
+
 EIGEN_DECLARE_TEST(tensor_broadcasting) {
+  CALL_SUBTEST(test_broadcast_size_overflow<ColMajor>());
+  CALL_SUBTEST(test_broadcast_size_overflow<RowMajor>());
   CALL_SUBTEST(test_empty_broadcasting<ColMajor>());
   CALL_SUBTEST(test_empty_broadcasting<RowMajor>());
   CALL_SUBTEST(test_simple_broadcasting<ColMajor>());

@@ -124,6 +124,7 @@ ei_add_failtest("shape_same_cols")
 ei_add_failtest("shape_scalar")
 ei_add_failtest("shape_solver_rhs")
 ei_add_failtest("shape_tensor")
+ei_add_failtest("tensor_contraction_unsigned_index")
 ei_add_failtest("resize_like_vector_shape")
 
 ei_add_failtest("shape_size_rows")

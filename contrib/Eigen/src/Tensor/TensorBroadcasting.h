@@ -133,25 +133,30 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
     const InputDimensions& input_dims = m_impl.dimensions();
     isCopy = true;
     for (int i = 0; i < NumDims; ++i) {
-      eigen_assert(input_dims[i] >= 0);
-      m_dimensions[i] = input_dims[i] * m_broadcast[i];
+      m_dimensions[i] = internal::checked_extent_product<Index>(input_dims[i], m_broadcast[i]);
       if (m_broadcast[i] != 1) {
         isCopy = false;
       }
+    }
+
+    // Lazy consumers may never resize a Tensor. Validate the output here, before forming any stride.
+    if (internal::checked_array_prod(m_dimensions) == 0) {
+      for (int i = 0; i < NumDims; ++i) m_inputStrides[i] = m_outputStrides[i] = 0;
+      return;
     }
 
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       m_inputStrides[0] = 1;
       m_outputStrides[0] = 1;
       for (int i = 1; i < NumDims; ++i) {
-        m_inputStrides[i] = m_inputStrides[i - 1] * input_dims[i - 1];
+        m_inputStrides[i] = m_inputStrides[i - 1] * static_cast<Index>(input_dims[i - 1]);
         m_outputStrides[i] = m_outputStrides[i - 1] * m_dimensions[i - 1];
       }
     } else {
       m_inputStrides[NumDims - 1] = 1;
       m_outputStrides[NumDims - 1] = 1;
       for (int i = NumDims - 2; i >= 0; --i) {
-        m_inputStrides[i] = m_inputStrides[i + 1] * input_dims[i + 1];
+        m_inputStrides[i] = m_inputStrides[i + 1] * static_cast<Index>(input_dims[i + 1]);
         m_outputStrides[i] = m_outputStrides[i + 1] * m_dimensions[i + 1];
       }
     }

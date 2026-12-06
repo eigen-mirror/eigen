@@ -1566,7 +1566,8 @@ resulting coefficient will come from the 'else' tensor.
 ## Contraction
 
 Tensor *contractions* are a generalization of the matrix product to the
-multidimensional case.
+multidimensional case. The contraction's index type must be signed. The
+default `Eigen::DenseIndex` satisfies this requirement.
 
 ```cpp
 // Create 2 matrices using tensors of rank 2

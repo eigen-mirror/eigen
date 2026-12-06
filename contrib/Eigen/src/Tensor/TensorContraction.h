@@ -28,6 +28,8 @@ struct traits<TensorContractionOp<Dimensions, LhsXprType, RhsXprType, OutputKern
                                                     typename traits<RhsXprType>::StorageKind>::ret;
   using Index =
       typename promote_index_type<typename traits<LhsXprType>::Index, typename traits<RhsXprType>::Index>::type;
+  // Core's GEMV block bounds and GEMM default panel strides require a signed kernel index.
+  static_assert(NumTraits<Index>::IsSigned, "Tensor contraction requires a signed index type");
   // From NumDims below.
   static constexpr int NumDimensions =
       traits<LhsXprType>::NumDimensions + traits<RhsXprType>::NumDimensions - 2 * array_size<Dimensions>::value;
