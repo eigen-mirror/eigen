@@ -17,6 +17,12 @@
 
 namespace Eigen {
 
+namespace internal {
+// Return type of EigenBase::evalTo, which only forwards to the derived class. It tells that forwarding
+// overload apart from a derived class's own evalTo, which returns void.
+struct eigenbase_evalto_forwarded {};
+}  // namespace internal
+
 /** \class EigenBase
  * \ingroup Core_Module
  *
@@ -64,10 +70,17 @@ struct EigenBase {
    * \sa rows(), cols(), SizeAtCompileTime. */
   EIGEN_DEVICE_FUNC constexpr Index size() const noexcept { return rows() * cols(); }
 
-  /** \internal Don't use it, but do the equivalent: \code dst = *this; \endcode */
+  /** \internal Don't use it, but do the equivalent: \code dst = *this; \endcode
+   *
+   * Forwards to the derived class, which must provide an evalTo() accepting \a Dest. */
   template <typename Dest>
-  EIGEN_DEVICE_FUNC constexpr inline void evalTo(Dest& dst) const {
+  EIGEN_DEVICE_FUNC constexpr inline internal::eigenbase_evalto_forwarded evalTo(Dest& dst) const {
+    // Without an evalTo of its own, the call below would resolve to this function and recurse forever. Not an
+    // EIGEN_STATIC_ASSERT: EIGEN_NO_STATIC_ASSERT must not turn the error back into that recursion.
+    static_assert(!std::is_same<decltype(derived().evalTo(dst)), internal::eigenbase_evalto_forwarded>::value,
+                  "THIS_TYPE_CANNOT_BE_EVALUATED_INTO_THIS_DESTINATION");
     derived().evalTo(dst);
+    return internal::eigenbase_evalto_forwarded();
   }
 
   /** \internal Don't use it, but do the equivalent: \code dst += *this; \endcode */

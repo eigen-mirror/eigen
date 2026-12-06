@@ -15,6 +15,8 @@ ei_add_failtest("bool_array_negate")
 ei_add_failtest("bool_array_subtract_scalar")
 ei_add_failtest("permutation_unsupported_shape")
 ei_add_failtest("transpositions_unsupported_shape")
+ei_add_failtest("eigenbase_evalto_solver_into_dense")
+ei_add_failtest("eigenbase_evalto_skew_into_sparse")
 
 ei_add_failtest("block_nonconst_ctor_on_const_xpr_0")
 ei_add_failtest("block_nonconst_ctor_on_const_xpr_1")
