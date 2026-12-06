@@ -325,6 +325,9 @@ EIGEN_DECLARE_TEST(nomalloc) {
   Eigen::MatrixXd M1 = MatrixXd::Random(3, 3);
   Ref<const MatrixXd> R1 = 2.0 * M1;  // Ref requires temporary
 
+  // A parallel product keeps per-thread state in a stack temporary, which the stack limit of 0 above moves to the heap.
+  Eigen::setNbThreads(1);
+
   // from here on prohibit malloc:
   Eigen::internal::set_is_malloc_allowed(false);
 

@@ -94,6 +94,8 @@ KEYED_ENV_PREFIXES = (
     "MSAN_",
     "LD_LIBRARY_PATH",
     "LD_PRELOAD",
+    # OpenMP runtime settings, such as OMP_NUM_THREADS.
+    "OMP_",
     # Host-derived values that legitimately vary across runners of one job
     # (EIGEN_CI_CTEST_PARALLEL, NPROC) are deliberately absent.
 )

@@ -136,6 +136,7 @@ def test_keyed_env(root):
         ("MSAN_OPTIONS", "poison_in_dtor=1"),
         ("LD_LIBRARY_PATH", "/usr/aarch64-linux-gnu/lib"),
         ("LD_PRELOAD", "libasan.so"),
+        ("OMP_NUM_THREADS", "4"),
     ):
         check(fingerprint_of(root, {name: value}) != base,
               "%s must be part of the fingerprint" % name)

@@ -74,6 +74,22 @@ The pair runs where the full-suite jobs do: schedules that are not GPU-scoped, w
 `all-tests`, so the full tier includes it. The smoke and affected tiers never build it; when a change touches code that
 depends on `EIGEN_MAX_ALIGN_BYTES` or `EIGEN_DONT_VECTORIZE`, recommend `all-tests` or run the configuration locally.
 
+The pair `build:linux:cross:x86-64:gcc-10:openmp` and `test:linux:x86-64:gcc-10:openmp` builds with
+`EIGEN_TEST_OPENMP`, which compiles the tests with `-fopenmp`. No other job compiles the code under `EIGEN_HAS_OPENMP`:
+the parallel GEMM driver in `Parallelizer.h`, and the OpenMP branches of the sparse-dense product, the threaded sparse
+product and the tridiagonal eigensolver. Before the pair existed, `product_threaded` did not compile in this
+configuration and `nomalloc` failed. The pair builds only the tests that run those branches, and runs them with four
+OpenMP threads each. It runs on schedules, web pipelines, merge requests labeled `openmp-tests` or `all-tests`, and
+`libeigen` merge requests that change a file with an `EIGEN_HAS_OPENMP` branch. `.rules:libeigen:openmp` in
+[`ci/common.gitlab-ci.yml`](../ci/common.gitlab-ci.yml) lists those files.
+
+- When a change reaches the parallel products through another file, recommend `openmp-tests`. Such files include the
+  GEMM blocking and any new sparse evaluator or expression type. The OpenMP branches of the sparse-dense product call
+  `nonZerosEstimate()` on the lhs evaluator, which the `SparseView` evaluators once lacked: a row-major
+  `D.sparseView() * x` then failed to compile only under `-fopenmp`.
+- When you add an `EIGEN_HAS_OPENMP` branch to a file outside that list, add the file to the list.
+- When no test in the pair runs a new branch, add one to both the build job's target list and the test job's regex.
+
 The affected tier exists because the smoke list is only a sample. It is broad but shallow: for a change confined to one
 module, it runs only the parts of the related tests that the list names, usually one per test. Use `affected-tests`
 for depth, then choose platform labels for the compilers and backends the change can affect. For a shared-header

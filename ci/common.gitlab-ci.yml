@@ -72,6 +72,31 @@
     - if: $CI_PIPELINE_SOURCE == "web" && $CI_PROJECT_NAMESPACE == "libeigen"
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_PROJECT_NAMESPACE == "libeigen" && $CI_MERGE_REQUEST_LABELS =~ "/all-tests/"
 
+# The EIGEN_TEST_OPENMP jobs: the full-suite triggers, the `openmp-tests` label,
+# and any merge request that changes code compiled only under EIGEN_HAS_OPENMP,
+# whatever its labels.  No other job compiles that code.  Every merge-request
+# entry is namespace-guarded because the build keeps the 2xlarge runner tag.
+.rules:libeigen:openmp:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $EIGEN_CI_SCHEDULE_SCOPE == "gpu"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PROJECT_NAMESPACE == "libeigen"
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_PROJECT_NAMESPACE == "libeigen"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_PROJECT_NAMESPACE == "libeigen" && $CI_MERGE_REQUEST_LABELS =~ "/(all|openmp)-tests/"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_PROJECT_NAMESPACE == "libeigen"
+      changes:
+        # Every library header with an EIGEN_HAS_OPENMP branch, and every test
+        # with one that this job builds (product_sme.cpp needs EIGEN_TEST_SME).
+        - Eigen/Core
+        - Eigen/src/Core/products/Parallelizer.h
+        - Eigen/src/Core/products/GeneralMatrixMatrix.h
+        - Eigen/src/SparseCore/SparseDenseProduct.h
+        - Eigen/src/SparseCore/ThreadedSparseProduct.h
+        - Eigen/src/Eigenvalues/TridiagonalBisection.h
+        - Eigen/src/Eigenvalues/TridiagonalInverseIteration.h
+        - test/product_large.cpp
+        - test/sparse_int_index.cpp
+
 .rules:libeigen:gpu:
   # Spelled out (rather than referencing .rules:libeigen:all-tests) to avoid
   # a nested !reference, which GitLab CI has had inconsistent support for.

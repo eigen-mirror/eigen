@@ -114,6 +114,23 @@ test:linux:x86-64:gcc-10:novec:contrib:
   variables:
     EIGEN_CI_CTEST_LABEL: Contrib
 
+# Runs every part of the tests build:linux:cross:x86-64:gcc-10:openmp builds; keep the two lists in step.
+test:linux:x86-64:gcc-10:openmp:
+  extends: .test:linux:x86-64
+  needs: [ build:linux:cross:x86-64:gcc-10:openmp ]
+  variables:
+    EIGEN_CI_INSTALL: g++-10
+    EIGEN_CI_CTEST_REGEX: "^(product_large|product_extra|product_assign|product_cast|product_notemporary|product_symm|product_syrk|product_trmm|product_trsolve|product_mmtr|mixingtypes|nomalloc|lu|qr|qr_colpivoting|qr_rand_colpivoting|cholesky|householder|upperbidiagonalization|schur_real|inplace_decomposition|triangular_in_place|lapack_wrappers|sparse_product|sparse_int_index|conjugate_gradient|incomplete_cholesky|sparse_threaded_product|tridiagonal_eigensolver)(_[0-9]+)?$"
+    EIGEN_CI_CTEST_ARGS: --no-tests=error
+    # Four threads per test, two tests at a time. The runner had 4 vCPUs in job 18688234730, so threads outnumbered
+    # them two to one, and the 241 parts still ran in 112 s.
+    OMP_NUM_THREADS: "4"
+    EIGEN_CI_CTEST_PARALLEL: "2"
+    # Thread interleavings differ from run to run, so a recorded pass does not show that the next run passes.
+    EIGEN_CI_TEST_CACHE: "off"
+  cache: []
+  rules: !reference [.rules:libeigen:openmp, rules]
+
 .test:linux:x86-64:gcc-10:avx512dq:
   extends: .test:linux:x86-64
   needs: [ build:linux:cross:x86-64:gcc-10:avx512dq ]

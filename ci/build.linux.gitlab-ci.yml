@@ -138,6 +138,32 @@ build:linux:cross:x86-64:gcc-10:novec:
     EIGEN_CI_ADDITIONAL_ARGS: "-DEIGEN_TEST_NO_EXPLICIT_VECTORIZATION=on"
   rules: !reference [.rules:libeigen:novec, rules]
 
+# EIGEN_TEST_OPENMP compiles the tests with -fopenmp, and with it the EIGEN_HAS_OPENMP branches of Parallelizer.h,
+# GeneralMatrixMatrix.h, SparseDenseProduct.h, ThreadedSparseProduct.h and the tridiagonal eigensolver, which no other
+# job compiles. The targets are the tests that run those branches. A full-suite OpenMP run that counted the parallel
+# regions each test entered (320 of 1616 parts entered one) chose them:
+#   parallel GEMM:            the product_* tests and mixingtypes
+#   no-malloc under OpenMP:   nomalloc, which failed here before it pinned itself to one thread; it now runs the
+#                             serial path of the OpenMP GEMM dispatch and checks that it does not allocate
+#   GEMM in blocked updates:  lu through lapack_wrappers, the factorizations that entered the most regions
+#   sparse * dense product:   sparse_product, sparse_int_index, conjugate_gradient, incomplete_cholesky
+#   threaded sparse product:  sparse_threaded_product
+#   tridiagonal eigensolver:  tridiagonal_eigensolver, the only test that reaches its OpenMP branches
+# bdcsvd and jacobisvd enter many regions too, but only through the same GEMM driver, and would double the build. The
+# list compiles a fifth of the full suite. Keep it in step with EIGEN_CI_CTEST_REGEX in test:linux:x86-64:gcc-10:openmp.
+build:linux:cross:x86-64:gcc-10:openmp:
+  extends: build:linux:cross:x86-64:gcc-10:default
+  variables:
+    EIGEN_CI_ADDITIONAL_ARGS: "-DEIGEN_TEST_OPENMP=on"
+    EIGEN_CI_BUILD_TARGET: >-
+      product_large product_extra product_assign product_cast product_notemporary product_symm product_syrk
+      product_trmm product_trsolve product_mmtr mixingtypes nomalloc
+      lu qr qr_colpivoting qr_rand_colpivoting cholesky householder upperbidiagonalization schur_real
+      inplace_decomposition triangular_in_place lapack_wrappers
+      sparse_product sparse_int_index conjugate_gradient incomplete_cholesky
+      sparse_threaded_product tridiagonal_eigensolver
+  rules: !reference [.rules:libeigen:openmp, rules]
+
 # Clang-14 (stable recent version)
 build:linux:cross:x86-64:clang-14:default:
   extends: .build:linux:cross:x86-64
