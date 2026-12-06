@@ -14,7 +14,7 @@ set(ei_smoke_test_list
   array_reverse_1
   autodiff_1
   autodiff_scalar_1
-  bandmatrix
+  bandmatrix_1
   bdcsvd_9
   bdcsvd_fastmath
   bessel_functions_1
