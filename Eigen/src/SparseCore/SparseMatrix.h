@@ -115,14 +115,6 @@ struct functor_traits<sparse_reserve_op<Scalar>> {
   enum { Cost = 1, PacketAccess = false, IsRepeatable = true };
 };
 
-// The largest entry count or position: computed in Index and stored as StorageIndex, so both must hold it.
-// StorageIndex can be wider than Index (long long with a 32-bit Index).
-template <typename StorageIndex>
-inline Index sparse_max_stored_entries() {
-  using WideIndex = typename std::common_type<Index, StorageIndex>::type;
-  return static_cast<Index>(numext::mini<WideIndex>(NumTraits<StorageIndex>::highest(), NumTraits<Index>::highest()));
-}
-
 // A reservation size from the user's container as an Index. A negative integer gives -1, since the callers treat every
 // negative size alike; a size above Index's range throws, where narrowing it first could give a small positive value.
 // The upper check is made only for a source type that can exceed Index, which also avoids a comparison that is always
@@ -512,8 +504,8 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
     eigen_assert((m_outerIndex[outer + 1] - m_outerIndex[outer] == 0 || m_data.index(m_data.size() - 1) < inner) &&
                  "Invalid ordered insertion (invalid inner index)");
     StorageIndex p = m_outerIndex[outer + 1];
+    m_data.append(Scalar(0), inner);  // throws before any index changes if the entry count is out of range
     ++m_outerIndex[outer + 1];
-    m_data.append(Scalar(0), inner);
     return m_data.value(internal::convert_index<Index>(p));
   }
 
@@ -521,8 +513,8 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
    * \warning use it only if you know what you are doing */
   inline Scalar& insertBackByOuterInnerUnordered(Index outer, Index inner) {
     StorageIndex p = m_outerIndex[outer + 1];
-    ++m_outerIndex[outer + 1];
     m_data.append(Scalar(0), inner);
+    ++m_outerIndex[outer + 1];
     return m_data.value(p);
   }
 

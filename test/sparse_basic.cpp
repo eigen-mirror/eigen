@@ -1254,6 +1254,28 @@ void compressed_storage_iterator_assignment() {
   VERIFY_IS_EQUAL((*it).value(), 50.0);
 }
 
+// resize(size, factor) reserves size + factor * size, capped at sparse_max_stored_entries(). A factor <= 0 or NaN
+// reserves no spare, and a spare beyond the range of Index is capped instead of converted.
+template <int>
+void compressed_storage_resize_factor() {
+  using Storage = internal::CompressedStorage<double, signed char>;
+  const Index highest = NumTraits<signed char>::highest();
+  const double inf = std::numeric_limits<double>::infinity();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const struct {
+    Index size;
+    double factor;
+    Index allocated;
+  } cases[] = {{10, -0.5, 10},      {10, 0.0, 10},       {10, nan, 10},      {10, 1.0, 20},
+               {100, 1.0, highest}, {10, 1e30, highest}, {10, inf, highest}, {highest, 1.0, highest}};
+  for (const auto& c : cases) {
+    Storage storage;
+    storage.resize(c.size, c.factor);
+    VERIFY_IS_EQUAL(storage.size(), c.size);
+    VERIFY_IS_EQUAL(storage.allocatedSize(), c.allocated);
+  }
+}
+
 template <typename Pattern, typename SparseMatrixType>
 void verify_sparsity_pattern_ref_matches(const Pattern& pattern, const SparseMatrixType& expected) {
   VERIFY_IS_EQUAL(pattern.outerSize, expected.cols());
@@ -1614,6 +1636,95 @@ void sparse_insert_full_index_range() {
     VERIFY_IS_EQUAL(coeff(m, 0), 1.0);
     VERIFY_IS_EQUAL(coeff(m, highest - 1), double(highest));
   }
+}
+
+// Appending fills storage that reserve() sized without growing it. Assignment from a matrix of the same storage order,
+// assignment of a selfadjointView * diagonal product, and the low-level fill API all append, and must still refuse more
+// than highest() entries.
+template <int Options>
+void sparse_append_full_index_range() {
+#ifdef EIGEN_EXCEPTIONS
+  using Narrow = SparseMatrix<double, Options, signed char>;
+  using Wide = SparseMatrix<double, Options, int>;
+  const Index highest = NumTraits<signed char>::highest();
+  const Index n = 16;
+
+  for (Index extra = 0; extra < 2; ++extra) {
+    Wide wide(n, n);
+    for (Index k = 0; k < highest + extra; ++k) insert_by_outer(wide, k / n, k % n) = double(k + 1);
+    wide.makeCompressed();
+    Narrow narrow(n, n);
+    insert_by_outer(narrow, 1, 2) = -1.0;
+    bool threw = false;
+    try {
+      narrow = wide;
+    } catch (const std::bad_alloc&) {
+      threw = true;
+    }
+    VERIFY_IS_EQUAL(threw, extra == 1);
+    if (threw) {
+      VERIFY_IS_EQUAL(narrow.nonZeros(), 1);
+      VERIFY_IS_EQUAL(coeff_by_outer(narrow, 1, 2), -1.0);
+    } else {
+      VERIFY_IS_EQUAL(narrow.nonZeros(), highest);
+      VERIFY_IS_EQUAL(MatrixXd(narrow), MatrixXd(wide));
+    }
+  }
+
+  // The expanded view of a lower triangle with d diagonal and o strictly lower entries holds d + 2 o entries.
+  const Index lowerEntries = (highest - 1) / 2;
+  for (Index extra = 0; extra < 2; ++extra) {
+    Wide lower(n, n);
+    Index k = 0;
+    for (Index j = 0; j < n && k < lowerEntries; ++j)
+      for (Index i = j + 1; i < n && k < lowerEntries; ++i, ++k) lower.insert(i, j) = double(k + 1);
+    for (Index j = 0; j < 1 + extra; ++j) lower.insert(j, j) = -double(j + 1);
+    lower.makeCompressed();
+    const VectorXd d = VectorXd::LinSpaced(n, 1.0, double(n));
+    const MatrixXd expected = MatrixXd(Wide(lower.template selfadjointView<Lower>())) * d.asDiagonal();
+    Narrow narrow(n, n);
+    insert_by_outer(narrow, 1, 2) = -1.0;
+    bool threw = false;
+    try {
+      narrow = lower.template selfadjointView<Lower>() * d.asDiagonal();
+    } catch (const std::bad_alloc&) {
+      threw = true;
+    }
+    VERIFY_IS_EQUAL(threw, extra == 1);
+    if (threw) {
+      VERIFY_IS_EQUAL(narrow.nonZeros(), 1);
+      VERIFY_IS_EQUAL(coeff_by_outer(narrow, 1, 2), -1.0);
+    } else {
+      VERIFY_IS_EQUAL(narrow.nonZeros(), highest);
+      VERIFY_IS_EQUAL(MatrixXd(narrow), expected);
+    }
+  }
+
+  for (int unordered = 0; unordered < 2; ++unordered) {
+    Narrow m(n, n);
+    m.reserve(2 * highest);
+    Index appended = 0;
+    bool threw = false;
+    try {
+      for (Index j = 0; j < n; ++j) {
+        m.startVec(j);
+        for (Index i = 0; i < n; ++i, ++appended) {
+          (unordered ? m.insertBackByOuterInnerUnordered(j, i) : m.insertBackByOuterInner(j, i)) = 1.0;
+        }
+      }
+    } catch (const std::bad_alloc&) {
+      threw = true;
+    }
+    VERIFY(threw);
+    VERIFY_IS_EQUAL(appended, highest);
+    // The failed append leaves the outer index consistent with the stored entries.
+    m.finalize();
+    VERIFY_IS_EQUAL(m.nonZeros(), highest);
+    // finalize() does not rewrite the column that was being filled, so check it, and the order, directly.
+    VERIFY_IS_EQUAL(Index(m.outerIndexPtr()[highest / n + 1]), highest);
+    for (Index j = 0; j < n; ++j) VERIFY(m.outerIndexPtr()[j] <= m.outerIndexPtr()[j + 1]);
+  }
+#endif
 }
 
 // Reads `m` through its iterators into a dense matrix, so that the inner indices are compared along with the values.
@@ -2046,6 +2157,9 @@ EIGEN_DECLARE_TEST(sparse_basic) {
   CALL_SUBTEST_2((sparse_insert_narrow_index<RowMajor>()));
   CALL_SUBTEST_2((sparse_insert_full_index_range<ColMajor>()));
   CALL_SUBTEST_2((sparse_insert_full_index_range<RowMajor>()));
+  CALL_SUBTEST_2((sparse_append_full_index_range<ColMajor>()));
+  CALL_SUBTEST_2((sparse_append_full_index_range<RowMajor>()));
+  CALL_SUBTEST_2(compressed_storage_resize_factor<0>());
   CALL_SUBTEST_1((sparse_shift_moves<ColMajor>()));
   CALL_SUBTEST_1((sparse_shift_moves<RowMajor>()));
   CALL_SUBTEST_1((sparse_shift_copy_only<false, 1, ColMajor>()));

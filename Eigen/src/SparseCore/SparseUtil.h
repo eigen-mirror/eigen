@@ -94,6 +94,14 @@ struct sparse_scalar_product_op<LhsScalar, RhsScalar, true, false> {
 template <typename Derived>
 struct has_compressed_access : bool_constant<(int(traits<Derived>::Flags) & CompressedAccessBit) != 0> {};
 
+// The largest entry count or position: computed in Index and stored as StorageIndex, so both must hold it.
+// StorageIndex can be wider than Index (long long with a 32-bit Index).
+template <typename StorageIndex>
+inline Index sparse_max_stored_entries() {
+  using WideIndex = typename std::common_type<Index, StorageIndex>::type;
+  return static_cast<Index>(numext::mini<WideIndex>(NumTraits<StorageIndex>::highest(), NumTraits<Index>::highest()));
+}
+
 // Defined in SparseApproxComparisons.h; BlockSparseMatrix.h uses it before that.
 template <typename Scalar, bool = use_scaled_comparison<Scalar>::value>
 struct sparse_approx_comparison;
