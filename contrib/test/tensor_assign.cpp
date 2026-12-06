@@ -390,6 +390,39 @@ static void test_std_initializers_tensor() {
   VERIFY_IS_EQUAL(c(2, 1, 3), 27);
 }
 
+template <typename TensorType>
+static void check_set_values_2d(TensorType& t) {
+  t.setValues({{0, 1, 2}, {3, 4, 5}});
+  for (int i = 0; i < 2; ++i) {
+    for (int j = 0; j < 3; ++j) VERIFY_IS_EQUAL(t(i, j), 3 * i + j);
+  }
+}
+
+// The evaluator's coordinate accessors take the tensor's own index type, which need not be DenseIndex.
+template <int Layout>
+static void test_std_initializers_custom_index() {
+  Tensor<int, 2, Layout, int> a(2, 3);
+  check_set_values_2d(a);
+  int data[6];
+  TensorMap<Tensor<int, 2, Layout, int>> map(data, 2, 3);
+  check_set_values_2d(map);
+  TensorFixedSize<int, Sizes<2, 3>, Layout, int> fixed;
+  check_set_values_2d(fixed);
+
+  Tensor<int, 3, Layout, long long> c(2, 2, 2);
+  c.setValues({{{0, 1}, {2, 3}}, {{4, 5}, {6, 7}}});
+  for (int i = 0; i < 2; ++i) {
+    for (int j = 0; j < 2; ++j) {
+      for (int k = 0; k < 2; ++k) VERIFY_IS_EQUAL(c(i, j, k), 4 * i + 2 * j + k);
+    }
+  }
+
+  TensorEvaluator<Tensor<int, 2, Layout, int>, DefaultDevice> eval(a, DefaultDevice());
+  VERIFY_IS_EQUAL(eval.coeff(array<int, 2>{{1, 0}}), 3);
+  TensorEvaluator<const Tensor<int, 2, Layout, int>, DefaultDevice> const_eval(a, DefaultDevice());
+  VERIFY_IS_EQUAL(const_eval.coeff(array<int, 2>{{1, 2}}), 5);
+}
+
 EIGEN_DECLARE_TEST(tensor_assign) {
   CALL_SUBTEST(test_1d());
   CALL_SUBTEST(test_2d());
@@ -400,4 +433,6 @@ EIGEN_DECLARE_TEST(tensor_assign) {
   CALL_SUBTEST(test_auto_resize_aliased<RowMajor>());
   CALL_SUBTEST(test_compound_assign());
   CALL_SUBTEST(test_std_initializers_tensor());
+  CALL_SUBTEST(test_std_initializers_custom_index<ColMajor>());
+  CALL_SUBTEST(test_std_initializers_custom_index<RowMajor>());
 }
