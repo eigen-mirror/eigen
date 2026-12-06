@@ -370,6 +370,23 @@ class SparseMatrixBase : public EigenBase<Derived> {
     return Product<OtherDerived, Derived>(lhs.derived(), rhs.derived());
   }
 
+  /** \returns the dense product of \c *this and the dense triangular or self-adjoint view \a other.
+   *
+   * The view is evaluated into a dense matrix, which the sparse-dense product then multiplies. */
+  template <typename OtherDerived>
+  const Product<Derived, OtherDerived> operator*(const TriangularBase<OtherDerived>& other) const {
+    return Product<Derived, OtherDerived>(derived(), other.derived());
+  }
+
+  /** \returns the dense product of the dense triangular or self-adjoint view \a lhs and the sparse matrix \a rhs.
+   *
+   * The view is evaluated into a dense matrix, which the dense-sparse product then multiplies. */
+  template <typename OtherDerived>
+  friend const Product<OtherDerived, Derived> operator*(const TriangularBase<OtherDerived>& lhs,
+                                                        const SparseMatrixBase& rhs) {
+    return Product<OtherDerived, Derived>(lhs.derived(), rhs.derived());
+  }
+
   /** \returns an expression of P H P^-1 where H is the matrix represented by \c *this */
   SparseSymmetricPermutationProduct<Derived, Upper | Lower> twistedBy(
       const PermutationMatrix<Dynamic, Dynamic, StorageIndex>& perm) const {

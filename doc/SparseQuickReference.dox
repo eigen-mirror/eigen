@@ -132,8 +132,11 @@ It is easy to perform arithmetic operations on sparse matrices provided that the
   sm3 = sm1 * sm2;
   dm2 = sm1 * dm1;
   dv2 = sm1 * dv1;
+  dm2 = sm1 * dm1.triangularView<Upper>();
+  dm2 = dm1.selfadjointView<Lower>() * sm1;
   \endcode </td>
   <td>
+  A triangular or self-adjoint view of a dense matrix is evaluated into a dense matrix first.
   </td>
 </tr> 
 
@@ -155,10 +158,12 @@ perm.indices();      // Reference to the vector of indices
 sm1.twistedBy(perm); // Permute rows and columns
 sm2 = sm1 * perm;    // Permute the columns
 sm2 = perm * sm1;    // Permute the rows
+sm2 = sm1 * sperm;   // Permute, then scale the columns
+sm2 = sperm * sm1;   // Scale, then permute the rows
 \endcode 
 </td>
 <td> 
-
+\c sperm is a ScaledPermutationMatrix, the product of a permutation and a diagonal matrix.
 </td>
 </tr>
 <tr>

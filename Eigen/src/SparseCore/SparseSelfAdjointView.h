@@ -131,6 +131,21 @@ class SparseSelfAdjointView : public EigenBase<SparseSelfAdjointView<MatrixType,
     return Product<OtherDerived, SparseSelfAdjointView>(lhs.derived(), rhs);
   }
 
+  /** \returns the dense product of \c *this and the dense triangular or self-adjoint view \a rhs, which is
+   * evaluated into a dense matrix first. */
+  template <typename OtherDerived>
+  Product<SparseSelfAdjointView, OtherDerived> operator*(const TriangularBase<OtherDerived>& rhs) const {
+    return Product<SparseSelfAdjointView, OtherDerived>(*this, rhs.derived());
+  }
+
+  /** \returns the dense product of the dense triangular or self-adjoint view \a lhs, which is evaluated into a
+   * dense matrix first, and the sparse self-adjoint matrix \a rhs. */
+  template <typename OtherDerived>
+  friend Product<OtherDerived, SparseSelfAdjointView> operator*(const TriangularBase<OtherDerived>& lhs,
+                                                                const SparseSelfAdjointView& rhs) {
+    return Product<OtherDerived, SparseSelfAdjointView>(lhs.derived(), rhs);
+  }
+
   // Scalar multiplication intentionally materializes the full matrix, unlike dense SelfAdjointView's lazy wrapper,
   // matching the existing SparseSelfAdjointView products.
   PlainObject operator*(const Scalar& s) const { return s * *this; }

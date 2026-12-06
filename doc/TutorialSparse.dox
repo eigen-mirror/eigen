@@ -288,6 +288,11 @@ dm2 = sm1.selfadjointView<Lower|Upper>() * dm1;  // if all coefficients of sm1 a
 dm2 = sm1.selfadjointView<Upper>() * dm1;        // if only the upper part of sm1 is stored
 dm2 = sm1.selfadjointView<Lower>() * dm1;        // if only the lower part of sm1 is stored
     \endcode
+  - \b sparse-dense \b view. A sparse matrix can also be multiplied by a triangular or self-adjoint view of a dense matrix, in either order. The view is evaluated into a dense matrix first, and the result is dense:
+    \code
+dm2 = sm1 * dm1.triangularView<Upper>();
+dm2 = dm1.selfadjointView<Lower>() * sm1;
+    \endcode
   - \b sparse-sparse. Sparse-sparse products come in two forms. The default one is conservative and preserves the explicit zeros that might appear:
     \code
 sm3 = sm1 * sm2;
@@ -307,6 +312,12 @@ PermutationMatrix<Dynamic,Dynamic> P = ...;
 sm2 = P * sm1;
 sm2 = sm1 * P.inverse();
 sm2 = sm1.transpose() * P;
+    \endcode
+    A ScaledPermutationMatrix, the product of a permutation and a diagonal matrix, permutes and scales in one operation. This product is evaluated immediately and returns a plain sparse matrix with the storage order of the sparse operand:
+    \code
+ScaledPermutationMatrix<double,Dynamic> Q = P * dv1.asDiagonal();
+sm2 = Q * sm1;
+sm2 = sm1 * Q.inverse();
     \endcode
 
 
