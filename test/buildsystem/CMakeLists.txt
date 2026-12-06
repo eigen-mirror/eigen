@@ -30,6 +30,7 @@ set_tests_properties(buildsystem_build_name PROPERTIES LABELS "buildsystem" TIME
 
 set(EIGEN_BUILDSYSTEM_SCENARIOS
     blas_runner
+    blas_lapack_library_options
     lapack_summary
     lapack_symbols
     gpu_architectures

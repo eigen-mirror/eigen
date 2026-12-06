@@ -7,6 +7,10 @@ if(EIGEN_BUILD_LAPACK AND EIGEN_BUILD_BLAS)
 
 option(EIGEN_ENABLE_LAPACK_TESTS "Enable the Lapack unit tests" OFF)
 
+if(EIGEN_ENABLE_LAPACK_TESTS AND NOT EIGEN_BUILD_STATIC_LIBS)
+  message(FATAL_ERROR "EIGEN_ENABLE_LAPACK_TESTS=ON requires EIGEN_BUILD_STATIC_LIBS=ON.")
+endif()
+
 if(EIGEN_ENABLE_LAPACK_TESTS)
   include(CheckLanguage)
   check_language(Fortran)
@@ -79,9 +83,11 @@ endif()
 
 set(EIGEN_LAPACK_TARGETS "")
 
-add_library(eigen_lapack_static STATIC ${EigenLapack_SRCS})
-target_link_libraries(eigen_lapack_static  eigen_blas_static)
-list(APPEND EIGEN_LAPACK_TARGETS eigen_lapack_static)
+if(EIGEN_BUILD_STATIC_LIBS)
+  add_library(eigen_lapack_static STATIC ${EigenLapack_SRCS})
+  target_link_libraries(eigen_lapack_static  eigen_blas_static)
+  list(APPEND EIGEN_LAPACK_TARGETS eigen_lapack_static)
+endif()
 
 if (EIGEN_BUILD_SHARED_LIBS)
   add_library(eigen_lapack SHARED ${EigenLapack_SRCS} ${EIGEN_LAPACK_DEF})
@@ -97,17 +103,19 @@ endif()
 # The 64-bit integer (ILP64) library exports the same symbol names as the 32-bit one, with EIGEN_BLAS_INT
 # (blas/blas.h) as the integer type, as eigen_blas_ilp64 does; it links against eigen_blas_ilp64.
 # blas/ may shadow a cached EIGEN_BUILD_BLAS_ILP64=ON with OFF, so test for the target it would have built.
-if(TARGET eigen_blas_ilp64_static)
+if(TARGET eigen_blas_ilp64_static OR TARGET eigen_blas_ilp64)
   option(EIGEN_BUILD_LAPACK_ILP64 "Toggles the building of the 64-bit integer (ILP64) Eigen Lapack library" ON)
 else()
   set(EIGEN_BUILD_LAPACK_ILP64 OFF)
 endif()
 
 if(EIGEN_BUILD_LAPACK_ILP64)
-  add_library(eigen_lapack_ilp64_static STATIC ${EigenLapack_SRCS})
-  target_compile_definitions(eigen_lapack_ilp64_static PUBLIC "EIGEN_64BIT_BLAS")
-  target_link_libraries(eigen_lapack_ilp64_static eigen_blas_ilp64_static)
-  list(APPEND EIGEN_LAPACK_TARGETS eigen_lapack_ilp64_static)
+  if(EIGEN_BUILD_STATIC_LIBS AND TARGET eigen_blas_ilp64_static)
+    add_library(eigen_lapack_ilp64_static STATIC ${EigenLapack_SRCS})
+    target_compile_definitions(eigen_lapack_ilp64_static PUBLIC "EIGEN_64BIT_BLAS")
+    target_link_libraries(eigen_lapack_ilp64_static eigen_blas_ilp64_static)
+    list(APPEND EIGEN_LAPACK_TARGETS eigen_lapack_ilp64_static)
+  endif()
 
   if(EIGEN_BUILD_SHARED_LIBS AND TARGET eigen_blas_ilp64)
     add_library(eigen_lapack_ilp64 SHARED ${EigenLapack_SRCS} ${EIGEN_LAPACK_DEF})
@@ -171,14 +179,20 @@ if(EIGEN_BUILD_TESTING)
       add_custom_command(TARGET lapack_routines POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:eigen_blas>" "$<TARGET_FILE_DIR:lapack_routines>")
     endif()
-  else()
+  elseif(TARGET eigen_lapack_static)
     eigen_add_lapack_cxx_test(lapack_routines lapack_routines eigen_lapack_static)
   endif()
   # lapack_wrappers replaces Eigen's weak xerbla_, which code inside a Windows DLL would not see, so it stays static.
-  eigen_add_lapack_cxx_test(lapack_wrappers lapack_wrappers eigen_lapack_static)
-  if(EIGEN_BUILD_LAPACK_ILP64)
+  if(TARGET eigen_lapack_static)
+    eigen_add_lapack_cxx_test(lapack_wrappers lapack_wrappers eigen_lapack_static)
+  else()
+    message(STATUS "EIGEN_BUILD_STATIC_LIBS=OFF; lapack_wrappers test won't be enabled")
+  endif()
+  if(EIGEN_BUILD_LAPACK_ILP64 AND TARGET eigen_lapack_ilp64_static)
     # The same checks through 64-bit integers.
     eigen_add_lapack_cxx_test(lapack_wrappers_ilp64 lapack_wrappers eigen_lapack_ilp64_static)
+  elseif(EIGEN_BUILD_LAPACK_ILP64)
+    message(STATUS "EIGEN_BUILD_STATIC_LIBS=OFF; lapack_wrappers_ilp64 test won't be enabled")
   endif()
 endif()
 

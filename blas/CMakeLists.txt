@@ -13,8 +13,10 @@ set(EigenBlas_SRCS  single.cpp double.cpp complex_single.cpp complex_double.cpp 
 
 set(EIGEN_BLAS_TARGETS "")
 
-add_library(eigen_blas_static STATIC ${EigenBlas_SRCS})
-list(APPEND EIGEN_BLAS_TARGETS eigen_blas_static)
+if(EIGEN_BUILD_STATIC_LIBS)
+  add_library(eigen_blas_static STATIC ${EigenBlas_SRCS})
+  list(APPEND EIGEN_BLAS_TARGETS eigen_blas_static)
+endif()
 
 if (EIGEN_BUILD_SHARED_LIBS)
   add_library(eigen_blas SHARED ${EigenBlas_SRCS} "eigen_blas.def")
@@ -34,9 +36,11 @@ else()
 endif()
 
 if(EIGEN_BUILD_BLAS_ILP64)
-  add_library(eigen_blas_ilp64_static STATIC ${EigenBlas_SRCS})
-  target_compile_definitions(eigen_blas_ilp64_static PUBLIC "EIGEN_64BIT_BLAS")
-  list(APPEND EIGEN_BLAS_TARGETS eigen_blas_ilp64_static)
+  if(EIGEN_BUILD_STATIC_LIBS)
+    add_library(eigen_blas_ilp64_static STATIC ${EigenBlas_SRCS})
+    target_compile_definitions(eigen_blas_ilp64_static PUBLIC "EIGEN_64BIT_BLAS")
+    list(APPEND EIGEN_BLAS_TARGETS eigen_blas_ilp64_static)
+  endif()
 
   if(EIGEN_BUILD_SHARED_LIBS)
     add_library(eigen_blas_ilp64 SHARED ${EigenBlas_SRCS} "eigen_blas.def")

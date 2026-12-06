@@ -111,12 +111,11 @@ if(EIGEN_TEST_EXTERNAL_BLAS)
 endif()
 
 # configure blas/lapack (use Eigen's ones)
-# Without EIGEN_BUILD_SHARED_LIBS only the static libraries exist.  blas/ and lapack/ are added
-# after this directory, so their targets cannot be tested for here.
+# blas/ and lapack/ are added after this directory, so their targets cannot be tested for here.
 if(EIGEN_BUILD_SHARED_LIBS)
   set(EIGEN_BLAS_LIBRARIES eigen_blas)
   set(EIGEN_LAPACK_LIBRARIES eigen_lapack)
-else()
+elseif(EIGEN_BUILD_STATIC_LIBS)
   set(EIGEN_BLAS_LIBRARIES eigen_blas_static)
   set(EIGEN_LAPACK_LIBRARIES eigen_lapack_static)
 endif()

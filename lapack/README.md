@@ -28,13 +28,16 @@ Eigen's C++ API does not use it.
 
 The library is enabled with `EIGEN_BUILD_LAPACK` and requires
 `EIGEN_BUILD_BLAS`. Both default to `ON` when Eigen is the top-level CMake
-project. The `lapack` target builds `eigen_lapack_static`, which links
-`eigen_blas_static`. Where the platform supports shared libraries
-(`EIGEN_BUILD_SHARED_LIBS`), it also builds `eigen_lapack`, which links
-`eigen_blas`. With `EIGEN_BUILD_LAPACK_ILP64`, which defaults to
-`EIGEN_BUILD_BLAS_ILP64`, it builds the same pair with 64-bit integers,
+project. `EIGEN_BUILD_STATIC_LIBS` controls whether the static BLAS and LAPACK
+libraries are built and defaults to `ON`. When enabled, the `lapack` target
+builds `eigen_lapack_static`, which links `eigen_blas_static`. Where the
+platform supports shared libraries and `EIGEN_BUILD_SHARED_LIBS` is enabled,
+it also builds `eigen_lapack`, which links `eigen_blas`. With
+`EIGEN_BUILD_LAPACK_ILP64`, which defaults to `EIGEN_BUILD_BLAS_ILP64`, it
+builds the corresponding libraries with 64-bit integers,
 `eigen_lapack_ilp64_static` and `eigen_lapack_ilp64`, which link Eigen's ILP64
-BLAS libraries. `EIGEN_INSTALL` installs them all.
+BLAS libraries. `EIGEN_ENABLE_LAPACK_TESTS` and the `lapack_wrappers` tests
+require the static libraries. `EIGEN_INSTALL` installs the libraries.
 
 ## Routines
 

@@ -7,7 +7,8 @@ project (EIGEN_BUILD_BLAS); 'make blas' builds them alone.
 On 64-bit platforms, 'make blas' builds both 32-bit integer (LP64: eigen_blas,
 eigen_blas_static) and 64-bit integer (ILP64: eigen_blas_ilp64,
 eigen_blas_ilp64_static) libraries by default (controlled by
-EIGEN_BUILD_BLAS_ILP64).
+EIGEN_BUILD_BLAS_ILP64). The static libraries are controlled by
+EIGEN_BUILD_STATIC_LIBS and are not built when that option is OFF.
 
 The shared libraries always use the default Eigen::Index internally: a build
 that narrows EIGEN_DEFAULT_DENSE_INDEX_TYPE for its C++ code does not narrow
