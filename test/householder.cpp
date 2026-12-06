@@ -1920,6 +1920,70 @@ void householder_resizes_essential_custom_complex() {
   }
 }
 
+// A sequence evaluated into the matrix that stores its reflectors, whole or in its leading columns or rows, for every
+// shift and for a length shorter than the number of reflectors. The evaluation overwrites the reflectors it reads.
+template <typename Scalar>
+void householder_eval_into_vectors(Index n) {
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
+  using VectorType = Matrix<Scalar, Dynamic, 1>;
+  for (Index shift = 0; shift < numext::mini<Index>(n, 3); ++shift) {
+    for (Index c : {n - shift, (n - shift + 1) / 2}) {
+      HouseholderQR<MatrixType> qr(MatrixType::Random(n - shift, c));
+      const VectorType hc = qr.hCoeffs().conjugate();
+      for (Index length : {numext::mini(n - shift, c), numext::mini(n - shift, c) / 2}) {
+        // Reflectors in columns; dst is a block of a larger matrix, so its outer stride is not its size.
+        MatrixType big = MatrixType::Random(n + 2, n + 3);
+        big.block(1 + shift, 2, n - shift, c) = qr.matrixQR();
+        const MatrixType copy = big;
+        auto hseq = householderSequence(copy.block(1, 2, n, c), hc);
+        hseq.setShift(shift).setLength(length);
+        const MatrixType expected = hseq, expectedAdjoint = hseq.adjoint();
+        auto inDst = householderSequence(big.block(1, 2, n, c), hc);
+        inDst.setShift(shift).setLength(length);
+        big.block(1, 2, n, n) = inDst;
+        VERIFY_IS_APPROX(MatrixType(big.block(1, 2, n, n)), expected);
+        big = copy;
+        big.block(1, 2, n, n) = inDst.adjoint();
+        VERIFY_IS_APPROX(MatrixType(big.block(1, 2, n, n)), expectedAdjoint);
+
+        // Reflectors in rows.
+        MatrixType w = MatrixType::Random(n, n);
+        w.block(0, shift, c, n - shift) = qr.matrixQR().transpose();
+        const MatrixType wCopy = w;
+        auto rseq = rightHouseholderSequence(wCopy.topRows(c), hc);
+        rseq.setShift(shift).setLength(length);
+        const MatrixType expectedRight = rseq;
+        auto rseqInDst = rightHouseholderSequence(w.topRows(c), hc);
+        rseqInDst.setShift(shift).setLength(length);
+        w = rseqInDst;
+        VERIFY_IS_APPROX(w, expectedRight);
+      }
+    }
+  }
+}
+
+// Reflectors in the leading columns of the destination, with a shift of one. The evaluation lost them once
+// is_same_dense compared sizes, because it then no longer took the in-place path.
+template <typename = void>
+void householder_eval_into_vectors_leading_columns() {
+  MatrixXd w = MatrixXd::Zero(3, 3);
+  w(2, 0) = 1;
+  const Vector2d tau(1, 0);
+  auto hseq = householderSequence(w.leftCols(2), tau);
+  hseq.setShift(1).setLength(2);
+  const MatrixXd expected = hseq;
+  w = hseq;
+  VERIFY_IS_APPROX(w, expected);
+
+  // A fixed-size matrix that holds its own reflectors, with no shift.
+  HouseholderQR<Matrix4d> qr(Matrix4d::Random());
+  Matrix4d m = qr.matrixQR();
+  const Vector4d hc = qr.hCoeffs();
+  const Matrix4d expected4 = householderSequence(Matrix4d(m), hc);
+  m = householderSequence(m, hc);
+  VERIFY_IS_APPROX(m, expected4);
+}
+
 EIGEN_DECLARE_TEST(householder) {
   CALL_SUBTEST_26(householder_ordered_result_types<OnTheLeft>());
   CALL_SUBTEST_26(householder_ordered_result_types<OnTheRight>());
@@ -1928,6 +1992,11 @@ EIGEN_DECLARE_TEST(householder) {
   CALL_SUBTEST_26(householder_real_sequence_complex_matrix<double>(200));
   CALL_SUBTEST_26(householder_real_sequence_complex_matrix<double>(1));
   CALL_SUBTEST_26(householder_real_sequence_complex_matrix<double>(3));
+  CALL_SUBTEST_26(householder_eval_into_vectors_leading_columns());
+  for (Index n : {1, 2, 5, 60}) {
+    CALL_SUBTEST_26(householder_eval_into_vectors<double>(n));
+    CALL_SUBTEST_26(householder_eval_into_vectors<std::complex<float>>(n));
+  }
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(householder(Matrix<double, 2, 2>()));
     CALL_SUBTEST_2(householder(Matrix<float, 2, 3>()));

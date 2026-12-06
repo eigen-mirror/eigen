@@ -885,10 +885,16 @@ template <typename T1, typename T2>
 struct possibly_same_dense : bool_constant<has_direct_access<T1>::value && has_direct_access<T2>::value &&
                                            std::is_same<typename T1::Scalar, typename T2::Scalar>::value> {};
 
+// Whether mat1 and mat2 are the same dense object: the same data() and sizes, and coefficient (i, j) of both at one
+// address, data() + i * rowStride() + j * colStride(). Row and column strides are compared, not inner and outer ones,
+// which a matrix shares with its transpose. The stride of a dimension of length <= 1 never moves an address, so it is
+// not compared.
 template <typename T1, typename T2, std::enable_if_t<possibly_same_dense<T1, T2>::value, int> = 0>
 EIGEN_DEVICE_FUNC bool is_same_dense(const T1& mat1, const T2& mat2) {
-  return (mat1.data() == mat2.data()) && (mat1.innerStride() == mat2.innerStride()) &&
-         (mat1.outerStride() == mat2.outerStride());
+  return (mat1.data() == mat2.data()) && (mat1.rows() == mat2.rows()) && (mat1.cols() == mat2.cols()) &&
+         (mat1.rows() == 0 || mat1.cols() == 0 ||
+          ((mat1.rows() == 1 || mat1.rowStride() == mat2.rowStride()) &&
+           (mat1.cols() == 1 || mat1.colStride() == mat2.colStride())));
 }
 
 template <typename T1, typename T2, std::enable_if_t<!possibly_same_dense<T1, T2>::value, int> = 0>

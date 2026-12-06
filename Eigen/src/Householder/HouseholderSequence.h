@@ -313,10 +313,27 @@ class HouseholderSequence : public EigenBase<HouseholderSequence<VectorsType, Co
   EIGEN_DEVICE_FUNC void evalToImpl(Dest& dst, Workspace& workspace, std::false_type) const {
     workspace.resize(rows());
     Index vecs = m_length;
-    if (internal::is_same_dense(dst, m_vectors)) {
-      // in-place
+    // Whether the reflectors that the loops below read are stored in dst, which the evaluation overwrites.
+    const bool vectorsInDst = vecs > 0 && dst.rows() == rows() && dst.cols() == cols() &&
+                              (Side == OnTheLeft ? internal::is_same_dense(dst.leftCols(vecs), m_vectors.leftCols(vecs))
+                                                 : internal::is_same_dense(dst.topRows(vecs), m_vectors.topRows(vecs)));
+    if (vectorsInDst && (Side == OnTheRight || m_shift == 0)) {
+      // With no shift, step k of the in-place loop updates column k, which holds reflector k. The in-place loop
+      // also takes the reflectors from columns, and a sequence on the right stores them in rows.
+      typename Dest::PlainObject tmp;
+      evalToImpl(tmp, workspace, std::false_type());
+      dst = tmp;
+    } else if (vectorsInDst) {
+      // In place. Reflector k is stored in column k below row k + m_shift, and with m_shift > 0 neither step k nor
+      // the steps before it, which run from vecs - 1 down, write column k. Every other coefficient is set to the
+      // identity first, and column k is cleared once step k has read it.
+      dst.template triangularView<Upper>().setZero();
       dst.diagonal().setOnes();
-      dst.template triangularView<StrictlyUpper>().setZero();
+      for (Index k = 0; k < cols(); ++k) {
+        Index first = k + 1, count = rows() - first;
+        if (k < vecs) count = numext::mini(count, m_shift);
+        dst.col(k).segment(first, count).setZero();
+      }
       for (Index k = vecs - 1; k >= 0; --k) {
         Index cornerSize = rows() - k - m_shift;
         if (m_reverse)
@@ -326,11 +343,8 @@ class HouseholderSequence : public EigenBase<HouseholderSequence<VectorsType, Co
           dst.bottomRightCorner(cornerSize, cornerSize)
               .applyHouseholderOnTheLeft(essentialVector(k), m_coeffs.coeff(k), workspace.data());
 
-        // clear the off diagonal vector
         dst.col(k).tail(rows() - k - 1).setZero();
       }
-      // clear the remaining columns if needed
-      for (Index k = 0; k < cols() - vecs; ++k) dst.col(k).tail(rows() - k - 1).setZero();
     } else if (m_length > BlockSize) {
       dst.setIdentity(rows(), rows());
       applyThisOnTheLeft(dst, workspace, true);
