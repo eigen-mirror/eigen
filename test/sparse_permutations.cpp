@@ -490,6 +490,153 @@ void sparse_permutation_nesting() {
   check_nested_permutation_product(A * up, DenseMat(D * P));
 }
 
+// Whether a and b store the same entries in the same order, whatever their index types.
+template <typename SparseA, typename SparseB>
+bool same_storage(const SparseA& a, const SparseB& b) {
+  if (a.rows() != b.rows() || a.cols() != b.cols() || a.nonZeros() != b.nonZeros()) return false;
+  for (Index j = 0; j <= a.outerSize(); ++j)
+    if (a.outerIndexPtr()[j] != b.outerIndexPtr()[j]) return false;
+  for (Index k = 0; k < a.nonZeros(); ++k)
+    if (a.innerIndexPtr()[k] != b.innerIndexPtr()[k] || a.valuePtr()[k] != b.valuePtr()[k]) return false;
+  return true;
+}
+
+// A sparse matrix constructed from a permutation product, or from its eval(), holds the kernel's result, as one
+// assigned from the product does, also when its index type differs from the operand's. A permutation of the outer
+// index moves whole inner vectors and keeps their stored order, sorted or not; a permutation of the inner index sorts
+// them.
+template <int Order>
+void sparse_permutation_construction_unsorted() {
+  using SparseType = SparseMatrix<double, Order>;
+  using OtherOrderSparse = SparseMatrix<double, Order == ColMajor ? RowMajor : ColMajor>;
+  using DenseMat = Matrix<double, Dynamic, Dynamic>;
+  const Index n = internal::random<Index>(2, 20);
+  const DenseMat D = DenseMat::Random(n, n);
+  SparseType A = D.sparseView();
+  A.makeCompressed();
+  for (Index j = 0; j < A.outerSize(); ++j) {
+    std::reverse(A.innerIndexPtr() + A.outerIndexPtr()[j], A.innerIndexPtr() + A.outerIndexPtr()[j + 1]);
+    std::reverse(A.valuePtr() + A.outerIndexPtr()[j], A.valuePtr() + A.outerIndexPtr()[j + 1]);
+  }
+  VERIFY(!is_sorted(A));
+  VectorXi pi;
+  randomPermutationVector(pi, n);
+  const PermutationMatrix<Dynamic, Dynamic, int> p(pi);
+  const DenseMat P = p.toDenseMatrix().template cast<double>();
+
+  const SparseType right = A * p, left(p * A), rightInverse = A * p.inverse(), leftEval = (p * A).eval();
+  SparseType assigned;
+  assigned = A * p;
+  VERIFY(same_storage(right, assigned));
+  assigned = p * A;
+  VERIFY(same_storage(left, assigned));
+  VERIFY(same_storage(leftEval, assigned));
+  VERIFY_IS_APPROX(DenseMat(right), DenseMat(D * P));
+  VERIFY_IS_APPROX(DenseMat(left), DenseMat(P * D));
+  VERIFY_IS_APPROX(DenseMat(rightInverse), DenseMat(D * P.transpose()));
+  // The inner index is permuted by p on the left of a column-major matrix and on the right of a row-major one.
+  VERIFY(is_sorted(Order == ColMajor ? left : right));
+
+  using WideSparse = SparseMatrix<double, Order, long long>;
+  const WideSparse wideRight = A * p, wideLeft(p * A);
+  VERIFY(same_storage(wideRight, right));
+  VERIFY(same_storage(wideLeft, left));
+  WideSparse wideAssigned;
+  wideAssigned = A * p;
+  VERIFY(same_storage(wideAssigned, right));
+  wideAssigned = p * A;
+  VERIFY(same_storage(wideAssigned, left));
+
+  const OtherOrderSparse rightOther(A * p);
+  VERIFY(is_sorted(rightOther));
+  VERIFY_IS_APPROX(DenseMat(rightOther), DenseMat(D * P));
+}
+
+// A permutation product built in a narrower destination index type: the entry count must fit that type, or the product
+// throws std::bad_alloc before it writes anything. Each stored coordinate must fit too, but a dimension need not.
+// For one storage order, A * p and p * A run the kernels that permute the outer and the inner index.
+template <int Order>
+void sparse_permutation_narrow_destination() {
+  using Narrow = SparseMatrix<double, Order, signed char>;
+  using Source = SparseMatrix<double, Order, int>;
+  using DenseMat = Matrix<double, Dynamic, Dynamic>;
+  using Perm = PermutationMatrix<Dynamic, Dynamic, int>;
+  const Index highest = NumTraits<signed char>::highest();
+
+  for (Index n = highest; n <= highest + 1; ++n) {
+    Source A(n, n);
+    for (Index k = 0; k < n; ++k) A.insert(k, k) = double(k + 1);
+    A.makeCompressed();
+    VectorXi pi;
+    randomPermutationVector(pi, n);
+    const Perm p(pi);
+    const DenseMat D(A), P = p.toDenseMatrix().template cast<double>();
+    if (n == highest) {
+      const Narrow right = A * p, left(p * A);
+      VERIFY_IS_EQUAL(right.nonZeros(), n);
+      VERIFY_IS_EQUAL(left.nonZeros(), n);
+      VERIFY_IS_EQUAL(DenseMat(right), DenseMat(D * P));
+      VERIFY_IS_EQUAL(DenseMat(left), DenseMat(P * D));
+    } else {
+#ifdef EIGEN_EXCEPTIONS
+      for (int side = 0; side < 2; ++side) {
+        Narrow dst(2, 2);
+        dst.insert(1, 0) = 3.0;
+        bool threw = false;
+        try {
+          if (side == 0)
+            dst = A * p;
+          else
+            dst = p * A;
+        } catch (const std::bad_alloc&) {
+          threw = true;
+        }
+        VERIFY(threw);
+        VERIFY_IS_EQUAL(dst.rows(), 2);
+        VERIFY_IS_EQUAL(dst.nonZeros(), 1);
+        VERIFY_IS_EQUAL(dst.coeff(1, 0), 3.0);
+      }
+#endif
+    }
+  }
+
+  // One outer vector of inner size 300, which signed char cannot index.
+  const Index innerSize = 300;
+  const Index rows = Order == ColMajor ? innerSize : 1, cols = Order == ColMajor ? 1 : innerSize;
+  Perm identity1(1);
+  identity1.setIdentity();
+  Perm swap(innerSize);
+  swap.setIdentity();
+  std::swap(swap.indices()(5), swap.indices()(100));
+  std::swap(swap.indices()(0), swap.indices()(256));
+
+  // Permuting the outer index copies the inner coordinates.
+  Source far(rows, cols);
+  insert_by_outer(far, 0, 256) = 2.0;
+  far.makeCompressed();
+  if (Order == ColMajor) {
+    VERIFY_RAISES_ASSERT(Narrow r = far * identity1);
+  } else {
+    VERIFY_RAISES_ASSERT(Narrow r = identity1 * far);
+  }
+
+  // Permuting the inner index maps them: 5 to 100 fits, 0 to 256 does not.
+  Source near(rows, cols);
+  insert_by_outer(near, 0, 5) = 4.0;
+  near.makeCompressed();
+  const Narrow moved = Order == ColMajor ? Narrow(swap * near) : Narrow(near * swap);
+  VERIFY_IS_EQUAL(moved.nonZeros(), 1);
+  VERIFY_IS_EQUAL(coeff_by_outer(moved, 0, 100), 4.0);
+  Source low(rows, cols);
+  insert_by_outer(low, 0, 0) = 5.0;
+  low.makeCompressed();
+  if (Order == ColMajor) {
+    VERIFY_RAISES_ASSERT(Narrow r = swap * low);
+  } else {
+    VERIFY_RAISES_ASSERT(Narrow r = low * swap);
+  }
+}
+
 EIGEN_DECLARE_TEST(sparse_permutations) {
   for (int i = 0; i < g_repeat; i++) {
     int s = Eigen::internal::random<int>(1, 50);
@@ -507,6 +654,10 @@ EIGEN_DECLARE_TEST(sparse_permutations) {
     CALL_SUBTEST_1((sparse_permutation_nesting<RowMajor, int>()));
     CALL_SUBTEST_1((sparse_permutation_nesting<ColMajor, short>()));
     CALL_SUBTEST_1((sparse_permutation_nesting<RowMajor, long long>()));
+    CALL_SUBTEST_1((sparse_permutation_construction_unsorted<ColMajor>()));
+    CALL_SUBTEST_1((sparse_permutation_construction_unsorted<RowMajor>()));
+    CALL_SUBTEST_1((sparse_permutation_narrow_destination<ColMajor>()));
+    CALL_SUBTEST_1((sparse_permutation_narrow_destination<RowMajor>()));
   }
   CALL_SUBTEST_1((sparse_permutations_narrow_index<ColMajor, ColMajor>()));
   CALL_SUBTEST_1((sparse_permutations_narrow_index<ColMajor, RowMajor>()));

@@ -906,6 +906,24 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
     }
   }
 
+  /** Constructs a sparse matrix from the sparse product \a other (sparse * sparse, sparse * permutation, ...),
+   * evaluated directly into \c *this as the assignment from it is. Going through the product's evaluator instead
+   * would copy its result once more, and that copy requires sorted inner vectors, which a product that only moves
+   * whole inner vectors does not produce from unsorted input. */
+  template <typename Lhs, typename Rhs,
+            std::enable_if_t<std::is_same<typename internal::traits<Product<Lhs, Rhs, AliasFreeProduct>>::StorageKind,
+                                          Sparse>::value,
+                             int> = 0>
+  inline SparseMatrix(const Product<Lhs, Rhs, AliasFreeProduct>& other) : SparseMatrix(EmptyStorageTag()) {
+    EIGEN_STATIC_ASSERT(
+        (std::is_same<Scalar, typename Product<Lhs, Rhs, AliasFreeProduct>::Scalar>::value),
+        YOU_MIXED_DIFFERENT_NUMERIC_TYPES__YOU_NEED_TO_USE_THE_CAST_METHOD_OF_MATRIXBASE_TO_CAST_NUMERIC_TYPES_EXPLICITLY)
+#ifdef EIGEN_SPARSE_CREATE_TEMPORARY_PLUGIN
+    EIGEN_SPARSE_CREATE_TEMPORARY_PLUGIN
+#endif
+    *this = other;
+  }
+
   /** Constructs a sparse matrix from the sparse selfadjoint view \a other */
   template <typename OtherDerived, unsigned int UpLo>
   inline SparseMatrix(const SparseSelfAdjointView<OtherDerived, UpLo>& other) : SparseMatrix(EmptyStorageTag()) {
