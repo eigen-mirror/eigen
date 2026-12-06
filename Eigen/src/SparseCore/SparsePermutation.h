@@ -173,45 +173,8 @@ struct product_promote_storage_type<PermutationStorage, Sparse, ProductTag> {
   using ret = Sparse;
 };
 
-// TODO, the following two overloads are only needed to define the right temporary type through
-// typename traits<permutation_matrix_product<Rhs,Lhs,OnTheRight,false> >::ReturnType
-// whereas it should be correctly handled by traits<Product<> >::PlainObject
-
-template <typename Lhs, typename Rhs, int ProductTag>
-struct product_evaluator<Product<Lhs, Rhs, AliasFreeProduct>, ProductTag, PermutationShape, SparseShape>
-    : public evaluator<typename permutation_matrix_product<Rhs, OnTheLeft, false, SparseShape>::ReturnType> {
-  using XprType = Product<Lhs, Rhs, AliasFreeProduct>;
-  using PlainObject = typename permutation_matrix_product<Rhs, OnTheLeft, false, SparseShape>::ReturnType;
-  using Base = evaluator<PlainObject>;
-
-  enum { Flags = Base::Flags | EvalBeforeNestingBit };
-
-  explicit product_evaluator(const XprType& xpr) : m_result(xpr.rows(), xpr.cols()) {
-    internal::construct_at<Base>(this, m_result);
-    generic_product_impl<Lhs, Rhs, PermutationShape, SparseShape, ProductTag>::evalTo(m_result, xpr.lhs(), xpr.rhs());
-  }
-
- protected:
-  PlainObject m_result;
-};
-
-template <typename Lhs, typename Rhs, int ProductTag>
-struct product_evaluator<Product<Lhs, Rhs, AliasFreeProduct>, ProductTag, SparseShape, PermutationShape>
-    : public evaluator<typename permutation_matrix_product<Lhs, OnTheRight, false, SparseShape>::ReturnType> {
-  using XprType = Product<Lhs, Rhs, AliasFreeProduct>;
-  using PlainObject = typename permutation_matrix_product<Lhs, OnTheRight, false, SparseShape>::ReturnType;
-  using Base = evaluator<PlainObject>;
-
-  enum { Flags = Base::Flags | EvalBeforeNestingBit };
-
-  explicit product_evaluator(const XprType& xpr) : m_result(xpr.rows(), xpr.cols()) {
-    ::new (static_cast<Base*>(this)) Base(m_result);
-    generic_product_impl<Lhs, Rhs, SparseShape, PermutationShape, ProductTag>::evalTo(m_result, xpr.lhs(), xpr.rhs());
-  }
-
- protected:
-  PlainObject m_result;
-};
+// The default product_evaluator serves these products: it materializes a plain object of the storage order that
+// traits<Product> reports.
 
 }  // end namespace internal
 

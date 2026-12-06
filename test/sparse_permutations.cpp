@@ -30,6 +30,7 @@ static long int nb_temporaries;
     VERIFY((#XPR) && nb_temporaries == N);                                                \
   }
 
+#include <cstdint>
 #include "sparse.h"
 #include "sparse_test_helpers.h"
 
@@ -369,6 +370,126 @@ void sparse_permutation_products() {
   check(P * D * P.transpose());
 }
 
+// Checks a sparse-permutation product nested in other expressions, which traverse it in the storage order that
+// its traits report, into a destination of each storage order.
+template <int DstOrder, typename Xpr, typename DenseMat>
+void check_nested_permutation_product(const Xpr& xpr, const DenseMat& expected) {
+  using Scalar = typename Xpr::Scalar;
+  using DstMatrix = SparseMatrix<Scalar, DstOrder, typename Xpr::StorageIndex>;
+  using DenseVec = Matrix<Scalar, Dynamic, 1>;
+  const Index rows = expected.rows(), cols = expected.cols();
+  VERIFY_IS_EQUAL(xpr.rows(), rows);
+  VERIFY_IS_EQUAL(xpr.cols(), cols);
+  DstMatrix R;
+  auto check = [&](const DenseMat& reference) {
+    VERIFY(is_sorted(R));
+    VERIFY_IS_APPROX(DenseMat(R), reference);
+  };
+
+  R = xpr + xpr;
+  check(expected + expected);
+  R = Scalar(2) * xpr;
+  check(Scalar(2) * expected);
+  R = xpr.transpose();
+  check(expected.transpose());
+  R = xpr.cwiseProduct(xpr);
+  check(expected.cwiseProduct(expected));
+
+  DenseMat upper = expected;
+  for (Index j = 0; j < cols; ++j) upper.col(j).tail(rows - numext::mini(rows, j + 1)).setZero();
+  R = xpr.template triangularView<Upper>();
+  check(upper);
+
+  const Index r0 = internal::random<Index>(0, rows - 1), c0 = internal::random<Index>(0, cols - 1);
+  const Index nr = internal::random<Index>(1, rows - r0), nc = internal::random<Index>(1, cols - c0);
+  R = xpr.block(r0, c0, nr, nc);
+  check(expected.block(r0, c0, nr, nc));
+  R = xpr.col(c0);
+  check(expected.col(c0));
+  R = xpr.row(r0);
+  check(expected.row(r0));
+
+  const DenseVec left = DenseVec::Random(rows), right = DenseVec::Random(cols);
+  R = left.asDiagonal() * xpr;
+  check(left.asDiagonal() * expected);
+  R = xpr * right.asDiagonal();
+  check(expected * right.asDiagonal());
+
+  VERIFY_IS_EQUAL(bool(internal::traits<Xpr>::Flags & RowMajorBit),
+                  bool(internal::evaluator<Xpr>::Flags & RowMajorBit));
+}
+
+template <typename Xpr, typename DenseMat>
+void check_nested_permutation_product(const Xpr& xpr, const DenseMat& expected) {
+  check_nested_permutation_product<ColMajor>(xpr, expected);
+  check_nested_permutation_product<RowMajor>(xpr, expected);
+}
+
+template <int Order, typename StorageIndex>
+void sparse_permutation_nesting() {
+  using SparseType = SparseMatrix<double, Order, StorageIndex>;
+  using DenseMat = Matrix<double, Dynamic, Dynamic>;
+  using Perm = PermutationMatrix<Dynamic, Dynamic, int>;
+  const Index n = internal::random<Index>(1, 20);
+  DenseMat D = (DenseMat::Random(n, n).array().abs() < 0.3).select(DenseMat::Random(n, n), 0.0);
+  const SparseType A = D.sparseView();
+  VectorXi pi, qi;
+  randomPermutationVector(pi, n);
+  randomPermutationVector(qi, n);
+  const Perm p(pi), q(qi);
+  const DenseMat P = p.toDenseMatrix().template cast<double>(), Q = q.toDenseMatrix().template cast<double>();
+
+  check_nested_permutation_product(A * q, DenseMat(D * Q));
+  check_nested_permutation_product(p * A, DenseMat(P * D));
+  check_nested_permutation_product(A * q.inverse(), DenseMat(D * Q.transpose()));
+  check_nested_permutation_product(p.transpose() * A, DenseMat(P.transpose() * D));
+  check_nested_permutation_product(A * qi.asPermutation(), DenseMat(D * Q));
+  check_nested_permutation_product(Map<Perm>(pi.data(), n) * A, DenseMat(P * D));
+  // Operands whose storage order is not that of the matrix they are built from.
+  check_nested_permutation_product(A.transpose() * q, DenseMat(D.transpose() * Q));
+  check_nested_permutation_product(p * A.transpose(), DenseMat(P * D.transpose()));
+  check_nested_permutation_product(p * (2.0 * A), DenseMat(P * (2.0 * D)));
+  check_nested_permutation_product(p * A * q, DenseMat(P * D * Q));
+  check_nested_permutation_product(p * A * p.inverse(), DenseMat(P * D * P.transpose()));
+
+  // A product whose size makes it a compile-time vector takes the order of that vector.
+  PermutationMatrix<1> one;
+  one.setIdentity();
+  const SparseType row = D.row(0).sparseView(), col = D.col(0).sparseView();
+  check_nested_permutation_product(one * row, DenseMat(D.row(0)));
+  check_nested_permutation_product(col * one, DenseMat(D.col(0)));
+
+  // The product has the storage order and the index type of its sparse operand, whatever the permutation's index
+  // type, so that it combines with that operand and the evaluator can move the permuted matrix into place.
+  using UnsignedPerm = PermutationMatrix<Dynamic, Dynamic, std::uint32_t>;
+  using WidePerm = PermutationMatrix<Dynamic, Dynamic, long long>;
+  const UnsignedPerm up(pi.template cast<std::uint32_t>());
+  const WidePerm wp(pi.template cast<long long>());
+  STATIC_CHECK((std::is_same<internal::remove_all_t<decltype((A * q).eval())>, SparseType>::value));
+  STATIC_CHECK((std::is_same<internal::remove_all_t<decltype((p.inverse() * A).eval())>, SparseType>::value));
+  STATIC_CHECK((std::is_same<internal::remove_all_t<decltype((up * A).eval())>, SparseType>::value));
+  STATIC_CHECK((std::is_same<internal::remove_all_t<decltype((A * up.inverse()).eval())>, SparseType>::value));
+  STATIC_CHECK((std::is_same<internal::remove_all_t<decltype((wp * A).eval())>, SparseType>::value));
+  STATIC_CHECK((std::is_same<internal::remove_all_t<decltype((A * wp).eval())>, SparseType>::value));
+  SparseType R = A * q + A;
+  VERIFY(is_sorted(R));
+  VERIFY_IS_APPROX(DenseMat(R), DenseMat(D * Q + D));
+  R = A - p * A;
+  VERIFY(is_sorted(R));
+  VERIFY_IS_APPROX(DenseMat(R), DenseMat(D - P * D));
+  R = up * A + A;
+  VERIFY(is_sorted(R));
+  VERIFY_IS_APPROX(DenseMat(R), DenseMat(P * D + D));
+  R = A * up.inverse() + A;
+  VERIFY(is_sorted(R));
+  VERIFY_IS_APPROX(DenseMat(R), DenseMat(D * P.transpose() + D));
+  R = A - wp.inverse() * A;
+  VERIFY(is_sorted(R));
+  VERIFY_IS_APPROX(DenseMat(R), DenseMat(D - P.transpose() * D));
+  check_nested_permutation_product(up * A, DenseMat(P * D));
+  check_nested_permutation_product(A * up, DenseMat(D * P));
+}
+
 EIGEN_DECLARE_TEST(sparse_permutations) {
   for (int i = 0; i < g_repeat; i++) {
     int s = Eigen::internal::random<int>(1, 50);
@@ -380,6 +501,12 @@ EIGEN_DECLARE_TEST(sparse_permutations) {
     CALL_SUBTEST_1((sparse_permutation_products<ColMajor, RowMajor>()));
     CALL_SUBTEST_1((sparse_permutation_products<RowMajor, ColMajor>()));
     CALL_SUBTEST_1((sparse_permutation_products<RowMajor, RowMajor>()));
+  }
+  for (int i = 0; i < g_repeat; i++) {
+    CALL_SUBTEST_1((sparse_permutation_nesting<ColMajor, int>()));
+    CALL_SUBTEST_1((sparse_permutation_nesting<RowMajor, int>()));
+    CALL_SUBTEST_1((sparse_permutation_nesting<ColMajor, short>()));
+    CALL_SUBTEST_1((sparse_permutation_nesting<RowMajor, long long>()));
   }
   CALL_SUBTEST_1((sparse_permutations_narrow_index<ColMajor, ColMajor>()));
   CALL_SUBTEST_1((sparse_permutations_narrow_index<ColMajor, RowMajor>()));

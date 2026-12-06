@@ -21,6 +21,22 @@ class ProductImpl;
 
 namespace internal {
 
+template <typename LhsIndex, typename RhsIndex, typename LhsKind, typename RhsKind>
+struct product_storage_index {
+  using type = typename promote_index_type<LhsIndex, RhsIndex>::type;
+};
+
+// A permutation only renumbers the entries of a sparse operand, so the product has that operand's index type. A
+// permutation index of another width or signedness does not apply to the product's entries.
+template <typename LhsIndex, typename RhsIndex>
+struct product_storage_index<LhsIndex, RhsIndex, PermutationStorage, Sparse> {
+  using type = RhsIndex;
+};
+template <typename LhsIndex, typename RhsIndex>
+struct product_storage_index<LhsIndex, RhsIndex, Sparse, PermutationStorage> {
+  using type = LhsIndex;
+};
+
 template <typename Lhs, typename Rhs, int Option>
 struct traits<Product<Lhs, Rhs, Option>> {
   using LhsCleaned = remove_all_t<Lhs>;
@@ -35,7 +51,8 @@ struct traits<Product<Lhs, Rhs, Option>> {
       typename product_promote_storage_type<typename LhsTraits::StorageKind, typename RhsTraits::StorageKind,
                                             internal::product_type<Lhs, Rhs>::value>::ret;
   using StorageIndex =
-      typename promote_index_type<typename LhsTraits::StorageIndex, typename RhsTraits::StorageIndex>::type;
+      typename product_storage_index<typename LhsTraits::StorageIndex, typename RhsTraits::StorageIndex,
+                                     typename LhsTraits::StorageKind, typename RhsTraits::StorageKind>::type;
 
   enum {
     RowsAtCompileTime = LhsTraits::RowsAtCompileTime,
@@ -53,12 +70,21 @@ struct traits<Product<Lhs, Rhs, Option>> {
     // device code.
     CoeffBasedEval = Option == LazyProduct || (std::is_same<StorageKind, Dense>::value && InnerSize == 1),
 
+    // A permutation moves the inner vectors of a sparse operand or renumbers their entries, so the product is
+    // evaluated in that operand's storage order without a transposed copy.
+    PermutedRowMajorSparse = std::is_same<StorageKind, Sparse>::value &&
+                             ((std::is_same<typename LhsTraits::StorageKind, PermutationStorage>::value &&
+                               (RhsTraits::Flags & RowMajorBit)) ||
+                              (std::is_same<typename RhsTraits::StorageKind, PermutationStorage>::value &&
+                               (LhsTraits::Flags & RowMajorBit))),
+
     // For other products the storage order is somewhat arbitrary: their evaluators materialize a PlainObject of it.
     Flags = (MaxRowsAtCompileTime == 1 && MaxColsAtCompileTime != 1)   ? RowMajorBit
             : (MaxColsAtCompileTime == 1 && MaxRowsAtCompileTime != 1) ? 0
             : (((LhsTraits::Flags & NoPreferredStorageOrderBit) && (RhsTraits::Flags & RowMajorBit)) ||
                ((RhsTraits::Flags & NoPreferredStorageOrderBit) && (LhsTraits::Flags & RowMajorBit)) ||
-               (CoeffBasedEval && (LhsTraits::Flags & RowMajorBit) && (RhsTraits::Flags & RowMajorBit)))
+               (CoeffBasedEval && (LhsTraits::Flags & RowMajorBit) && (RhsTraits::Flags & RowMajorBit)) ||
+               PermutedRowMajorSparse)
                 ? RowMajorBit
                 : NoPreferredStorageOrderBit
   };
