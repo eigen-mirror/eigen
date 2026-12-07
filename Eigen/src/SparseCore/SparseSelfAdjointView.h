@@ -38,11 +38,9 @@ struct traits<SparseSelfAdjointView<MatrixType, Mode> > : traits<MatrixType> {
   static constexpr unsigned int Flags = traits<MatrixType>::Flags & ~NestByRefBit;
 };
 
-template <int SrcMode, int DstMode, bool NonHermitian, typename MatrixType, int DestOrder>
-void permute_symm_to_symm(
-    const MatrixType& mat,
-    SparseMatrix<typename MatrixType::Scalar, DestOrder, typename MatrixType::StorageIndex>& _dest,
-    const typename MatrixType::StorageIndex* perm = 0);
+template <int SrcMode, int DstMode, bool NonHermitian, typename MatrixType, int DestOrder, typename DestIndex>
+void permute_symm_to_symm(const MatrixType& mat, SparseMatrix<typename MatrixType::Scalar, DestOrder, DestIndex>& _dest,
+                          const typename MatrixType::StorageIndex* perm = 0);
 
 template <int Mode, bool NonHermitian, typename MatrixType, int DestOrder, typename DestIndex>
 void permute_symm_to_fullsymm(const MatrixType& mat,
@@ -191,7 +189,7 @@ class SparseSelfAdjointView : public EigenBase<SparseSelfAdjointView<MatrixType,
 
   template <typename SrcMatrixType, unsigned int SrcMode>
   SparseSelfAdjointView& operator=(const SparseSelfAdjointView<SrcMatrixType, SrcMode>& src) {
-    PermutationMatrix<Dynamic, Dynamic, StorageIndex> pnull;
+    PermutationMatrix<Dynamic, Dynamic, typename SrcMatrixType::StorageIndex> pnull;
     return *this = src.twistedBy(pnull);
   }
 
@@ -513,7 +511,7 @@ void permute_symm_to_fullsymm(const MatrixType& mat,
   dest.outerIndexPtr()[0] = 0;
   for (Index j = 0; j < size; ++j)
     dest.outerIndexPtr()[j + 1] = internal::convert_index<DestIndex>(dest.outerIndexPtr()[j] + count[j]);
-  for (Index j = 0; j < size; ++j) count[j] = dest.outerIndexPtr()[j];
+  for (Index j = 0; j < size; ++j) count[j] = internal::convert_index<Index>(dest.outerIndexPtr()[j]);
 
   // copy data
   for (Index j = 0; j < size; ++j) {
@@ -522,7 +520,7 @@ void permute_symm_to_fullsymm(const MatrixType& mat,
       Index r = it.row();
       Index c = it.col();
 
-      // Outer indices can exceed the range of StorageIndex; only the stored inner indices are narrowed.
+      // Outer indices can exceed the range of DestIndex; only the stored inner indices are narrowed.
       Index jp = perm ? internal::convert_index<Index>(perm[j]) : j;
       Index ip = perm ? internal::convert_index<Index>(perm[i]) : i;
 
@@ -547,14 +545,14 @@ void permute_symm_to_fullsymm(const MatrixType& mat,
   }
 }
 
-template <int SrcMode_, int DstMode_, bool NonHermitian, typename MatrixType, int DstOrder>
-void permute_symm_to_symm(const MatrixType& mat,
-                          SparseMatrix<typename MatrixType::Scalar, DstOrder, typename MatrixType::StorageIndex>& _dest,
+// The destination has an index type of its own. The entry count and every stored inner index must fit DstIndex, or
+// std::bad_alloc is thrown before the destination is modified, as in permute_symm_to_fullsymm.
+template <int SrcMode_, int DstMode_, bool NonHermitian, typename MatrixType, int DstOrder, typename DstIndex>
+void permute_symm_to_symm(const MatrixType& mat, SparseMatrix<typename MatrixType::Scalar, DstOrder, DstIndex>& _dest,
                           const typename MatrixType::StorageIndex* perm) {
-  using StorageIndex = typename MatrixType::StorageIndex;
   using Scalar = typename MatrixType::Scalar;
-  SparseMatrix<Scalar, DstOrder, StorageIndex>& dest(_dest.derived());
-  using VectorI = Matrix<StorageIndex, Dynamic, 1>;
+  SparseMatrix<Scalar, DstOrder, DstIndex>& dest(_dest.derived());
+  using VectorI = Matrix<Index, Dynamic, 1>;
   using MatEval = evaluator<MatrixType>;
   using MatIterator = typename evaluator<MatrixType>::InnerIterator;
 
@@ -568,12 +566,12 @@ void permute_symm_to_symm(const MatrixType& mat,
   };
 
   MatEval matEval(mat);
+  const Index maxStored = sparse_max_stored_entries<DstIndex>();
 
   Index size = mat.rows();
   VectorI count(size);
   count.setZero();
-  dest.resize(size, size);
-  // Outer indices can exceed the range of StorageIndex; only the stored inner indices are narrowed.
+  // Outer indices can exceed the range of DstIndex; only the stored inner indices are narrowed.
   for (Index j = 0; j < size; ++j) {
     Index jp = perm ? internal::convert_index<Index>(perm[j]) : j;
     for (MatIterator it(matEval, j); it; ++it) {
@@ -581,13 +579,25 @@ void permute_symm_to_symm(const MatrixType& mat,
       if ((int(SrcMode) == int(Lower) && i < j) || (int(SrcMode) == int(Upper) && i > j)) continue;
 
       Index ip = perm ? internal::convert_index<Index>(perm[i]) : i;
-      count[int(DstMode) == int(Lower) ? (std::min)(ip, jp) : (std::max)(ip, jp)]++;
+      Index outer = int(DstMode) == int(Lower) ? (std::min)(ip, jp) : (std::max)(ip, jp);
+      Index inner = int(DstMode) == int(Lower) ? (std::max)(ip, jp) : (std::min)(ip, jp);
+      if (inner > maxStored) throw_std_bad_alloc();
+      count[outer]++;
     }
   }
+  // The sum of the counts can exceed the range of Index.
+  Index nnz = 0;
+  for (Index j = 0; j < size; ++j) {
+    if (count[j] > maxStored - nnz) throw_std_bad_alloc();
+    nnz += count[j];
+  }
+
+  dest.resize(size, size);
+  dest.resizeNonZeros(nnz);
   dest.outerIndexPtr()[0] = 0;
-  for (Index j = 0; j < size; ++j) dest.outerIndexPtr()[j + 1] = dest.outerIndexPtr()[j] + count[j];
-  dest.resizeNonZeros(internal::convert_index<Index>(dest.outerIndexPtr()[size]));
-  for (Index j = 0; j < size; ++j) count[j] = dest.outerIndexPtr()[j];
+  for (Index j = 0; j < size; ++j)
+    dest.outerIndexPtr()[j + 1] = internal::convert_index<DstIndex>(dest.outerIndexPtr()[j] + count[j]);
+  for (Index j = 0; j < size; ++j) count[j] = internal::convert_index<Index>(dest.outerIndexPtr()[j]);
 
   for (Index j = 0; j < size; ++j) {
     for (MatIterator it(matEval, j); it; ++it) {
@@ -599,8 +609,8 @@ void permute_symm_to_symm(const MatrixType& mat,
 
       Index outer = int(DstMode) == int(Lower) ? (std::min)(ip, jp) : (std::max)(ip, jp);
       Index inner = int(DstMode) == int(Lower) ? (std::max)(ip, jp) : (std::min)(ip, jp);
-      StorageIndex k = count[outer]++;
-      dest.innerIndexPtr()[k] = internal::convert_index<StorageIndex>(inner);
+      Index k = count[outer]++;
+      dest.innerIndexPtr()[k] = internal::convert_index<DstIndex>(inner);
 
       EIGEN_IF_CONSTEXPR (!StorageOrderMatch) std::swap(ip, jp);
       if ((int(DstMode) == int(Lower) && ip < jp) || (int(DstMode) == int(Upper) && ip > jp))
@@ -658,12 +668,23 @@ struct Assignment<DstXprType, SparseSymmetricPermutationProduct<MatrixType, Mode
                   internal::assign_op<Scalar, typename MatrixType::Scalar>, Sparse2Sparse> {
   using SrcXprType = SparseSymmetricPermutationProduct<MatrixType, Mode>;
   using DstIndex = typename DstXprType::StorageIndex;
+  // The permutation leaves the inner indices unsorted. In the Upper|Lower mode the kernel checks only the inner index
+  // of each entry against DstIndex, so tmp takes dst's storage order and is sorted in place; dst's outer indices may
+  // exceed the range of DstIndex. The other modes check both coordinates, and the transposed copy from a temporary of
+  // the other storage order sorts. src may refer to dst.
   template <int Options>
   static void run(SparseMatrix<Scalar, Options, DstIndex>& dst, const SrcXprType& src,
                   const internal::assign_op<Scalar, typename MatrixType::Scalar>&) {
-    SparseMatrix<Scalar, (Options & RowMajor) == RowMajor ? ColMajor : RowMajor, DstIndex> tmp;
-    internal::permute_symm_to_fullsymm<Mode, false>(src.matrix(), tmp, src.perm().indices().data());
-    dst = tmp;
+    EIGEN_IF_CONSTEXPR (Mode == int(Upper | Lower)) {
+      SparseMatrix<Scalar, Options, DstIndex> tmp;
+      internal::permute_symm_to_fullsymm<Mode, false>(src.matrix(), tmp, src.perm().indices().data());
+      tmp.sortInnerIndices();
+      dst = std::move(tmp);
+    } else {
+      SparseMatrix<Scalar, (Options & RowMajor) == RowMajor ? ColMajor : RowMajor, DstIndex> tmp;
+      internal::permute_symm_to_fullsymm<Mode, false>(src.matrix(), tmp, src.perm().indices().data());
+      dst = tmp;
+    }
   }
 
   template <typename DestType, unsigned int DestMode>

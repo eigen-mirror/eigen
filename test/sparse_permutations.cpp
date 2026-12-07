@@ -40,7 +40,7 @@ bool is_sorted(const T& mat) {
     Index prev = -1;
     for (typename T::InnerIterator it(mat, k); it; ++it) {
       if (prev >= it.index()) return false;
-      prev = it.index();
+      prev = internal::convert_index<Index>(it.index());
     }
   }
   return true;
@@ -302,6 +302,170 @@ void sparse_permutations_narrow_index() {
     VERIFY_IS_EQUAL(farFull.nonZeros(), 1);
     VERIFY_IS_EQUAL(coeff_by_outer(farFull, last, 1), 2.0);
   }
+}
+
+// Selfadjoint copies into a destination whose StorageIndex differs from the source's. The scaled expression has a third
+// one: its StorageIndex is Index.
+template <int SrcOrder, int DstOrder, typename SrcIndex, typename DstIndex>
+void sparse_selfadjoint_mixed_index() {
+  using Scalar = std::complex<double>;
+  using DenseMat = Matrix<Scalar, Dynamic, Dynamic>;
+  using DstMatrix = SparseMatrix<Scalar, DstOrder, DstIndex>;
+  const Index n = internal::random<Index>(1, 20);
+  DenseMat D = (DenseMat::Random(n, n).array().abs() < 0.5).select(DenseMat::Random(n, n), Scalar(0));
+  D.diagonal() = D.diagonal().real().template cast<Scalar>();
+  const SparseMatrix<Scalar, SrcOrder, SrcIndex> A = D.sparseView();
+  const DenseMat full = D.template selfadjointView<Lower>();
+  PermutationMatrix<Dynamic, Dynamic, SrcIndex> p(n);
+  p.setIdentity();
+  for (Index i = 0; i < n; ++i) std::swap(p.indices()(i), p.indices()(internal::random<Index>(0, n - 1)));
+  const DenseMat P = p.toDenseMatrix().template cast<Scalar>();
+  const DenseMat twisted = P * full * P.transpose();
+
+  DstMatrix R;
+  auto check = [&](const DenseMat& expected) {
+    VERIFY(is_sorted(R));
+    VERIFY_IS_APPROX(DenseMat(R), expected);
+  };
+  R = A.template selfadjointView<Lower>();
+  check(full);
+  R = (Scalar(2) * A).template selfadjointView<Lower>();
+  check(Scalar(2) * full);
+  R += A.template selfadjointView<Lower>();
+  check(Scalar(3) * full);
+  R -= (Scalar(2) * A).template selfadjointView<Lower>();
+  check(full);
+  R = A.template selfadjointView<Lower>().twistedBy(p);
+  check(twisted);
+  R = A.twistedBy(p);
+  check(P * D * P.transpose());
+
+  // A triangle-to-triangle copy does not sort the inner indices.
+  R.resize(n, n);
+  R.template selfadjointView<Upper>() = A.template selfadjointView<Lower>();
+  VERIFY_IS_APPROX(DenseMat(R), DenseMat(full.template triangularView<Upper>()));
+  R.template selfadjointView<Lower>() = (Scalar(2) * A).template selfadjointView<Lower>();
+  VERIFY_IS_APPROX(DenseMat(R), Scalar(2) * DenseMat(full.template triangularView<Lower>()));
+  R.template selfadjointView<Upper>() = A.template selfadjointView<Lower>().twistedBy(p);
+  VERIFY_IS_APPROX(DenseMat(R), DenseMat(twisted.template triangularView<Upper>()));
+}
+
+#ifdef EIGEN_EXCEPTIONS
+template <typename DstMatrix, typename Assign>
+void verify_bad_alloc_keeps(DstMatrix& dst, Assign assign) {
+  const MatrixXd before = dst;
+  bool threw = false;
+  try {
+    assign();
+  } catch (const std::bad_alloc&) {
+    threw = true;
+  }
+  VERIFY(threw);
+  VERIFY_IS_EQUAL(dst.rows(), before.rows());
+  VERIFY((MatrixXd(dst).array() == before.array()).all());
+}
+#endif
+
+// Selfadjoint copies into a destination with a narrower StorageIndex. The entry count and every stored inner index must
+// fit it, or std::bad_alloc is thrown and the destination keeps its contents. The dimension may exceed its range.
+template <int SrcOrder, int DstOrder>
+void sparse_selfadjoint_narrow_destination() {
+#ifdef EIGEN_EXCEPTIONS
+  using SrcMatrix = SparseMatrix<double, SrcOrder, int>;
+  using DstMatrix = SparseMatrix<double, DstOrder, signed char>;
+  const Index n = 257;
+  const auto lowerFrom = [](Index size, const std::vector<Triplet<double, int>>& entries) {
+    SrcMatrix m(size, size);
+    m.setFromTriplets(entries.begin(), entries.end());
+    return m;
+  };
+  const auto fullOf = [](const SrcMatrix& m) { return MatrixXd(MatrixXd(m).selfadjointView<Lower>()); };
+  const auto upperOf = [&](const SrcMatrix& m) { return MatrixXd(fullOf(m).template triangularView<Upper>()); };
+  const auto verifyFits = [&](const SrcMatrix& m) {
+    DstMatrix full = m.template selfadjointView<Lower>();
+    VERIFY(is_sorted(full));
+    VERIFY_IS_EQUAL(MatrixXd(full), fullOf(m));
+    DstMatrix upper(m.rows(), m.cols());
+    upper.template selfadjointView<Upper>() = m.template selfadjointView<Lower>();
+    VERIFY_IS_EQUAL(MatrixXd(upper), upperOf(m));
+  };
+  const auto verifyThrows = [&](const SrcMatrix& m) {
+    DstMatrix dst(m.rows(), m.cols());
+    dst.insert(1, 1) = 7.0;
+    verify_bad_alloc_keeps(dst, [&] { dst = m.template selfadjointView<Lower>(); });
+    verify_bad_alloc_keeps(dst, [&] { dst.template selfadjointView<Upper>() = m.template selfadjointView<Lower>(); });
+  };
+
+  // Every stored coordinate below highest() = 127, in a 257 x 257 matrix.
+  verifyFits(lowerFrom(n, {{5, 1, 1.0}, {100, 100, 2.0}, {127, 3, 3.0}}));
+  // A stored inner index of 256.
+  verifyThrows(lowerFrom(n, {{256, 256, 1.0}}));
+  // The twist moves an entry at (0, 0) to (256, 256).
+  {
+    const SrcMatrix m = lowerFrom(n, {{0, 0, 1.0}});
+    PermutationMatrix<Dynamic, Dynamic, int> p(n);
+    p.setIdentity();
+    std::swap(p.indices()(0), p.indices()(n - 1));
+    DstMatrix dst(n, n);
+    dst.insert(1, 1) = 7.0;
+    verify_bad_alloc_keeps(dst, [&] { dst = m.template selfadjointView<Lower>().twistedBy(p); });
+    verify_bad_alloc_keeps(
+        dst, [&] { dst.template selfadjointView<Upper>() = m.template selfadjointView<Lower>().twistedBy(p); });
+  }
+  // A.twistedBy(p) copies all of A: only the coordinate that the destination stores as an inner index must fit.
+  {
+    PermutationMatrix<Dynamic, Dynamic, int> p(n);
+    p.setIdentity();
+    const int narrow = 5, wide = 200;  // wide exceeds highest() = 127
+    const bool colMajor = DstOrder == ColMajor;
+    const SrcMatrix fits = lowerFrom(n, {{colMajor ? narrow : wide, colMajor ? wide : narrow, 1.0}});
+    DstMatrix twisted;
+    twisted = fits.twistedBy(p);
+    VERIFY_IS_EQUAL(MatrixXd(twisted), MatrixXd(fits));
+    const SrcMatrix m = lowerFrom(n, {{colMajor ? wide : narrow, colMajor ? narrow : wide, 1.0}});
+    DstMatrix dst(n, n);
+    dst.insert(1, 1) = 7.0;
+    verify_bad_alloc_keeps(dst, [&] { dst = m.twistedBy(p); });
+  }
+
+  // Entry counts: the full copy of 63 strictly lower and k diagonal entries holds 126 + k; the triangle copy of a lower
+  // triangle with m entries holds m.
+  std::vector<Triplet<double, int>> strict;
+  for (int j = 0; j < 12; ++j)
+    for (int i = j + 1; i < 12 && strict.size() < 63; ++i) strict.emplace_back(i, j, 1.0 + i + j);
+  std::vector<Triplet<double, int>> entries = strict;
+  entries.emplace_back(0, 0, 1.0);
+  {
+    const SrcMatrix m = lowerFrom(12, entries);  // 127 in the full copy
+    DstMatrix full = m.template selfadjointView<Lower>();
+    VERIFY_IS_EQUAL(full.nonZeros(), 127);
+    VERIFY_IS_EQUAL(MatrixXd(full), fullOf(m));
+  }
+  entries.emplace_back(1, 1, 2.0);
+  {
+    const SrcMatrix m = lowerFrom(12, entries);  // 128 in the full copy
+    DstMatrix dst(12, 12);
+    dst.insert(1, 1) = 7.0;
+    verify_bad_alloc_keeps(dst, [&] { dst = m.template selfadjointView<Lower>(); });
+  }
+  std::vector<Triplet<double, int>> triangle;
+  for (int j = 0; j < 16; ++j)
+    for (int i = j; i < 16 && triangle.size() < 127; ++i) triangle.emplace_back(i, j, 1.0 + i + j);
+  {
+    const SrcMatrix m = lowerFrom(16, triangle);
+    DstMatrix upper(16, 16);
+    upper.template selfadjointView<Upper>() = m.template selfadjointView<Lower>();
+    VERIFY_IS_EQUAL(upper.nonZeros(), 127);
+    VERIFY_IS_EQUAL(MatrixXd(upper), upperOf(m));
+  }
+  triangle.emplace_back(15, 15, 1.0);
+  {
+    const SrcMatrix m = lowerFrom(16, triangle);
+    DstMatrix dst(16, 16);
+    dst.insert(1, 1) = 7.0;
+    verify_bad_alloc_keeps(dst, [&] { dst.template selfadjointView<Upper>() = m.template selfadjointView<Lower>(); });
+  }
+#endif
 }
 
 template <typename Scalar>
@@ -659,6 +823,16 @@ EIGEN_DECLARE_TEST(sparse_permutations) {
     CALL_SUBTEST_1((sparse_permutation_narrow_destination<ColMajor>()));
     CALL_SUBTEST_1((sparse_permutation_narrow_destination<RowMajor>()));
   }
+  for (int i = 0; i < g_repeat; i++) {
+    CALL_SUBTEST_2((sparse_selfadjoint_mixed_index<ColMajor, ColMajor, int, long long>()));
+    CALL_SUBTEST_2((sparse_selfadjoint_mixed_index<ColMajor, RowMajor, long long, int>()));
+    CALL_SUBTEST_2((sparse_selfadjoint_mixed_index<RowMajor, ColMajor, short, int>()));
+    CALL_SUBTEST_2((sparse_selfadjoint_mixed_index<RowMajor, RowMajor, int, short>()));
+  }
+  CALL_SUBTEST_2((sparse_selfadjoint_narrow_destination<ColMajor, ColMajor>()));
+  CALL_SUBTEST_2((sparse_selfadjoint_narrow_destination<ColMajor, RowMajor>()));
+  CALL_SUBTEST_2((sparse_selfadjoint_narrow_destination<RowMajor, ColMajor>()));
+  CALL_SUBTEST_2((sparse_selfadjoint_narrow_destination<RowMajor, RowMajor>()));
   CALL_SUBTEST_1((sparse_permutations_narrow_index<ColMajor, ColMajor>()));
   CALL_SUBTEST_1((sparse_permutations_narrow_index<ColMajor, RowMajor>()));
   CALL_SUBTEST_1((sparse_permutations_narrow_index<RowMajor, ColMajor>()));
