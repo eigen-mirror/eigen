@@ -448,6 +448,7 @@ EIGEN_DECLARE_TEST(product_large) {
 #if (defined(EIGEN_VECTORIZE_ALTIVEC) || defined(EIGEN_VECTORIZE_VSX)) && defined(__unix__)
   CALL_SUBTEST_11(gemv_bfloat16_strided_tail<0>());
 #endif
+  CALL_SUBTEST_1(gemm_padded_scaled_product<float>());
   CALL_SUBTEST_2(gemm_padded_scaled_product<double>());
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(product(

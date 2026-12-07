@@ -55,6 +55,13 @@ template <>
 struct is_arithmetic<__m256i> : std::true_type {};
 template <>
 struct is_arithmetic<__m256d> : std::true_type {};
+#if !EIGEN_COMP_MSVC && (EIGEN_COMP_GNUC_STRICT || EIGEN_COMP_CLANG)
+template <>
+struct has_native_packet_scalar_product<__m256> : std::true_type {};
+template <>
+struct has_native_packet_scalar_product<__m256d> : std::true_type {};
+#endif
+
 template <>
 struct is_arithmetic<Packet8i> : std::true_type {};
 // Note that `Packet8ui` uses the underlying type `__m256i`, which is

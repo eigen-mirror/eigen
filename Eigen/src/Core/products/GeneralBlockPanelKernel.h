@@ -1506,12 +1506,71 @@ struct gebp_use_double_accum {
       ;
 };
 
+constexpr int gebp_depth_unroll_factor = 8;
+
 // Unrolled peeled loop body: calls gebp_micro_step for K=0..7, handling
 // double-accumulation for 1pX4, prefetches, and compiler workarounds.
 template <int MrPackets, int NrCols>
 struct gebp_peeled_loop {
-  template <typename GEBPTraits, typename LhsScalar_, typename RhsScalar_, typename LhsArray, typename RhsPanelType,
-            typename AccArray, typename AccArrayD, typename FullLhsPacket>
+#ifndef EIGEN_HAS_SINGLE_INSTRUCTION_MADD
+  // Without FMA, the generic path computes c = padd(pmul(a, b), c). This overload computes the same sums in the
+  // same order, but keeps the accumulators in locals and uses vector-extension operators, which stay inline at -O0.
+  // It is selected at every optimization level.
+  template <typename Packet, typename Scalar, int Arch, typename LhsArray, typename AccArray, typename AccArrayD,
+            std::enable_if_t<MrPackets == 2 && NrCols == 4 && has_native_packet_scalar_product<Packet>::value &&
+                                 std::is_same<Scalar, typename unpacket_traits<Packet>::type>::value,
+                             int> = 0>
+  static EIGEN_ALWAYS_INLINE void run(gebp_traits<Scalar, Scalar, false, false, Arch, GEBPPacketFull>&,
+                                      const Scalar* blA, const Scalar* blB, LhsArray&, QuadPacket<Packet>&, AccArray& C,
+                                      AccArrayD&) {
+    constexpr int width = unpacket_traits<Packet>::size;
+    Packet lo0 = C[0], hi0 = C[4];
+    Packet lo1 = C[1], hi1 = C[5];
+    Packet lo2 = C[2], hi2 = C[6];
+    Packet lo3 = C[3], hi3 = C[7];
+    prefetch(blB + 48);
+    prefetch(blA + 16 * width);
+    // Constant depth offsets also unroll the packet loads in unoptimized builds.
+    static_assert(gebp_depth_unroll_factor == 8, "Update the unrolled depth steps");
+#define EIGEN_GEBP_NATIVE_STEP(k)                                 \
+  do {                                                            \
+    const Packet a0 = pload<Packet>(blA + (2 * (k)) * width);     \
+    const Packet a1 = pload<Packet>(blA + (2 * (k) + 1) * width); \
+    const Scalar b0 = blB[4 * (k)];                               \
+    lo0 += a0 * b0;                                               \
+    hi0 += a1 * b0;                                               \
+    const Scalar b1 = blB[4 * (k) + 1];                           \
+    lo1 += a0 * b1;                                               \
+    hi1 += a1 * b1;                                               \
+    const Scalar b2 = blB[4 * (k) + 2];                           \
+    lo2 += a0 * b2;                                               \
+    hi2 += a1 * b2;                                               \
+    const Scalar b3 = blB[4 * (k) + 3];                           \
+    lo3 += a0 * b3;                                               \
+    hi3 += a1 * b3;                                               \
+  } while (false)
+    EIGEN_GEBP_NATIVE_STEP(0);
+    EIGEN_GEBP_NATIVE_STEP(1);
+    EIGEN_GEBP_NATIVE_STEP(2);
+    EIGEN_GEBP_NATIVE_STEP(3);
+    EIGEN_GEBP_NATIVE_STEP(4);
+    EIGEN_GEBP_NATIVE_STEP(5);
+    EIGEN_GEBP_NATIVE_STEP(6);
+    EIGEN_GEBP_NATIVE_STEP(7);
+#undef EIGEN_GEBP_NATIVE_STEP
+    C[0] = lo0;
+    C[4] = hi0;
+    C[1] = lo1;
+    C[5] = hi1;
+    C[2] = lo2;
+    C[6] = hi2;
+    C[3] = lo3;
+    C[7] = hi3;
+  }
+#endif
+
+  template <typename FullLhsPacket, typename GEBPTraits, typename LhsScalar_, typename RhsScalar_, typename LhsArray,
+            typename RhsPanelType, typename AccArray, typename AccArrayD>
   static EIGEN_ALWAYS_INLINE void run(GEBPTraits& traits, const LhsScalar_* blA, const RhsScalar_* blB, LhsArray& A,
                                       RhsPanelType& rhs_panel, AccArray& C, AccArrayD& D) {
     constexpr bool use_double_accum = gebp_use_double_accum<typename GEBPTraits::AccPacket, MrPackets, NrCols>::value;
@@ -1630,9 +1689,7 @@ EIGEN_ALWAYS_INLINE void gebp_micro_panel_impl(GEBPTraits& traits, const DataMap
   for (Index_ k = 0; k < peeled_kc; k += pk) {
     alignas(RhsPanelType) RhsPanelType rhs_panel;
 
-    gebp_peeled_loop<MrPackets, NrCols>::template run<GEBPTraits, LhsScalar_, RhsScalar_, decltype(A), RhsPanelType,
-                                                      decltype(C), decltype(D), FullLhsPacket>(traits, blA, blB, A,
-                                                                                               rhs_panel, C, D);
+    gebp_peeled_loop<MrPackets, NrCols>::template run<FullLhsPacket>(traits, blA, blB, A, rhs_panel, C, D);
 
     blB += pk * NrCols * RhsProg;
     blA += pk * MrPackets * LhsProg;
@@ -1712,7 +1769,8 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
       mr >= LhsProgressQuarter
           ? peeled_mc_half + ((rows - peeled_mc_half) / (LhsProgressQuarter)) * (LhsProgressQuarter)
           : 0;
-  enum { pk = 8 };  // NOTE Such a large peeling factor is important for large matrices (~ +5% when >1000 on Haswell)
+  // NOTE Such a large peeling factor is important for large matrices (~ +5% when >1000 on Haswell)
+  constexpr int pk = gebp_depth_unroll_factor;
   const Index peeled_kc = depth & ~(pk - 1);
   const int prefetch_res_offset = 32 / sizeof(ResScalar);
 

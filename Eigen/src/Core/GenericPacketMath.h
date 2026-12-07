@@ -159,6 +159,10 @@ struct unpacket_traits<const T> : unpacket_traits<T> {};
 template <typename Packet>
 struct is_scalar : std::is_same<Packet, typename unpacket_traits<Packet>::type> {};
 
+// True for native real vectors where a * x broadcasts the scalar x to all lanes and += is lane-wise addition.
+template <typename Packet>
+struct has_native_packet_scalar_product : std::false_type {};
+
 // automatically and succinctly define combinations of pcast<SrcPacket,TgtPacket> when
 // 1) the packets are the same type, or
 // 2) the packets differ only in sign.

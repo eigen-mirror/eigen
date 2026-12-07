@@ -55,6 +55,13 @@ using Packet16b = eigen_packet_wrapper<__m128i, 1>;
 using Packet4ui = eigen_packet_wrapper<__m128i, 4>;
 using Packet2l = eigen_packet_wrapper<__m128i, 5>;
 
+#if !EIGEN_COMP_MSVC && (EIGEN_COMP_GNUC_STRICT || EIGEN_COMP_CLANG)
+template <>
+struct has_native_packet_scalar_product<__m128> : std::true_type {};
+template <>
+struct has_native_packet_scalar_product<__m128d> : std::true_type {};
+#endif
+
 template <>
 struct is_arithmetic<__m128> : std::true_type {};
 template <>
