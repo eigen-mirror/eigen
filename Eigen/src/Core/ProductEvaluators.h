@@ -2632,38 +2632,68 @@ struct assignment_assume_aliasing<Product<Lhs, Rhs, AliasFreeProduct>, sub_assig
 
 // FIXME: consider unifying Transpositions and Permutation into a single shape.
 
+// Indices of the permutation P = S_{n-1} ... S_0 that tr * M applies, where S_k swaps k and tr(k).
+template <typename TranspositionType>
+struct transposition_permutation_indices {
+  using SourceIndices = typename TranspositionType::IndicesType;
+  // Swap partners can fit a narrow StorageIndex even when composed positions do not.
+  static constexpr bool FitsStack =
+      SourceIndices::MaxSizeAtCompileTime != Dynamic &&
+      (EIGEN_STACK_ALLOCATION_LIMIT == 0 ||
+       std::size_t(SourceIndices::MaxSizeAtCompileTime) <= EIGEN_STACK_ALLOCATION_LIMIT / sizeof(Index));
+  using type = Matrix<Index, FitsStack ? SourceIndices::SizeAtCompileTime : Dynamic, 1, 0,
+                      FitsStack ? SourceIndices::MaxSizeAtCompileTime : Dynamic, 1>;
+
+  static EIGEN_DEVICE_FUNC type run(const TranspositionType& tr) {
+    type indices(tr.size());
+    for (Index i = 0; i < tr.size(); ++i) indices.coeffRef(i) = i;
+    for (Index k = tr.size(); k > 0; --k) numext::swap(indices.coeffRef(k - 1), indices.coeffRef(tr.coeff(k - 1)));
+    return indices;
+  }
+};
+
 /** \internal
  * \class transposition_matrix_product
  * Internal helper class implementing the product between a transposition matrix and a matrix.
+ * With P as in transposition_permutation_indices, tr * M == P * M and M * tr == M * P^-1. The DenseShape
+ * specialization applies the swaps in place. Every other operand shape goes through P and
+ * permutation_matrix_product, whose static assertion rejects the shapes it does not implement.
  */
 template <typename ExpressionType, int Side, bool Transposed, typename ExpressionShape>
 struct transposition_matrix_product {
+  using PermutationProduct =
+      permutation_matrix_product<ExpressionType, Side, Transposed != (Side == OnTheRight), ExpressionShape>;
+
+  template <typename Dest, typename TranspositionType, typename Func>
+  static EIGEN_DEVICE_FUNC void accumulate(Dest& dst, const TranspositionType& tr, const ExpressionType& xpr,
+                                           const Func& func) {
+    PermutationProduct::accumulate(dst, transposition_permutation_indices<TranspositionType>::run(tr), xpr, func);
+  }
+
+  template <typename Dest, typename TranspositionType>
+  static EIGEN_DEVICE_FUNC void run(Dest& dst, const TranspositionType& tr, const ExpressionType& xpr) {
+    using Indices = typename transposition_permutation_indices<TranspositionType>::type;
+    const Indices indices = transposition_permutation_indices<TranspositionType>::run(tr);
+    PermutationProduct::run(dst, PermutationWrapper<Indices>(indices), xpr);
+  }
+};
+
+template <typename ExpressionType, int Side, bool Transposed>
+struct transposition_matrix_product<ExpressionType, Side, Transposed, DenseShape> {
   using MatrixType = typename nested_eval<ExpressionType, 1>::type;
   using MatrixTypeCleaned = remove_all_t<MatrixType>;
 
   template <typename Dest, typename TranspositionType, typename Func>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void accumulate(Dest& dst, const TranspositionType& tr,
                                                                const ExpressionType& xpr, const Func& func) {
-    using SourceIndices = typename TranspositionType::IndicesType;
-    // Swap partners can fit a narrow StorageIndex even when composed positions do not.
-    constexpr bool FitsStack = SourceIndices::MaxSizeAtCompileTime != Dynamic &&
-                               (EIGEN_STACK_ALLOCATION_LIMIT == 0 || std::size_t(SourceIndices::MaxSizeAtCompileTime) <=
-                                                                         EIGEN_STACK_ALLOCATION_LIMIT / sizeof(Index));
-    using Indices = Matrix<Index, FitsStack ? SourceIndices::SizeAtCompileTime : Dynamic, 1, 0,
-                           FitsStack ? SourceIndices::MaxSizeAtCompileTime : Dynamic, 1>;
-    Indices indices(tr.size());
-    for (Index i = 0; i < tr.size(); ++i) indices.coeffRef(i) = i;
-    for (Index k = tr.size(); k > 0; --k) numext::swap(indices.coeffRef(k - 1), indices.coeffRef(tr.coeff(k - 1)));
     // Right products apply the swap sequence in the opposite matrix-product order.
-    indexed_matrix_update<Side, Transposed ^ (Side == OnTheRight)>(dst, indices, xpr, func);
+    indexed_matrix_update<Side, Transposed != (Side == OnTheRight)>(
+        dst, transposition_permutation_indices<TranspositionType>::run(tr), xpr, func);
   }
 
   template <typename Dest, typename TranspositionType>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void run(Dest& dst, const TranspositionType& tr,
                                                         const ExpressionType& xpr) {
-    // The in-place row/column swaps below need a dense operand.
-    static_assert(std::is_same<ExpressionShape, DenseShape>::value,
-                  "TRANSPOSITIONS_PRODUCTS_ARE_ONLY_IMPLEMENTED_FOR_DENSE_OPERANDS");
     MatrixType mat(xpr);
     using StorageIndex = typename TranspositionType::StorageIndex;
     const Index size = tr.size();

@@ -34,12 +34,20 @@ struct traits<ScaledPermutationMatrix<Scalar_, SizeAtCompileTime, MaxSizeAtCompi
   static constexpr unsigned int Flags = NestByRefBit;
 };
 
-/** \internal The scaled permutation produced by a permutation-like and a diagonal-like operand. */
+/** \internal The scaled permutation produced by a permutation-like and a diagonal-like operand. A fixed bound that
+ * fits the indices of one operand can still put the scales over the stack allocation limit, and then the result is
+ * dynamic. */
 template <typename Scalar, typename Lhs, typename Rhs, typename StorageIndex>
 struct scaled_permutation_result {
-  static constexpr int Size = size_prefer_fixed(traits<Lhs>::RowsAtCompileTime, traits<Rhs>::RowsAtCompileTime);
-  static constexpr int MaxSize =
+  static constexpr int FixedSize = size_prefer_fixed(traits<Lhs>::RowsAtCompileTime, traits<Rhs>::RowsAtCompileTime);
+  static constexpr int FixedMaxSize =
       min_size_prefer_fixed(traits<Lhs>::MaxRowsAtCompileTime, traits<Rhs>::MaxRowsAtCompileTime);
+  static constexpr std::size_t LargestCoefficient = sizeof(Scalar) > sizeof(StorageIndex) ? sizeof(Scalar)
+                                                                                          : sizeof(StorageIndex);
+  static constexpr bool FitsStack = FixedMaxSize == Dynamic || EIGEN_STACK_ALLOCATION_LIMIT == 0 ||
+                                    std::size_t(FixedMaxSize) <= EIGEN_STACK_ALLOCATION_LIMIT / LargestCoefficient;
+  static constexpr int Size = FitsStack ? FixedSize : Dynamic;
+  static constexpr int MaxSize = FitsStack ? FixedMaxSize : Dynamic;
   using type = ScaledPermutationMatrix<Scalar, Size, MaxSize, StorageIndex>;
 };
 

@@ -588,6 +588,260 @@ void permutation_size_exceeds_storage_index() {
   VERIFY_IS_EQUAL(widePerm.indices().coeff(299), std::uint64_t(299));
 }
 
+// Products of a transposition sequence with a permutation, a diagonal matrix and a scaled permutation, against
+// dense references. A sequence acts as left = tr * I on the left of its operand and as right = I * tr on the right.
+template <typename Scalar, typename Tr>
+void transposition_structured_products(const Tr& tr) {
+  using Dense = Matrix<Scalar, Dynamic, Dynamic>;
+  using Indices = typename internal::traits<Tr>::IndicesType;
+  using Perm = PermutationMatrix<Indices::SizeAtCompileTime, Indices::MaxSizeAtCompileTime, typename Tr::StorageIndex>;
+  const Index n = tr.size();
+  const Dense identity = Dense::Identity(n, n);
+  const Dense left = tr * identity, right = identity * tr;
+  // The rule that every product follows: with P the PermutationMatrix of tr, tr * M == P * M and M * tr == M * P^-1.
+  const PermutationMatrix<Dynamic> p(tr);
+  VERIFY_IS_EQUAL(left, Dense(p));
+  VERIFY_IS_EQUAL(right, Dense(p.inverse()));
+  VERIFY_IS_EQUAL(Dense(tr.transpose() * identity), right);
+  VERIFY_IS_EQUAL(Dense(identity * tr.transpose()), left);
+
+  PermutationMatrix<Dynamic, Dynamic, std::int64_t> q(n);
+  randomPermutationVector(q.indices(), n);
+  const Dense Q(q);
+  VERIFY((std::is_same<decltype(tr * q), Perm>::value));
+  VERIFY((std::is_same<decltype(tr.transpose() * q.inverse()), Perm>::value));
+  VERIFY((std::is_same<decltype(q * tr), decltype(q)>::value));
+  // As for inverse * permutation, the result has the plain type of the right factor.
+  VERIFY((std::is_same<decltype(q.inverse() * tr.transpose()), Perm>::value));
+  VERIFY_IS_EQUAL(Dense(tr * q), left * Q);
+  VERIFY_IS_EQUAL(Dense(q * tr), Q * right);
+  VERIFY_IS_EQUAL(Dense(tr.transpose() * q), right * Q);
+  VERIFY_IS_EQUAL(Dense(q * tr.inverse()), Q * left);
+  VERIFY_IS_EQUAL(Dense(tr * q.inverse()), left * Q.transpose());
+  VERIFY_IS_EQUAL(Dense(q.inverse() * tr), Q.transpose() * right);
+  VERIFY_IS_EQUAL(Dense(tr.adjoint() * q.transpose()), right * Q.transpose());
+  VERIFY_IS_EQUAL(Dense(q.transpose() * tr.adjoint()), Q.transpose() * left);
+  VERIFY_IS_EQUAL(Dense(tr * q.indices().asPermutation()), left * Q);
+  VERIFY_IS_EQUAL(Dense(q.indices().asPermutation() * tr), Q * right);
+
+  const Matrix<Scalar, Dynamic, 1> d = Matrix<Scalar, Dynamic, 1>::Random(n);
+  const Dense D = d.asDiagonal();
+  VERIFY((std::is_same<decltype(tr * d.asDiagonal()), decltype(std::declval<Perm>() * d.asDiagonal())>::value));
+  VERIFY_IS_APPROX(Dense(tr * d.asDiagonal()), left * D);
+  VERIFY_IS_APPROX(Dense(d.asDiagonal() * tr), D * right);
+  VERIFY_IS_APPROX(Dense(tr.transpose() * d.asDiagonal()), right * D);
+  VERIFY_IS_APPROX(Dense(d.asDiagonal() * tr.inverse()), D * left);
+
+  const auto scaled = q * d.asDiagonal();
+  const Dense S(scaled);
+  VERIFY((std::is_same<decltype(tr * scaled), decltype(std::declval<Perm>() * scaled)>::value));
+  VERIFY((std::is_same<decltype(scaled * tr), decltype(scaled * std::declval<Perm>())>::value));
+  VERIFY_IS_APPROX(Dense(tr * scaled), left * S);
+  VERIFY_IS_APPROX(Dense(scaled * tr), S * right);
+  VERIFY_IS_APPROX(Dense(tr.adjoint() * scaled), right * S);
+  VERIFY_IS_APPROX(Dense(scaled * tr.transpose()), S * left);
+}
+
+template <typename Scalar>
+void transposition_structured_product_cases() {
+  for (Index n : {0, 1, 2, 7, 16}) {
+    Transpositions<Dynamic> dynamic(n);
+    Transpositions<Dynamic, 20, std::int8_t> narrow(n);
+    for (Index i = 0; i < n; ++i) {
+      dynamic.coeffRef(i) = internal::random<int>(0, int(n) - 1);
+      narrow.coeffRef(i) = std::int8_t(dynamic.coeff(i));
+    }
+    transposition_structured_products<Scalar>(dynamic);
+    transposition_structured_products<Scalar>(narrow);
+    const Map<Transpositions<Dynamic>> mapped(dynamic.indices().data(), n);
+    transposition_structured_products<Scalar>(mapped);
+    const TranspositionsWrapper<VectorXi> wrapper(dynamic.indices());
+    transposition_structured_products<Scalar>(wrapper);
+    RowVectorXi row = dynamic.indices().transpose();
+    const TranspositionsWrapper<RowVectorXi> rowWrapper(row);
+    transposition_structured_products<Scalar>(rowWrapper);
+  }
+  Transpositions<5, 5, short> fixed;
+  for (Index i = 0; i < 5; ++i) fixed.coeffRef(i) = internal::random<short>(0, 4);
+  transposition_structured_products<Scalar>(fixed);
+}
+
+// A sequence acts as P on the left of its operand and as P^-1 on the right. For a P that is not its own inverse the
+// two differ, and a product is not associative across the sequence.
+void transposition_side_asymmetry() {
+  // S_0 swaps 0 and 1, S_1 swaps 1 and 2: P = S_1 S_0 is a 3-cycle.
+  Transpositions<3> tr;
+  tr.indices() << 1, 2, 2;
+  const PermutationMatrix<3> p(tr), identity = PermutationMatrix<3>(Vector3i(0, 1, 2));
+  const Matrix3i P(p);
+  VERIFY(P != P.transpose());
+  Matrix3i a, b;
+  a << 1, 2, 3, 4, 5, 6, 7, 8, 9;
+  b << 2, 7, 1, 8, 2, 8, 1, 8, 3;
+  VERIFY_IS_EQUAL(Matrix3i(tr * a), P * a);
+  VERIFY_IS_EQUAL(Matrix3i(a * tr), a * P.transpose());
+  VERIFY(Matrix3i(a * tr) != a * P);
+  VERIFY_IS_EQUAL(Matrix3i((a * tr) * b), a * P.transpose() * b);
+  VERIFY_IS_EQUAL(Matrix3i(a * (tr * b)), a * P * b);
+  VERIFY(Matrix3i((a * tr) * b) != Matrix3i(a * (tr * b)));
+  VERIFY_IS_EQUAL(Matrix3i(tr * identity), P);
+  VERIFY_IS_EQUAL(Matrix3i(identity * tr), Matrix3i(P.transpose()));
+  VERIFY_IS_EQUAL(Matrix3i(tr.transpose() * identity), Matrix3i(P.transpose()));
+  VERIFY_IS_EQUAL(Matrix3i(identity * tr.transpose()), P);
+}
+
+// tr.transpose() returns a proxy by value, so a product stored past the end of its statement must hold a copy of it.
+// Nested by reference, the products below read a dead temporary, which AddressSanitizer reports.
+void transposed_sequence_nested_by_value() {
+  using Tr = Transpositions<Dynamic>;
+  using Proxy = Transpose<TranspositionsBase<Tr>>;
+  VERIFY((std::is_same<Product<Proxy, MatrixXd, AliasFreeProduct>::LhsNested, const Proxy>::value));
+  Tr tr(4);
+  tr.indices() << 1, 2, 3, 3;
+  const PermutationMatrix<Dynamic> p(tr);
+  const MatrixXd a = MatrixXd::Random(4, 4);
+  const MatrixXd lower = a.triangularView<Lower>();
+  const auto dense = tr.transpose() * a;
+  const auto left = tr.transpose() * a.triangularView<Lower>();
+  const auto right = a.triangularView<Lower>() * tr.transpose();
+  VERIFY_IS_EQUAL(MatrixXd(dense), MatrixXd(p.inverse() * a));
+  VERIFY_IS_EQUAL(MatrixXd(left), MatrixXd(p.inverse() * lower));
+  VERIFY_IS_EQUAL(MatrixXd(right), MatrixXd(lower * p));
+}
+
+// A Map over the indices of a sequence is often a temporary. Products nest it by value, as does the transpose
+// proxy, so an expression stays valid after the statement that built it.
+void mapped_sequence_nested_by_value() {
+  using Mapped = Map<Transpositions<4>>;
+  using Proxy = Transpose<TranspositionsBase<Mapped>>;
+  VERIFY((std::is_same<Product<Mapped, Matrix4d, AliasFreeProduct>::LhsNested, const Mapped>::value));
+  VERIFY((std::is_same<Product<Proxy, Matrix4d, AliasFreeProduct>::LhsNested, const Proxy>::value));
+  const int indices[4] = {1, 2, 3, 3};
+  Transpositions<4> tr;
+  tr.indices() = Map<const Vector4i>(indices);
+  const Matrix4d a = Matrix4d::Random();
+  const Matrix4d lower = a.triangularView<Lower>();
+  const auto dense = Mapped(indices) * a;
+  const auto left = Mapped(indices) * a.triangularView<Lower>();
+  const auto right = a.triangularView<Lower>() * Mapped(indices);
+  const auto transposedLeft = Mapped(indices).transpose() * a.triangularView<Lower>();
+  const auto transposedRight = a.triangularView<Lower>() * Mapped(indices).transpose();
+  VERIFY_IS_EQUAL(Matrix4d(dense), Matrix4d(tr * a));
+  VERIFY_IS_EQUAL(Matrix4d(left), Matrix4d(tr * lower));
+  VERIFY_IS_EQUAL(Matrix4d(right), Matrix4d(lower * tr));
+  VERIFY_IS_EQUAL(Matrix4d(transposedLeft), Matrix4d(tr.transpose() * lower));
+  VERIFY_IS_EQUAL(Matrix4d(transposedRight), Matrix4d(lower * tr.transpose()));
+}
+
+// Generic code that holds the base class of a sequence gets the same products as code that holds the derived type.
+template <typename Derived>
+void transposition_base_operand(const TranspositionsBase<Derived>& base) {
+  using Dense = MatrixXd;
+  const Derived& tr = base.derived();
+  const Index n = base.size();
+  PermutationMatrix<Dynamic> q(n);
+  randomPermutationVector(q.indices(), n);
+  const VectorXd d = VectorXd::Random(n);
+  const Dense a = Dense::Random(n, n);
+  const auto scaled = q * d.asDiagonal();
+  const auto transposed = base.transpose();
+  VERIFY((std::is_same<decltype(base * q), decltype(tr * q)>::value));
+  VERIFY((std::is_same<decltype(transposed * q), decltype(tr.transpose() * q)>::value));
+  VERIFY_IS_EQUAL(Dense(base * q), Dense(tr * q));
+  VERIFY_IS_EQUAL(Dense(q * base), Dense(q * tr));
+  VERIFY_IS_EQUAL(Dense(base * q.inverse()), Dense(tr * q.inverse()));
+  VERIFY_IS_EQUAL(Dense(q.inverse() * base), Dense(q.inverse() * tr));
+  VERIFY_IS_EQUAL(Dense(transposed * q), Dense(tr.transpose() * q));
+  VERIFY_IS_EQUAL(Dense(q * transposed), Dense(q * tr.transpose()));
+  VERIFY_IS_APPROX(Dense(base * d.asDiagonal()), Dense(tr * d.asDiagonal()));
+  VERIFY_IS_APPROX(Dense(d.asDiagonal() * base), Dense(d.asDiagonal() * tr));
+  VERIFY_IS_APPROX(Dense(base * scaled), Dense(tr * scaled));
+  VERIFY_IS_APPROX(Dense(scaled * base), Dense(scaled * tr));
+  VERIFY_IS_APPROX(Dense(base * a.triangularView<Lower>()), Dense(tr * a.triangularView<Lower>()));
+  VERIFY_IS_APPROX(Dense(a.triangularView<Upper>() * base), Dense(a.triangularView<Upper>() * tr));
+  VERIFY_IS_APPROX(Dense(base * a.selfadjointView<Lower>()), Dense(tr * a.selfadjointView<Lower>()));
+  VERIFY_IS_APPROX(Dense(a.selfadjointView<Upper>() * base), Dense(a.selfadjointView<Upper>() * tr));
+  VERIFY_IS_APPROX(Dense(transposed * a.triangularView<Lower>()), Dense(tr.transpose() * a.triangularView<Lower>()));
+  VERIFY_IS_APPROX(Dense(a.selfadjointView<Upper>() * transposed), Dense(a.selfadjointView<Upper>() * tr.transpose()));
+}
+
+// A wrapper over 129 narrow swap partners is a valid sequence, though 129 is not an int8_t index range of size.
+void transposition_products_over_narrow_indices() {
+  using Dense = MatrixXd;
+  const Index n = 129;
+  Matrix<std::int8_t, Dynamic, 1> partners = Matrix<std::int8_t, Dynamic, 1>::LinSpaced(n, 0, 127);
+  partners(3) = 100;
+  partners(128) = 7;
+  const TranspositionsWrapper<Matrix<std::int8_t, Dynamic, 1>> tr(partners);
+  const Dense identity = Dense::Identity(n, n);
+  const Dense left = tr * identity, right = identity * tr;
+  PermutationMatrix<Dynamic> q(n);
+  randomPermutationVector(q.indices(), n);
+  const Dense Q(q);
+  const VectorXd d = VectorXd::Random(n);
+  const Dense D = d.asDiagonal();
+  const auto scaled = q * d.asDiagonal();
+  VERIFY_IS_EQUAL(Dense(tr * q), left * Q);
+  VERIFY_IS_EQUAL(Dense(q * tr), Q * right);
+  VERIFY_IS_EQUAL(Dense(tr.transpose() * q.inverse()), right * Q.transpose());
+  VERIFY_IS_EQUAL(Dense(q.inverse() * tr.transpose()), Q.transpose() * left);
+  VERIFY_IS_APPROX(Dense(tr * d.asDiagonal()), left * D);
+  VERIFY_IS_APPROX(Dense(d.asDiagonal() * tr), D * right);
+  VERIFY_IS_APPROX(Dense(tr * scaled), left * Dense(scaled));
+  VERIFY_IS_APPROX(Dense(scaled * tr), Dense(scaled) * right);
+  VERIFY(sizeof(decltype(tr * q)::StorageIndex) >= sizeof(int));
+}
+
+// A fixed bound whose permutation indices would exceed the stack allocation limit gives a dynamic permutation, as
+// the dense products use. The bound squared must fit int for the permutation traits.
+template <typename StorageIndex>
+void transposition_products_over_large_fixed_bound() {
+#if EIGEN_STACK_ALLOCATION_LIMIT > 0 && EIGEN_STACK_ALLOCATION_LIMIT < 4 * 46340
+  // A narrow index type must also be widened, which a small stack limit alone does not force.
+  constexpr int kStackBound = int(EIGEN_STACK_ALLOCATION_LIMIT / sizeof(int)) + 1;
+  constexpr std::size_t kWidenedBound =
+      sizeof(StorageIndex) < sizeof(int) ? std::size_t(NumTraits<StorageIndex>::highest()) + 2 : 0;
+  constexpr int kMaxSize = std::size_t(kStackBound) > kWidenedBound ? kStackBound : int(kWidenedBound);
+  using Dense = MatrixXd;
+  const Index n = 10;
+  Matrix<StorageIndex, Dynamic, 1> partners(n);
+  for (Index i = 0; i < n; ++i) partners(i) = internal::random<StorageIndex>(StorageIndex(i), StorageIndex(n - 1));
+  const Map<Transpositions<Dynamic, kMaxSize, StorageIndex>> tr(partners.data(), n);
+  const Dense identity = Dense::Identity(n, n);
+  const Dense left = tr * identity, right = identity * tr;
+  PermutationMatrix<Dynamic> q(n);
+  randomPermutationVector(q.indices(), n);
+  const Dense Q(q);
+  const VectorXd d = VectorXd::Random(n);
+  VERIFY((std::is_same<decltype(tr * q), PermutationMatrix<Dynamic, Dynamic, int>>::value));
+  VERIFY_IS_EQUAL(Dense(tr * q), left * Q);
+  VERIFY_IS_EQUAL(Dense(q * tr), Q * right);
+  VERIFY_IS_EQUAL(Dense(tr.transpose() * q.inverse()), right * Q.transpose());
+  VERIFY_IS_APPROX(Dense(tr * d.asDiagonal()), left * Dense(d.asDiagonal()));
+  VERIFY_IS_APPROX(Dense(d.asDiagonal() * tr.transpose()), Dense(d.asDiagonal()) * left);
+#endif
+}
+
+// A fixed bound whose int indices fit the stack allocation limit can put the double scales of a product with a
+// diagonal matrix over it, and the scaled permutation is then dynamic.
+void transposition_scaled_products_over_large_fixed_bound() {
+#if EIGEN_STACK_ALLOCATION_LIMIT > 0 && EIGEN_STACK_ALLOCATION_LIMIT < 8 * 46340
+  constexpr int kMaxSize = int(EIGEN_STACK_ALLOCATION_LIMIT / sizeof(double)) + 1;
+  using Dense = MatrixXd;
+  const Index n = 3;
+  const int partners[3] = {2, 1, 2};
+  const Map<Transpositions<Dynamic, kMaxSize, int>> tr(partners, n);
+  const Dense identity = Dense::Identity(n, n);
+  const Dense left = tr * identity, right = identity * tr;
+  const VectorXd d = VectorXd::Random(n);
+  const Dense D = d.asDiagonal();
+  VERIFY((std::is_same<decltype(tr * d.asDiagonal()), ScaledPermutationMatrix<double, Dynamic, Dynamic, int>>::value));
+  VERIFY_IS_APPROX(Dense(tr * d.asDiagonal()), left * D);
+  VERIFY_IS_APPROX(Dense(d.asDiagonal() * tr), D * right);
+  VERIFY_IS_APPROX(Dense(tr.transpose() * d.asDiagonal()), right * D);
+#endif
+}
+
 EIGEN_DECLARE_TEST(permutationmatrices) {
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(permutationmatrices(Matrix<float, 1, 1>()));
@@ -633,6 +887,8 @@ EIGEN_DECLARE_TEST(permutationmatrices) {
     CALL_SUBTEST_10((permutation_dense_sums<double, Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
     CALL_SUBTEST_10(
         (permutation_dense_sums<std::complex<double>, Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
+    CALL_SUBTEST_12(transposition_structured_product_cases<double>());
+    CALL_SUBTEST_12(transposition_structured_product_cases<std::complex<float>>());
   }
   CALL_SUBTEST_11((permutation_dense_compound_assignment<float, 1, ColMajor>(1)));
   CALL_SUBTEST_11((permutation_dense_compound_assignment<double, 3, RowMajor>(3)));
@@ -643,5 +899,21 @@ EIGEN_DECLARE_TEST(permutationmatrices) {
         internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
     CALL_SUBTEST_11((permutation_dense_compound_assignment<std::complex<float>, Dynamic, ColMajor>(
         internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
+  }
+  CALL_SUBTEST_12(transposition_side_asymmetry());
+  CALL_SUBTEST_12(transposed_sequence_nested_by_value());
+  CALL_SUBTEST_12(mapped_sequence_nested_by_value());
+  CALL_SUBTEST_12(transposition_scaled_products_over_large_fixed_bound());
+  CALL_SUBTEST_12(transposition_products_over_narrow_indices());
+  CALL_SUBTEST_12(transposition_products_over_large_fixed_bound<short>());
+  CALL_SUBTEST_12(transposition_products_over_large_fixed_bound<int>());
+  {
+    const int n = internal::random<int>(1, 12);
+    Transpositions<Dynamic> dynamic(n);
+    for (int i = 0; i < n; ++i) dynamic.coeffRef(i) = internal::random<int>(0, n - 1);
+    CALL_SUBTEST_12(transposition_base_operand(dynamic));
+    Transpositions<5, 5, short> fixed;
+    for (int i = 0; i < 5; ++i) fixed.coeffRef(i) = internal::random<short>(0, 4);
+    CALL_SUBTEST_12(transposition_base_operand(fixed));
   }
 }

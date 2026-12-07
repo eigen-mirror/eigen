@@ -294,6 +294,36 @@ typename internal::sparse_scaled_permutation_product<SparseDerived, ScaledDerive
   return typename Types::ReturnType(rowScales.asDiagonal() * permuted);
 }
 
+/** \returns the sparse matrix \a matrix with \a transpositions, a transposition sequence or its transpose,
+ * applied to the columns as it is to those of a dense matrix.
+ * \relates Transpositions */
+template <typename SparseDerived, typename TranspositionsFactor,
+          std::enable_if_t<internal::transpositions_factor_traits<TranspositionsFactor>::value, int> = 0>
+typename internal::permutation_matrix_product<SparseDerived, OnTheRight, false, SparseShape>::ReturnType operator*(
+    const SparseMatrixBase<SparseDerived>& matrix, const TranspositionsFactor& transpositions) {
+  EIGEN_INTERNAL_ASSERT_PRODUCT_SHAPE(matrix, transpositions);
+  using FactorTraits = internal::transpositions_factor_traits<TranspositionsFactor>;
+  typename internal::permutation_matrix_product<SparseDerived, OnTheRight, false, SparseShape>::ReturnType result;
+  internal::transposition_matrix_product<SparseDerived, OnTheRight, FactorTraits::Transposed, SparseShape>::run(
+      result, FactorTraits::sequence(transpositions), matrix.derived());
+  return result;
+}
+
+/** \returns the sparse matrix \a matrix with \a transpositions, a transposition sequence or its transpose,
+ * applied to the rows as it is to those of a dense matrix.
+ * \relates Transpositions */
+template <typename TranspositionsFactor, typename SparseDerived,
+          std::enable_if_t<internal::transpositions_factor_traits<TranspositionsFactor>::value, int> = 0>
+typename internal::permutation_matrix_product<SparseDerived, OnTheLeft, false, SparseShape>::ReturnType operator*(
+    const TranspositionsFactor& transpositions, const SparseMatrixBase<SparseDerived>& matrix) {
+  EIGEN_INTERNAL_ASSERT_PRODUCT_SHAPE(transpositions, matrix);
+  using FactorTraits = internal::transpositions_factor_traits<TranspositionsFactor>;
+  typename internal::permutation_matrix_product<SparseDerived, OnTheLeft, false, SparseShape>::ReturnType result;
+  internal::transposition_matrix_product<SparseDerived, OnTheLeft, FactorTraits::Transposed, SparseShape>::run(
+      result, FactorTraits::sequence(transpositions), matrix.derived());
+  return result;
+}
+
 }  // end namespace Eigen
 
 #endif  // EIGEN_SPARSE_PERMUTATION_H

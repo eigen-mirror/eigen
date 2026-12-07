@@ -237,6 +237,32 @@ void scaled_permutation_noncommutative() {
     for (Index j = 0; j < 3; ++j) VERIFY(result(i, j) == -(alpha * right(i, j)));
 }
 
+// A fixed bound whose int indices fit the stack allocation limit can put the double scales over it. The products
+// with a diagonal matrix then give a dynamic scaled permutation. The bound squared must fit int for the permutation
+// traits.
+void scaled_permutation_over_large_fixed_bound() {
+#if EIGEN_STACK_ALLOCATION_LIMIT > 0 && EIGEN_STACK_ALLOCATION_LIMIT < 8 * 46340
+  constexpr int kMaxSize = int(EIGEN_STACK_ALLOCATION_LIMIT / sizeof(double)) + 1;
+  using Result = ScaledPermutationMatrix<double, Dynamic, Dynamic, int>;
+  const Index n = 5;
+  PermutationMatrix<Dynamic, kMaxSize, int> perm(n);
+  randomPermutationVector(perm.indices(), n);
+  const VectorXd d = VectorXd::Random(n);
+  // The dense matrix of perm would have kMaxSize^2 coefficients on the stack.
+  const MatrixXd permDense = PermutationMatrix<Dynamic>(perm).toDenseMatrix().cast<double>();
+  const MatrixXd inverseDense = permDense.transpose();
+  const MatrixXd diagDense = d.asDiagonal();
+  STATIC_CHECK((internal::is_same<decltype(perm * d.asDiagonal()), Result>::value));
+  STATIC_CHECK((internal::is_same<decltype(d.asDiagonal() * perm), Result>::value));
+  STATIC_CHECK((internal::is_same<decltype(perm.inverse() * d.asDiagonal()), Result>::value));
+  STATIC_CHECK((internal::is_same<decltype(d.asDiagonal() * perm.inverse()), Result>::value));
+  VERIFY_IS_EQUAL((perm * d.asDiagonal()).toDenseMatrix(), MatrixXd(permDense * diagDense));
+  VERIFY_IS_EQUAL((d.asDiagonal() * perm).toDenseMatrix(), MatrixXd(diagDense * permDense));
+  VERIFY_IS_EQUAL((perm.inverse() * d.asDiagonal()).toDenseMatrix(), MatrixXd(inverseDense * diagDense));
+  VERIFY_IS_EQUAL((d.asDiagonal() * perm.inverse()).toDenseMatrix(), MatrixXd(diagDense * inverseDense));
+#endif
+}
+
 EIGEN_DECLARE_TEST(scaled_permutation) {
   CALL_SUBTEST_1((scaled_permutation<float, 1>(1)));
   CALL_SUBTEST_1((scaled_permutation<double, 3>(3)));
@@ -245,6 +271,7 @@ EIGEN_DECLARE_TEST(scaled_permutation) {
   CALL_SUBTEST_4(scaled_permutation_mixed_scalars<double>());
   CALL_SUBTEST_5(scaled_permutation_noncommutative<ColMajor>());
   CALL_SUBTEST_5(scaled_permutation_noncommutative<RowMajor>());
+  CALL_SUBTEST_5(scaled_permutation_over_large_fixed_bound());
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_2((scaled_permutation<float, Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
     CALL_SUBTEST_2((scaled_permutation<double, Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
