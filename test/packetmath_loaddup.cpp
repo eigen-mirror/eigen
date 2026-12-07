@@ -92,6 +92,9 @@ EIGEN_DECLARE_TEST(packetmath_loaddup) {
   CALL_SUBTEST_3(loaddup_packet_boundaries<int>());
   CALL_SUBTEST_1(mixed_product_loaddup_boundaries<float>());
   CALL_SUBTEST_2(mixed_product_loaddup_boundaries<double>());
+#if defined(EIGEN_VECTORIZE_ZVECTOR)
+  CALL_SUBTEST_1(loaddup_boundary<std::complex<float>>());
+#endif
 #if defined(EIGEN_VECTORIZE_LSX) || defined(EIGEN_VECTORIZE_ALTIVEC)
   CALL_SUBTEST_3(loaddup_boundary<numext::int8_t>());
   CALL_SUBTEST_3(loaddup_boundary<numext::uint8_t>());

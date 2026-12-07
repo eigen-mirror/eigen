@@ -275,13 +275,10 @@ EIGEN_STRONG_INLINE std::complex<float> pfirst<Packet2cf>(const Packet2cf& a) {
 
 template <>
 EIGEN_STRONG_INLINE Packet2cf pset1<Packet2cf>(const std::complex<float>& from) {
-  Packet2cf res;
-  if ((std::ptrdiff_t(&from) % 16) == 0)
-    res.v = pload<Packet4f>((const float*)&from);
-  else
-    res.v = ploadu<Packet4f>((const float*)&from);
-  res.v = vec_perm(res.v, res.v, p16uc_PSET64_HI);
-  return res;
+  unsigned long long bits;
+  static_assert(sizeof(bits) == sizeof(from), "A complex float must fit exactly in one broadcast lane");
+  memcpy(&bits, &from, sizeof(bits));
+  return Packet2cf(reinterpret_cast<Packet4f>(vec_splats(bits)));
 }
 
 template <>
