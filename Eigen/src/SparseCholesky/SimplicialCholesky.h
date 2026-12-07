@@ -45,7 +45,7 @@ struct simplicial_cholesky_amd_dispatch {
   template <int UpLo_, bool NonHermitian, typename Ordering, typename MatrixType, typename CholMatrixType,
             typename Perm>
   static void run(const MatrixType& a, CholMatrixType& C, Perm& perm) {
-    permute_symm_to_fullsymm<UpLo_, NonHermitian>(a, C, nullptr);
+    symm_to_fullsymm<UpLo_, NonHermitian>(a, C);
     Ordering ordering;
     ordering(C, perm);
   }

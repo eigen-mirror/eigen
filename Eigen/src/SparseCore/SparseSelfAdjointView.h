@@ -47,6 +47,9 @@ void permute_symm_to_fullsymm(const MatrixType& mat,
                               SparseMatrix<typename MatrixType::Scalar, DestOrder, DestIndex>& _dest,
                               const typename MatrixType::StorageIndex* perm = 0);
 
+template <int Mode, bool NonHermitian, typename MatrixType, int DestOrder, typename DestIndex>
+void symm_to_fullsymm(const MatrixType& mat, SparseMatrix<typename MatrixType::Scalar, DestOrder, DestIndex>& dest);
+
 }  // namespace internal
 
 template <typename MatrixType, unsigned int Mode_>
@@ -274,10 +277,10 @@ struct Assignment<DstXprType, SrcXprType, Functor, SparseSelfAdjoint2Sparse> {
   template <typename DestScalar, int StorageOrder>
   static void run(SparseMatrix<DestScalar, StorageOrder, StorageIndex>& dst, const SrcXprType& src,
                   const AssignOpType& /*func*/) {
-    // src may refer to dst, as in A = (A + B).selfadjointView<Lower>(), and permute_symm_to_fullsymm() clears dst
+    // src may refer to dst, as in A = (A + B).selfadjointView<Lower>(), and symm_to_fullsymm() clears dst
     // before it reads src: eval through a temporary. It has the scalar type of src, as the kernel requires.
     SparseMatrix<typename SrcXprType::Scalar, StorageOrder, StorageIndex> tmp;
-    internal::permute_symm_to_fullsymm<SrcXprType::Mode, false>(src.matrix(), tmp);
+    internal::symm_to_fullsymm<SrcXprType::Mode, false>(src.matrix(), tmp);
     dst = tmp.markAsRValue();
   }
 
@@ -451,22 +454,37 @@ struct product_evaluator<Product<Lhs, RhsView, DefaultProduct>, ProductTag, Spar
  ***************************************************************************/
 namespace internal {
 
-// Whether symm_to_fullsymm_unpermuted reads the triangle Mode of a MatrixType from its arrays. Deriving from
-// SparseCompressedBase is not enough: an inner panel of an expression, such as (A + B).leftCols(k), does and has none.
-template <int Mode, typename MatrixType>
+// Whether the arrays of a sparse object with compressed access include an outer index array. Its pointer is null only
+// for an empty object, such as a Map made with none. Inner panels and transposes forward the arrays of the object they
+// view. A SparseVector has none, nor has a panel or transpose of one. A Ref to a vector has one, but is excluded too,
+// as a vector at compile time.
+template <typename Xpr>
+struct symm_to_fullsymm_has_outer_array : bool_constant<!Xpr::IsVectorAtCompileTime> {};
+template <typename Xpr>
+struct symm_to_fullsymm_has_outer_array<const Xpr> : symm_to_fullsymm_has_outer_array<Xpr> {};
+template <typename Xpr, int BlockRows, int BlockCols>
+struct symm_to_fullsymm_has_outer_array<Block<Xpr, BlockRows, BlockCols, true> >
+    : symm_to_fullsymm_has_outer_array<Xpr> {};
+template <typename Xpr>
+struct symm_to_fullsymm_has_outer_array<Transpose<Xpr> > : symm_to_fullsymm_has_outer_array<Xpr> {};
+
+// Whether symm_to_fullsymm reads the triangle Mode of a MatrixType from its arrays, into a destination with index type
+// DestIndex. Deriving from SparseCompressedBase is not enough: an inner panel of an expression, such as
+// (A + B).leftCols(k), does and has none.
+template <int Mode, typename MatrixType, typename DestIndex = typename MatrixType::StorageIndex>
 struct symm_to_fullsymm_reads_arrays
-    : bool_constant<(Mode == Lower || Mode == Upper) && has_compressed_access<MatrixType>::value> {};
+    : bool_constant<(Mode == Lower || Mode == Upper) && has_compressed_access<MatrixType>::value &&
+                    symm_to_fullsymm_has_outer_array<MatrixType>::value &&
+                    std::is_same<DestIndex, typename MatrixType::StorageIndex>::value> {};
 
 // The full matrix of the triangle Mode of mat, without a permutation, read from mat's arrays. In mat's orientation,
 // an entry with inner index i of vector j is in the triangle iff i >= j (InnerGE) or i <= j, and vector v of dest is
 //   InnerGE: [ entries (v, k) of the vectors k < v, as k ] [ the entries of vector v in the triangle ]
 //   else:    [ the entries of vector v in the triangle ] [ entries (v, k) of the vectors k > v, as k ]
 // Both parts are increasing when mat is sorted. Off the diagonal, the Hermitian copy conjugates the mirrored entries,
-// or, when dest has the other storage order, the entries kept in place. Returns false, writing nothing, if mat has no
-// outer index array.
-template <int Mode, bool NonHermitian, typename MatrixType, int DestOrder,
-          std::enable_if_t<symm_to_fullsymm_reads_arrays<Mode, MatrixType>::value, int> = 0>
-bool symm_to_fullsymm_unpermuted(
+// or, when dest has the other storage order, the entries kept in place.
+template <int Mode, bool NonHermitian, typename MatrixType, int DestOrder>
+void symm_to_fullsymm_unpermuted(
     const MatrixType& mat,
     SparseMatrix<typename MatrixType::Scalar, DestOrder, typename MatrixType::StorageIndex>& dest) {
   using StorageIndex = typename MatrixType::StorageIndex;
@@ -481,11 +499,11 @@ bool symm_to_fullsymm_unpermuted(
   constexpr Index kMinBlockCopy = 8;
 
   const StorageIndex* outer = mat.outerIndexPtr();
-  if (outer == nullptr) return false;
   const StorageIndex* innerNonZeros = mat.innerNonZeroPtr();
   const StorageIndex* indices = mat.innerIndexPtr();
   const Scalar* values = mat.valuePtr();
   Index size = mat.outerSize();
+  eigen_internal_assert(size == 0 || outer != nullptr);
 
   // kept[j] = entries of vector j in the triangle, count[v] = entries mirrored into vector v. Each fits StorageIndex,
   // as mat stores that many entries, but their sum need not. A mirrored entry stores its outer index j as an inner
@@ -556,15 +574,6 @@ bool symm_to_fullsymm_unpermuted(
       }
     }
   }
-  return true;
-}
-
-template <int Mode, bool NonHermitian, typename MatrixType, int DestOrder, typename DestIndex,
-          std::enable_if_t<!symm_to_fullsymm_reads_arrays<Mode, MatrixType>::value ||
-                               !std::is_same<DestIndex, typename MatrixType::StorageIndex>::value,
-                           int> = 0>
-bool symm_to_fullsymm_unpermuted(const MatrixType&, SparseMatrix<typename MatrixType::Scalar, DestOrder, DestIndex>&) {
-  return false;
 }
 
 // The destination has an index type of its own: the full matrix has up to twice the entries of the stored triangle,
@@ -580,8 +589,6 @@ void permute_symm_to_fullsymm(const MatrixType& mat,
   using VectorI = Matrix<Index, Dynamic, 1>;
   using MatEval = evaluator<MatrixType>;
   using MatIterator = typename evaluator<MatrixType>::InnerIterator;
-
-  if (perm == nullptr && symm_to_fullsymm_unpermuted<Mode, NonHermitian>(mat, _dest)) return;
 
   MatEval matEval(mat);
   Dest& dest(_dest.derived());
@@ -661,6 +668,26 @@ void permute_symm_to_fullsymm(const MatrixType& mat,
       }
     }
   }
+}
+
+template <int Mode, bool NonHermitian, typename MatrixType, int DestOrder, typename DestIndex>
+void symm_to_fullsymm_dispatch(const MatrixType& mat,
+                               SparseMatrix<typename MatrixType::Scalar, DestOrder, DestIndex>& dest, std::true_type) {
+  symm_to_fullsymm_unpermuted<Mode, NonHermitian>(mat, dest);
+}
+
+template <int Mode, bool NonHermitian, typename MatrixType, int DestOrder, typename DestIndex>
+void symm_to_fullsymm_dispatch(const MatrixType& mat,
+                               SparseMatrix<typename MatrixType::Scalar, DestOrder, DestIndex>& dest, std::false_type) {
+  permute_symm_to_fullsymm<Mode, NonHermitian>(mat, dest, nullptr);
+}
+
+// The full matrix of the triangle Mode of mat, without a permutation. The source is read from its arrays when it has
+// them, and only otherwise through permute_symm_to_fullsymm, so that path is not instantiated for it.
+template <int Mode, bool NonHermitian, typename MatrixType, int DestOrder, typename DestIndex>
+void symm_to_fullsymm(const MatrixType& mat, SparseMatrix<typename MatrixType::Scalar, DestOrder, DestIndex>& dest) {
+  symm_to_fullsymm_dispatch<Mode, NonHermitian>(
+      mat, dest, bool_constant<symm_to_fullsymm_reads_arrays<Mode, MatrixType, DestIndex>::value>());
 }
 
 // The destination has an index type of its own. The entry count and every stored inner index must fit DstIndex, or

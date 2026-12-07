@@ -548,7 +548,7 @@ void sparse_selfadjoint_to_full() {
   // The symmetric, not Hermitian, copy that SimplicialCholesky makes: no entry is conjugated.
   Src tri = triangle.sparseView();
   Dst symmetric;
-  internal::permute_symm_to_fullsymm<Mode, true>(tri, symmetric, nullptr);
+  internal::symm_to_fullsymm<Mode, true>(tri, symmetric);
   DenseMatrix strict = triangle;
   strict.diagonal().setZero();
   VERIFY_IS_CWISE_EQUAL(symmetric.toDense(), DenseMatrix(triangle + strict.transpose()));
@@ -566,6 +566,17 @@ void sparse_selfadjoint_to_full_all() {
                 Lower, CwiseBinaryOp<internal::scalar_sum_op<Scalar>, const Sp, const Sp>>::value));
   STATIC_CHECK((internal::symm_to_fullsymm_reads_arrays<Lower, Block<Sp, Dynamic, Dynamic, true>>::value));
   STATIC_CHECK((internal::symm_to_fullsymm_reads_arrays<Upper, Transpose<const Sp>>::value));
+  // A SparseVector has no outer index array, nor have the inner panels and transposes that view one, which need not be
+  // vectors at compile time. A destination with another index type takes the general path.
+  using SpVec = SparseVector<Scalar>;
+  using SpVecPanel = Block<SpVec, Dynamic, Dynamic, true>;
+  STATIC_CHECK((!internal::symm_to_fullsymm_reads_arrays<Lower, SpVec>::value));
+  STATIC_CHECK((!internal::symm_to_fullsymm_reads_arrays<Lower, SpVecPanel>::value));
+  STATIC_CHECK((!internal::symm_to_fullsymm_reads_arrays<Lower, Transpose<const SpVecPanel>>::value));
+  STATIC_CHECK((!internal::symm_to_fullsymm_reads_arrays<Lower, Block<SpVecPanel, Dynamic, Dynamic, true>>::value));
+  // A column of a matrix is a vector at compile time, but has its matrix's arrays.
+  STATIC_CHECK((internal::symm_to_fullsymm_reads_arrays<Lower, Block<Sp, Dynamic, 1, true>>::value));
+  STATIC_CHECK((!internal::symm_to_fullsymm_reads_arrays<Lower, Sp, long long>::value));
   using Sum = CwiseBinaryOp<internal::scalar_sum_op<Scalar>, const Sp, const Sp>;
   STATIC_CHECK((!internal::symm_to_fullsymm_reads_arrays<Lower, Block<Sum, Dynamic, Dynamic, true>>::value));
   CALL_SUBTEST((sparse_selfadjoint_to_full<Scalar, ColMajor, ColMajor, int, Lower>()));
@@ -596,17 +607,53 @@ void sparse_selfadjoint_to_full_movable() {
   VERIFY(is_sorted(back));
 }
 
+// A 1 x 1 inner panel of a SparseVector (the columns of a column vector, the rows of a row vector), viewed as
+// self-adjoint, has no outer index array to read, nor has its transpose or a panel of it.
+template <typename Scalar>
+void sparse_selfadjoint_to_full_vector_panel() {
+  SparseVector<Scalar> v(1);
+  v.insert(0) = Scalar(2);
+  SparseVector<Scalar, RowMajor> w(1);
+  w.insert(0) = Scalar(3);
+  SparseMatrix<Scalar> full = v.middleCols(0, 1).template selfadjointView<Lower>();
+  VERIFY_IS_EQUAL(full.nonZeros(), 1);
+  VERIFY_IS_EQUAL(full.coeff(0, 0), Scalar(2));
+  full = w.middleRows(0, 1).transpose().template selfadjointView<Upper>();
+  VERIFY_IS_EQUAL(full.nonZeros(), 1);
+  VERIFY_IS_EQUAL(full.coeff(0, 0), Scalar(3));
+  full = w.middleRows(0, 1).middleRows(0, 1).template selfadjointView<Lower>();
+  VERIFY_IS_EQUAL(full.nonZeros(), 1);
+  VERIFY_IS_EQUAL(full.coeff(0, 0), Scalar(3));
+}
+
+// An empty Map may be made without an outer index array. The array path then reads none of it.
+template <typename Scalar>
+void sparse_selfadjoint_to_full_empty_map() {
+  using EmptyMap = Map<const SparseMatrix<Scalar>>;
+  STATIC_CHECK((internal::symm_to_fullsymm_reads_arrays<Lower, EmptyMap>::value));
+  EmptyMap empty(0, 0, 0, nullptr, nullptr, nullptr);
+  SparseMatrix<Scalar> full(2, 2);
+  full.insert(1, 0) = Scalar(1);
+  full = empty.template selfadjointView<Lower>();
+  VERIFY_IS_EQUAL(full.rows(), 0);
+  VERIFY_IS_EQUAL(full.cols(), 0);
+  VERIFY_IS_EQUAL(full.nonZeros(), 0);
+}
+
 // Asserts that the full copy of the triangle Mode of src throws std::bad_alloc and leaves the destination as it was,
-// through the public assignment and through permute_symm_to_fullsymm itself.
+// through the public assignment, through symm_to_fullsymm, which reads src's arrays, and through the general path of
+// permute_symm_to_fullsymm.
 template <int Mode, typename Dst, typename Src>
 void verify_full_copy_throws(const Src& src) {
 #ifdef EIGEN_EXCEPTIONS
-  for (int direct = 0; direct < 2; ++direct) {
+  for (int direct = 0; direct < 3; ++direct) {
     Dst dst(2, 2);
     dst.insert(1, 0) = 3.0;
     bool threw = false;
     try {
-      if (direct)
+      if (direct == 1)
+        internal::symm_to_fullsymm<Mode, false>(src, dst);
+      else if (direct == 2)
         internal::permute_symm_to_fullsymm<Mode, false>(src, dst, nullptr);
       else
         dst = src.template selfadjointView<Mode>();
@@ -1132,6 +1179,8 @@ EIGEN_DECLARE_TEST(sparse_permutations) {
     CALL_SUBTEST_1((sparse_selfadjoint_to_full_all<double>()));
     CALL_SUBTEST_2((sparse_selfadjoint_to_full_all<std::complex<double>>()));
   }
+  CALL_SUBTEST_1((sparse_selfadjoint_to_full_vector_panel<double>()));
+  CALL_SUBTEST_1((sparse_selfadjoint_to_full_empty_map<double>()));
   CALL_SUBTEST_1((sparse_selfadjoint_to_full_movable<ColMajor, ColMajor>()));
   CALL_SUBTEST_1((sparse_selfadjoint_to_full_movable<ColMajor, RowMajor>()));
   CALL_SUBTEST_1((sparse_selfadjoint_to_full_movable<RowMajor, ColMajor>()));
