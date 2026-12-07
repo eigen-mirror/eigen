@@ -1233,6 +1233,39 @@ void test_sparse_unary_view_dense_product() {
   VERIFY_IS_APPROX(resB, (D.imag() * B).eval());
 }
 
+// An inner panel of a sparse expression derives from SparseCompressedBase but has no storage arrays: the sparse-dense
+// kernels must read it through its evaluator, for a vector, a column-major and a row-major rhs. The panel exceeds the
+// 20000-entry threshold of the OpenMP kernels. The row-major rhs has two columns at compile time: with Dynamic columns
+// the product copies the panel into a SparseMatrix first and never reaches the evaluator path.
+template <int Order>
+void test_sparse_expression_panel_dense_product() {
+  using DenseMat = Matrix<double, Dynamic, Dynamic, Order>;
+  using RowMajorMat = Matrix<double, Dynamic, 2, RowMajor>;
+  const Index n = 256, start = 40, size = 160;
+  const DenseMat D1 = (DenseMat::Random(n, n).array().abs() < 0.5).select(DenseMat::Random(n, n), 0.0);
+  const DenseMat D2 = (DenseMat::Random(n, n).array().abs() < 0.5).select(DenseMat::Random(n, n), 0.0);
+  const SparseMatrix<double, Order> A1 = D1.sparseView(), A2 = D2.sparseView();
+  const DenseMat ref =
+      Order == RowMajor ? DenseMat((D1 + D2).middleRows(start, size)) : DenseMat((D1 + D2).middleCols(start, size));
+  const auto panel = (A1 + A2).innerVectors(start, size);
+  STATIC_CHECK((internal::has_compressed_access<std::decay_t<decltype(A1.innerVectors(start, size))>>::value));
+  STATIC_CHECK((!internal::has_compressed_access<std::decay_t<decltype(panel)>>::value));
+  STATIC_CHECK((!internal::nested_eval<std::decay_t<decltype(panel)>, RowMajorMat::ColsAtCompileTime>::Evaluate));
+  VERIFY(panel.nonZeros() > 20000);
+  const VectorXd v = VectorXd::Random(ref.cols());
+  const MatrixXd C = MatrixXd::Random(ref.cols(), 3);
+  const RowMajorMat B = RowMajorMat::Random(ref.cols(), 2);
+
+  VectorXd resv = panel * v;
+  VERIFY_IS_APPROX(resv, (ref * v).eval());
+  MatrixXd res = panel * C;
+  VERIFY_IS_APPROX(res, (ref * C).eval());
+  res = panel * B;
+  VERIFY_IS_APPROX(res, (ref * B).eval());
+  res += panel * B;
+  VERIFY_IS_APPROX(res, (2 * ref * B).eval());
+}
+
 // A sparse-sparse product evaluates a dense-backed view first: it reserves nonZerosEstimate() entries, size() for that
 // view, and traverses a column of its lhs once per rhs entry. A pruned sparse operand is passed through.
 template <int Order>
@@ -2710,6 +2743,8 @@ EIGEN_DECLARE_TEST(sparse_product) {
     CALL_SUBTEST_12((test_sparse_view_dense_product<RowMajor>()));
     CALL_SUBTEST_12((test_sparse_unary_view_dense_product<ColMajor>()));
     CALL_SUBTEST_12((test_sparse_unary_view_dense_product<RowMajor>()));
+    CALL_SUBTEST_12((test_sparse_expression_panel_dense_product<ColMajor>()));
+    CALL_SUBTEST_12((test_sparse_expression_panel_dense_product<RowMajor>()));
     CALL_SUBTEST_12((test_sparse_view_sparse_product<ColMajor>()));
     CALL_SUBTEST_12((test_sparse_view_sparse_product<RowMajor>()));
     CALL_SUBTEST_14((test_dense_sparse_quaternion_order<ColMajor>()));

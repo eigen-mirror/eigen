@@ -90,6 +90,9 @@ struct sparse_scalar_product_op<LhsScalar, RhsScalar, true, false> {
  * (the \ref CompressedAccessBit contract: SparseMatrix, SparseVector,
  * Ref<Sparse>, Map<SparseMatrix>, ...). Such expressions can drive raw-pointer
  * fast paths; anything else must be walked via InnerIterator.
+ * Deriving from SparseCompressedBase does not imply this: the generic inner-panel
+ * BlockImpl derives from it for any XprType, so (A + B).middleCols(j, n) does and
+ * has no arrays. Test this trait, not std::is_base_of<SparseCompressedBase<T>, T>.
  */
 template <typename Derived>
 struct has_compressed_access : bool_constant<(int(traits<Derived>::Flags) & CompressedAccessBit) != 0> {};
