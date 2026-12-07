@@ -10,6 +10,9 @@
 // with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
+// heap allocation will raise an assert if enabled at runtime
+#define EIGEN_RUNTIME_NO_MALLOC
+
 #ifndef EIGEN_SPARSE_TEST_INCLUDED_FROM_SPARSE_EXTRA
 static long g_realloc_count = 0;
 #define EIGEN_SPARSE_COMPRESSED_STORAGE_REALLOCATE_PLUGIN g_realloc_count++;
@@ -1186,6 +1189,284 @@ void sparse_sub_assign_eigenbase() {
   VERIFY_IS_APPROX(MatrixXd(A), refA);
 }
 
+// Regression test: assigning a diagonal matrix whose scalar type differs from the destination's overwrites the
+// destination as a same-scalar one does. The stored coefficients off the diagonal are dropped and the destination is
+// resized.
+template <int Options>
+void sparse_assign_diagonal_other_scalar() {
+  using Complex = std::complex<double>;
+  using SparseType = SparseMatrix<Complex, Options>;
+  const Index n = 7;
+  const VectorXd d = VectorXd::Random(n);
+  const MatrixXcd ref = d.cast<Complex>().asDiagonal();
+
+  SparseType full = MatrixXcd::Ones(n, n).sparseView();
+  VERIFY_IS_EQUAL(full.nonZeros(), n * n);
+  full = d.asDiagonal();
+  VERIFY_IS_EQUAL(full.nonZeros(), n);
+  VERIFY_IS_APPROX(MatrixXcd(full), ref);
+
+  SparseType resized(n - 3, n + 2);
+  resized = d.asDiagonal();
+  VERIFY_IS_EQUAL(resized.rows(), n);
+  VERIFY_IS_EQUAL(resized.cols(), n);
+  VERIFY_IS_EQUAL(resized.nonZeros(), n);
+  VERIFY_IS_APPROX(MatrixXcd(resized), ref);
+
+  const SparseType constructed(d.asDiagonal());
+  VERIFY_IS_EQUAL(constructed.nonZeros(), n);
+  VERIFY_IS_APPROX(MatrixXcd(constructed), ref);
+
+  // Compound assignment keeps the other stored coefficients.
+  full = MatrixXcd::Ones(n, n).sparseView();
+  full += d.asDiagonal();
+  VERIFY_IS_EQUAL(full.nonZeros(), n * n);
+  VERIFY_IS_APPROX(MatrixXcd(full), MatrixXcd(MatrixXcd::Ones(n, n) + ref));
+  full = MatrixXcd::Ones(n, n).sparseView();
+  full -= d.asDiagonal();
+  VERIFY_IS_EQUAL(full.nonZeros(), n * n);
+  VERIFY_IS_APPROX(MatrixXcd(full), MatrixXcd(MatrixXcd::Ones(n, n) - ref));
+
+  // A compound assignment requires a square destination of matching size.
+  SparseType rectangular(n - 1, n);
+  VERIFY_RAISES_ASSERT(rectangular += d.asDiagonal());
+  VERIFY_RAISES_ASSERT(rectangular -= d.asDiagonal());
+}
+
+// Regression test: the diagonal being assigned may be read from the destination itself, so the destination must not be
+// cleared before the diagonal is read.
+template <int Options>
+void sparse_assign_diagonal_aliased() {
+  using Complex = std::complex<double>;
+  using SparseType = SparseMatrix<Complex, Options>;
+  for (const Index rows : {Index(6), Index(4), Index(9)}) {
+    const Index cols = 6;
+    const Index n = (std::min)(rows, cols);
+    const MatrixXcd dense = MatrixXcd::Random(rows, cols);
+    const VectorXcd diag = dense.diagonal();
+    const MatrixXcd refDiag = diag.asDiagonal();
+    const MatrixXcd refReal = MatrixXcd(diag.real().cast<Complex>().asDiagonal());
+    for (int compressed = 0; compressed < 2; ++compressed) {
+      SparseType A = dense.sparseView();
+      if (!compressed) A.uncompress();
+
+      // Same scalar type.
+      A = A.diagonal().asDiagonal();
+      VERIFY_IS_EQUAL(A.rows(), n);
+      VERIFY_IS_EQUAL(A.cols(), n);
+      VERIFY_IS_EQUAL(A.nonZeros(), n);
+      VERIFY_IS_APPROX(MatrixXcd(A), refDiag);
+
+      // Real diagonal of a complex matrix.
+      A = dense.sparseView();
+      if (!compressed) A.uncompress();
+      A = A.diagonal().real().asDiagonal();
+      VERIFY_IS_EQUAL(A.rows(), n);
+      VERIFY_IS_EQUAL(A.cols(), n);
+      VERIFY_IS_EQUAL(A.nonZeros(), n);
+      VERIFY_IS_APPROX(MatrixXcd(A), refReal);
+
+      // Compound assignment reads the diagonal entry before it writes it.
+      if (rows == cols) {
+        A = dense.sparseView();
+        if (!compressed) A.uncompress();
+        A += A.diagonal().asDiagonal();
+        MatrixXcd refSum = dense;
+        refSum.diagonal() *= 2.0;
+        VERIFY_IS_APPROX(MatrixXcd(A), refSum);
+      }
+    }
+  }
+}
+
+// Regression test: a diagonal read from the destination is read in full before any entry of the destination changes,
+// also when the destination stores no coefficients and when diagonal entries must be inserted.
+template <int Options>
+void sparse_assign_diagonal_aliased_missing() {
+  using SparseType = SparseMatrix<double, Options>;
+
+  // An empty destination: the reversed diagonal must not see the entries written first.
+  SparseType empty(4, 4);
+  empty = (empty.diagonal().reverse().array() + 1.0).matrix().asDiagonal();
+  VERIFY_IS_EQUAL(MatrixXd(empty), MatrixXd(MatrixXd::Identity(4, 4)));
+  empty = SparseType(4, 4);
+  empty += (empty.diagonal().reverse().array() + 1.0).matrix().asDiagonal();
+  VERIFY_IS_EQUAL(MatrixXd(empty), MatrixXd(MatrixXd::Identity(4, 4)));
+
+  // Inserting a missing diagonal entry moves the entries after it; the diagonal must not be read from the old slots.
+  MatrixXd single = MatrixXd::Zero(3, 3);
+  single(2, 0) = 3;
+  SparseType A = single.sparseView();
+  A += A.diagonal().asDiagonal();
+  VERIFY_IS_EQUAL(MatrixXd(A), single);
+  A = single.sparseView();
+  A -= A.diagonal().asDiagonal();
+  VERIFY_IS_EQUAL(MatrixXd(A), single);
+
+  for (int repeat = 0; repeat < 20; ++repeat) {
+    const Index n = internal::random<Index>(2, 12);
+    MatrixXd dense = MatrixXd::Random(n, n);
+    dense = (dense.array().abs() < 0.5).select(MatrixXd::Zero(n, n), dense);
+    for (Index i = 0; i < n; i += 2) dense(i, i) = 0;
+    for (int compressed = 0; compressed < 2; ++compressed) {
+      for (int reverse = 0; reverse < 2; ++reverse) {
+        const VectorXd diag = reverse ? VectorXd(dense.diagonal().reverse()) : VectorXd(dense.diagonal());
+        for (int op = 0; op < 3; ++op) {
+          A = dense.sparseView();
+          if (!compressed) {
+            A.uncompress();
+            // Spare room in some inner vectors only, so that some insertions move entries and some do not.
+            VectorXi room(n);
+            for (Index k = 0; k < n; ++k) room(k) = internal::random<int>(0, 1);
+            A.reserve(room);
+          }
+          MatrixXd ref = dense;
+          if (op == 0) {
+            ref = diag.asDiagonal();
+            if (reverse)
+              A = A.diagonal().reverse().asDiagonal();
+            else
+              A = A.diagonal().asDiagonal();
+          } else if (op == 1) {
+            ref.diagonal() += diag;
+            if (reverse)
+              A += A.diagonal().reverse().asDiagonal();
+            else
+              A += A.diagonal().asDiagonal();
+          } else {
+            ref.diagonal() -= diag;
+            if (reverse)
+              A -= A.diagonal().reverse().asDiagonal();
+            else
+              A -= A.diagonal().asDiagonal();
+          }
+          VERIFY_IS_EQUAL(MatrixXd(A), ref);
+        }
+      }
+    }
+  }
+}
+
+// Whether ei_declare_aligned_stack_constructed_variable puts a buffer of `bytes` on the stack rather than the heap.
+inline bool stack_holds(std::size_t bytes) {
+#if defined(EIGEN_ALLOCA) && !defined(EIGEN_NO_ALLOCA)
+  return bytes <= std::size_t(EIGEN_STACK_ALLOCATION_LIMIT);
+#else
+  EIGEN_UNUSED_VARIABLE(bytes);
+  return false;
+#endif
+}
+
+// Assigning a diagonal to a sparse matrix that already has room for it does not allocate. An overwrite needs no
+// scratch. += and -= insert through a workspace of n indices, and a diagonal that is copied first takes n scalars:
+// those are checked only where the stack holds them, and the results are checked everywhere.
+template <int Options>
+void sparse_assign_diagonal_no_malloc() {
+  using SparseType = SparseMatrix<double, Options>;
+  using StorageIndex = typename SparseType::StorageIndex;
+  const auto scratchOnStack = [](Index n, bool copied) {
+    return stack_holds(std::size_t(n) * sizeof(StorageIndex)) &&
+           (!copied || stack_holds(std::size_t(n) * sizeof(double)));
+  };
+  const bool inPlaceScratch = scratchOnStack(4, false), copyScratch = scratchOnStack(4, true);
+  const Vector4d fixed(1, 2, 3, 4);
+  const VectorXd dynamic = fixed;
+  SparseType A(4, 4);
+  A.setIdentity();
+  internal::set_is_malloc_allowed(false);
+  A = fixed.asDiagonal();
+  internal::set_is_malloc_allowed(!inPlaceScratch);
+  A += fixed.asDiagonal();
+  A -= (0.5 * fixed).asDiagonal();
+  internal::set_is_malloc_allowed(false);
+  A = dynamic.asDiagonal();
+  internal::set_is_malloc_allowed(!inPlaceScratch);
+  A += dynamic.asDiagonal();
+  A -= DiagonalMatrix<double, 4>(fixed);
+  internal::set_is_malloc_allowed(true);
+  VERIFY_IS_EQUAL(MatrixXd(A), MatrixXd(fixed.asDiagonal()));
+
+  // A scaled or strided view of dense storage disjoint from A is read in place, at any size.
+  const MatrixXd dense = MatrixXd::Random(4, 6);
+  internal::set_is_malloc_allowed(false);
+  A = (2.0 * dynamic).asDiagonal();
+  internal::set_is_malloc_allowed(!inPlaceScratch);
+  A += dense.col(1).asDiagonal();
+  A -= (dense.row(2).head(4) * 3.0).asDiagonal();
+  A += dense.leftCols(4).diagonal().asDiagonal();
+  internal::set_is_malloc_allowed(true);
+  VERIFY_IS_APPROX(MatrixXd(A), MatrixXd((2.0 * dynamic + dense.col(1) - 3.0 * dense.row(2).head(4).transpose() +
+                                          dense.leftCols(4).diagonal())
+                                             .asDiagonal()));
+  const Index large = 20000;
+  const VectorXd x = VectorXd::Random(large);
+  SparseType B(large, large);
+  B.setIdentity();
+  internal::set_is_malloc_allowed(!scratchOnStack(large, false));
+  B += (2.0 * x).asDiagonal();
+  B -= x.asDiagonal();
+  internal::set_is_malloc_allowed(false);
+  B = (-x).asDiagonal();
+  internal::set_is_malloc_allowed(true);
+  VERIFY_IS_EQUAL(B.nonZeros(), large);
+  VERIFY_IS_EQUAL(VectorXd(B.diagonal()), VectorXd(-x));
+
+  // Any other expression, A's own diagonal included, is copied to the stack below EIGEN_STACK_ALLOCATION_LIMIT.
+  internal::set_is_malloc_allowed(!copyScratch);
+  A = (dynamic + dynamic).asDiagonal();
+  A += A.diagonal().reverse().asDiagonal();
+  A -= dynamic.cwiseAbs().asDiagonal();
+  internal::set_is_malloc_allowed(true);
+  VERIFY_IS_APPROX(MatrixXd(A), MatrixXd((2.0 * dynamic + 2.0 * dynamic.reverse() - dynamic.cwiseAbs()).asDiagonal()));
+}
+
+// Regression test: a direct-access view of the destination's own arrays is copied before the destination changes.
+template <int Options>
+void sparse_assign_diagonal_aliased_map() {
+  using SparseType = SparseMatrix<double, Options>;
+  for (int repeat = 0; repeat < 20; ++repeat) {
+    const Index n = internal::random<Index>(2, 12);
+    MatrixXd dense = MatrixXd::Random(n, n);
+    dense = (dense.array().abs() < 0.3).select(MatrixXd::Zero(n, n), dense);
+    for (Index i = 0; i < n; i += 2) dense(i, i) = 0;
+    dense.col(n - 1).setOnes();
+    dense.row(n - 1).setOnes();
+    for (int compressed = 0; compressed < 2; ++compressed) {
+      for (int op = 0; op < 3; ++op) {
+        SparseType A = dense.sparseView();
+        if (!compressed) A.uncompress();
+        VERIFY(A.nonZeros() >= 2 * n - 1);
+        const Map<const VectorXd> values(A.valuePtr(), n);
+        const Map<const VectorXd, 0, InnerStride<2>> strided(A.valuePtr(), n);
+        const VectorXd v = values, s = strided;
+        MatrixXd ref = dense;
+        if (op == 0) {
+          A = values.asDiagonal();
+          ref = v.asDiagonal();
+        } else if (op == 1) {
+          A += (2.0 * strided).asDiagonal();
+          ref.diagonal() += 2.0 * s;
+        } else {
+          A -= values.asDiagonal();
+          ref.diagonal() -= v;
+        }
+        VERIFY_IS_EQUAL(MatrixXd(A), ref);
+      }
+    }
+  }
+
+  // The index arrays are checked too.
+  using IntSparse = SparseMatrix<int, Options>;
+  const Index n = 5;
+  MatrixXi dense = MatrixXi::Zero(n, n);
+  dense.col(0).setOnes();
+  dense.row(0).setOnes();
+  IntSparse B = dense.sparseView();
+  const VectorXi outer = Map<const VectorXi>(B.outerIndexPtr(), n);
+  B = Map<const VectorXi>(B.outerIndexPtr(), n).asDiagonal();
+  VERIFY_IS_EQUAL(MatrixXi(B), MatrixXi(outer.asDiagonal()));
+}
+
 // Regression test: the source of a selfadjoint view assignment may refer to the destination or to a block of it, so
 // the destination must not be cleared and refilled while the source is read.
 template <typename Scalar, int Options>
@@ -2172,6 +2453,16 @@ EIGEN_DECLARE_TEST(sparse_basic) {
   CALL_SUBTEST_1((sparse_isapprox_extreme_scales<double, RowMajor>()));
   CALL_SUBTEST_1((sparse_isapprox_extreme_scales<std::complex<double>, ColMajor>()));
   CALL_SUBTEST_1(sparse_sub_assign_eigenbase<0>());
+  CALL_SUBTEST_1(sparse_assign_diagonal_other_scalar<ColMajor>());
+  CALL_SUBTEST_1(sparse_assign_diagonal_other_scalar<RowMajor>());
+  CALL_SUBTEST_1(sparse_assign_diagonal_aliased<ColMajor>());
+  CALL_SUBTEST_1(sparse_assign_diagonal_aliased<RowMajor>());
+  CALL_SUBTEST_1(sparse_assign_diagonal_aliased_missing<ColMajor>());
+  CALL_SUBTEST_1(sparse_assign_diagonal_aliased_missing<RowMajor>());
+  CALL_SUBTEST_1(sparse_assign_diagonal_no_malloc<ColMajor>());
+  CALL_SUBTEST_1(sparse_assign_diagonal_no_malloc<RowMajor>());
+  CALL_SUBTEST_1(sparse_assign_diagonal_aliased_map<ColMajor>());
+  CALL_SUBTEST_1(sparse_assign_diagonal_aliased_map<RowMajor>());
   for (int i = 0; i < g_repeat; ++i) {
     CALL_SUBTEST_1((sparse_assign_aliased_selfadjoint_view<double, ColMajor>()));
     CALL_SUBTEST_1((sparse_assign_aliased_selfadjoint_view<std::complex<double>, RowMajor>()));
