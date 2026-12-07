@@ -18,3 +18,4 @@ eigen_add_benchmark(bench_threaded_spmv bench_threaded_spmv.cpp LIBRARIES Thread
 eigen_add_benchmark(bench_block_sparse bench_block_sparse.cpp)
 eigen_add_benchmark(bench_sparse_product bench_sparse_product.cpp)
 eigen_add_benchmark(bench_sparse_inner_sort bench_sparse_inner_sort.cpp)
+eigen_add_benchmark(bench_sparse_selfadjoint_copy bench_sparse_selfadjoint_copy.cpp)
