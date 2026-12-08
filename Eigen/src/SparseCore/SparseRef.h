@@ -74,6 +74,12 @@ struct traits<Ref<const SparseVector<MatScalar, MatOptions, MatIndex>, Options_,
   };
 };
 
+// True if p points at one of the size elements starting at first. std::less orders pointers into unrelated arrays.
+template <typename T>
+bool points_into(const T* p, const T* first, Index size) {
+  return size > 0 && !std::less<const T*>()(p, first) && std::less<const T*>()(p, first + size);
+}
+
 template <typename Derived>
 struct traits<SparseRefBase<Derived>> : public traits<Derived> {};
 
@@ -172,6 +178,11 @@ class Ref<SparseMatrixType, Options>
     eigen_assert(((Options & int(StandardCompressedFormat)) == 0) || (expr.isCompressed()));
     Base::construct(expr.const_cast_derived());
   }
+
+  /** Assigning a sparse expression does not compile: it would rebind this Ref to the expression instead of writing
+   * through it. Assigning a Ref of the same type rebinds this Ref. */
+  template <typename OtherDerived>
+  Ref& operator=(const SparseMatrixBase<OtherDerived>& other) = delete;
 };
 
 // this is the const ref version
@@ -205,7 +216,75 @@ class Ref<const SparseMatrix<MatScalar, MatOptions, MatIndex>, Options, StrideTy
     }
   }
 
+  // Taking over the copy keeps its buffers, so the view taken from other stays valid. std::vector moves a Ref when it
+  // reallocates only if this is noexcept. A copied Ref would read the original's copy, which the reallocation destroys.
+  Ref(Ref&& other) noexcept : Base(other), m_hasCopy(false) {
+    if (other.reads_copy_of(other)) take_copy(other);
+  }
+
+  // Unlike the copy constructor, this does not share a copy that other reads, so this Ref does not depend on other.
+  // A copy that other keeps after a rebind is not copied: this Ref views what other views.
+  Ref& operator=(const Ref& other) {
+    if (this == &other) return *this;
+    if (other.reads_copy_of(other)) {
+      TPlainObjectType* obj = owned_copy();
+      if (m_hasCopy) {
+        // other can also read this Ref's copy, so the copy is replaced only after the new one exists.
+        TPlainObjectType copy(other);
+        obj->swap(copy);
+      } else {
+        internal::construct_at(obj, other);
+        m_hasCopy = true;
+      }
+      Base::construct(*obj);
+    } else {
+      // other can view this Ref's copy, as in `r = r.middleCols(1, 2)`, so the copy stays until it is replaced.
+      Base::operator=(other);
+    }
+    return *this;
+  }
+
+  // Taking other's copy hands this Ref's copy to other, which is safe only if other does not read it.
+  Ref& operator=(Ref&& other) {
+    if (this != &other && other.reads_copy_of(other) && !other.reads_copy_of(*this)) {
+      take_copy(other);
+    } else {
+      *this = static_cast<const Ref&>(other);
+    }
+    return *this;
+  }
+
  protected:
+  TPlainObjectType* owned_copy() { return reinterpret_cast<TPlainObjectType*>(&m_storage); }
+  const TPlainObjectType* owned_copy() const { return reinterpret_cast<const TPlainObjectType*>(&m_storage); }
+
+  // Takes over what other views along with other's copy, without allocating. other then views this Ref's old copy, or
+  // nothing if this Ref had none.
+  void take_copy(Ref& other) noexcept {
+    Base::operator=(other);
+    if (m_hasCopy) {
+      owned_copy()->swap(*other.owned_copy());
+      other.Base::construct(*other.owned_copy());
+    } else {
+      internal::construct_at(owned_copy(), internal::take_storage_tag(), *other.owned_copy());
+      m_hasCopy = true;
+      internal::destroy_at(other.owned_copy());
+      other.m_hasCopy = false;
+      other.Base::operator=(Base());
+    }
+  }
+
+  // True if this Ref's view reads an array of owner's copy. A view whose arrays all come from elsewhere does not depend
+  // on the copy, even when this Ref is its owner.
+  bool reads_copy_of(const Ref& owner) const {
+    if (!owner.m_hasCopy) return false;
+    const TPlainObjectType& copy = *owner.owned_copy();
+    const Index capacity = copy.data().allocatedSize();
+    return internal::points_into(Base::outerIndexPtr(), copy.outerIndexPtr(), copy.outerSize() + 1) ||
+           internal::points_into(Base::innerIndexPtr(), copy.innerIndexPtr(), capacity) ||
+           internal::points_into(Base::valuePtr(), copy.valuePtr(), capacity);
+  }
+
   template <typename Expression>
   void construct(const Expression& expr, std::true_type) {
     EIGEN_IF_CONSTEXPR (Options & int(StandardCompressedFormat)) {
@@ -281,6 +360,11 @@ class Ref<SparseVectorType> : public SparseMapBase<Derived, WriteAccessors>
                         THIS_EXPRESSION_IS_NOT_A_LVALUE__IT_IS_READ_ONLY);
     Base::construct(expr.const_cast_derived());
   }
+
+  /** Assigning a sparse expression does not compile: it would rebind this Ref to the expression instead of writing
+   * through it. Assigning a Ref of the same type rebinds this Ref. */
+  template <typename OtherDerived>
+  Ref& operator=(const SparseMatrixBase<OtherDerived>& other) = delete;
 };
 
 // this is the const ref version
@@ -314,7 +398,63 @@ class Ref<const SparseVector<MatScalar, MatOptions, MatIndex>, Options, StrideTy
     }
   }
 
+  // The move and assignment operators follow those of Ref<const SparseMatrix>.
+  Ref(Ref&& other) noexcept : Base(other), m_hasCopy(false) {
+    if (other.reads_copy_of(other)) take_copy(other);
+  }
+
+  Ref& operator=(const Ref& other) {
+    if (this == &other) return *this;
+    if (other.reads_copy_of(other)) {
+      TPlainObjectType* obj = owned_copy();
+      if (m_hasCopy) {
+        TPlainObjectType copy(other);
+        obj->swap(copy);
+      } else {
+        internal::construct_at(obj, other);
+        m_hasCopy = true;
+      }
+      Base::construct(*obj);
+    } else {
+      Base::operator=(other);
+    }
+    return *this;
+  }
+
+  Ref& operator=(Ref&& other) {
+    if (this != &other && other.reads_copy_of(other) && !other.reads_copy_of(*this)) {
+      take_copy(other);
+    } else {
+      *this = static_cast<const Ref&>(other);
+    }
+    return *this;
+  }
+
  protected:
+  TPlainObjectType* owned_copy() { return reinterpret_cast<TPlainObjectType*>(&m_storage); }
+  const TPlainObjectType* owned_copy() const { return reinterpret_cast<const TPlainObjectType*>(&m_storage); }
+
+  // Moving a SparseVector allocates nothing, so other can keep the empty vector it gets back.
+  void take_copy(Ref& other) noexcept {
+    if (m_hasCopy) {
+      owned_copy()->swap(*other.owned_copy());
+    } else {
+      internal::construct_at(owned_copy(), std::move(*other.owned_copy()));
+      m_hasCopy = true;
+    }
+    Base::operator=(other);
+    other.Base::construct(*other.owned_copy());
+  }
+
+  // A vector view's outer index is its own m_zero_nnz, so only the inner indices and values can be the copy's.
+  bool reads_copy_of(const Ref& owner) const {
+    if (!owner.m_hasCopy) return false;
+    const TPlainObjectType& copy = *owner.owned_copy();
+    const Index capacity = copy.data().allocatedSize();
+    return internal::points_into(Base::innerIndexPtr(), copy.innerIndexPtr(), capacity) ||
+           internal::points_into(Base::valuePtr(), copy.valuePtr(), capacity);
+  }
+
   template <typename Expression>
   void construct(const Expression& expr, std::true_type) {
     Base::construct(expr);

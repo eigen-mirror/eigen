@@ -69,6 +69,8 @@ ei_add_failtest("sparse_ref_2")
 ei_add_failtest("sparse_ref_3")
 ei_add_failtest("sparse_ref_4")
 ei_add_failtest("sparse_ref_5")
+ei_add_failtest("sparse_ref_assign_matrix")
+ei_add_failtest("sparse_ref_assign_vector")
 
 ei_add_failtest("sparse_storage_mismatch")
 ei_add_failtest("sparse_pruned_product_mixed_scalars")

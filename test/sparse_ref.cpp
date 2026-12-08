@@ -13,6 +13,8 @@
 #undef EIGEN_DEFAULT_TO_ROW_MAJOR
 #endif
 
+#define EIGEN_RUNTIME_NO_MALLOC
+
 static long int nb_temporaries;
 
 inline void on_temporary_creation() {
@@ -258,6 +260,173 @@ void check_vector_ref_copy() {
   VERIFY_IS_EQUAL(target.sum(), 3.0);
 }
 
+// A const Ref that is assigned a source reading its own copy must not share that copy, and must keep a copy it still
+// views. A Ref that is rebound keeps its copy, and a Ref assigned from it views the same arrays without copying.
+void check_const_ref_assignment() {
+  SparseMatrix<double> A = MatrixXd::Random(6, 6).sparseView(0.5, 1);
+  SparseMatrix<double, RowMajor> B = MatrixXd::Random(6, 6).sparseView(0.5, 1);
+  using RefType = Ref<const SparseMatrix<double>>;
+  RefType r(A);
+  // The temporary that B converts to owns the only copy, and r takes it over.
+  VERIFY_EVALUATION_COUNT(r = B, 1);
+  VERIFY_IS_EQUAL(r.toDense(), B.toDense());
+  VERIFY_EVALUATION_COUNT(r = 2 * B, 1);
+  VERIFY_IS_EQUAL(r.toDense(), (2 * B).toDense());
+  {
+    RefType owner(A + A);
+    r = owner;
+  }
+  VERIFY_IS_EQUAL(r.toDense(), (A + A).toDense());
+  const RefType &self = r;
+  RefType s(B);
+  r = r.middleCols(1, 3);
+  VERIFY_IS_EQUAL(r.toDense(), (A + A).toDense().middleCols(1, 3));
+  s = r;
+  VERIFY_IS_EQUAL(s.toDense(), (A + A).toDense().middleCols(1, 3));
+  // Self-assignment keeps the copy, which a Ref copied from r can view.
+  const double *rValues = r.valuePtr();
+  VERIFY_EVALUATION_COUNT(r = self, 0);
+  VERIFY_IS_EQUAL(r.valuePtr(), rValues);
+  VERIFY_IS_EQUAL(r.toDense(), (A + A).toDense().middleCols(1, 3));
+  r = A;
+  VERIFY_IS_EQUAL(r.valuePtr(), A.valuePtr());
+  VERIFY_EVALUATION_COUNT(s = r, 0);
+  VERIFY_IS_EQUAL(s.valuePtr(), A.valuePtr());
+  VERIFY_EVALUATION_COUNT(r = self, 0);
+  VERIFY_IS_EQUAL(r.valuePtr(), A.valuePtr());
+
+  // owner views s's copy, so s cannot take owner's copy in exchange for its own.
+  s = B;
+  {
+    RefType owner(A + A);
+    owner = RefType(s);
+    s = std::move(owner);
+  }
+  VERIFY_IS_EQUAL(s.toDense(), B.toDense());
+
+  RefType r1(B), r2(2 * B), r3(A);
+  VERIFY_EVALUATION_COUNT(std::swap(r1, r2), 0);
+  VERIFY_IS_EQUAL(r1.toDense(), (2 * B).toDense());
+  VERIFY_IS_EQUAL(r2.toDense(), B.toDense());
+  std::swap(r1, r3);
+  VERIFY_IS_EQUAL(r1.valuePtr(), A.valuePtr());
+  VERIFY_IS_EQUAL(r3.toDense(), (2 * B).toDense());
+  // r1 keeps the empty copy that moving from it left, but views A, so a swap hands over the view.
+  VERIFY_EVALUATION_COUNT(std::swap(r1, r2), 0);
+  VERIFY_IS_EQUAL(r1.toDense(), B.toDense());
+  VERIFY_IS_EQUAL(r2.valuePtr(), A.valuePtr());
+
+  // A Map that mixes the arrays of two copies reads both, so dst cannot hand its copy to src.
+  {
+    RefType src(B), dst(2 * B);
+    Map<const SparseMatrix<double>> mixed(6, 6, src.nonZeros(), src.outerIndexPtr(), dst.innerIndexPtr(),
+                                          dst.valuePtr());
+    src = mixed;
+    VERIFY_EVALUATION_COUNT(dst = std::move(src), 1);
+    VERIFY_IS_EQUAL(dst.toDense(), (2 * B).toDense());
+  }
+
+  SparseVector<double> v = VectorXd::Random(6).sparseView(0.5, 1);
+  SparseVector<double> w = VectorXd::Random(6).sparseView(0.5, 1);
+  using VectorRefType = Ref<const SparseVector<double>>;
+  VectorRefType rv(v);
+  rv = 2 * v;
+  VERIFY_IS_EQUAL(rv.toDense(), (2 * v).toDense());
+  {
+    VectorRefType owner(v + v);
+    rv = owner;
+  }
+  VERIFY_IS_EQUAL(rv.toDense(), (v + v).toDense());
+  rv = w;
+  VectorRefType rv2(3 * v);
+  VERIFY_EVALUATION_COUNT(rv2 = rv, 0);
+  VERIFY_IS_EQUAL(rv2.valuePtr(), w.valuePtr());
+  VectorRefType rv3(4 * v);
+  VERIFY_EVALUATION_COUNT(std::swap(rv2, rv3), 0);
+  VERIFY_IS_EQUAL(rv2.toDense(), (4 * v).toDense());
+  VERIFY_IS_EQUAL(rv3.toDense(), w.toDense());
+  const double *rv2Values = rv2.valuePtr();
+  const VectorRefType &vectorSelf = rv2;
+  VERIFY_EVALUATION_COUNT(rv2 = vectorSelf, 0);
+  VERIFY_IS_EQUAL(rv2.valuePtr(), rv2Values);
+
+  // A move-constructed Ref takes over the copy, so it outlives its source.
+  {
+    RefType source(3 * B);
+    r1 = RefType(std::move(source));
+  }
+  VERIFY_IS_EQUAL(r1.toDense(), (3 * B).toDense());
+  {
+    VectorRefType source(3 * v);
+    rv2 = VectorRefType(std::move(source));
+  }
+  VERIFY_IS_EQUAL(rv2.toDense(), (3 * v).toDense());
+
+  // The source of a move views the destination's old copy, or nothing, instead of the copy it handed over.
+  // NOLINTBEGIN(bugprone-use-after-move): the checks read moved-from Refs on purpose.
+  {
+    RefType source(3 * B);
+    RefType target(std::move(source));
+    VERIFY(source.outerIndexPtr() != target.outerIndexPtr());
+    VERIFY(source.nonZeros() == 0);
+    RefType other(2 * B);
+    other = std::move(target);
+    VERIFY_IS_EQUAL(other.toDense(), (3 * B).toDense());
+    VERIFY_IS_EQUAL(target.toDense(), (2 * B).toDense());
+  }
+  {
+    VectorRefType source(3 * v);
+    VectorRefType target(std::move(source));
+    VERIFY(source.nonZeros() == 0);
+  }
+  // NOLINTEND(bugprone-use-after-move)
+
+  // owner views rv3's copy, so rv3 cannot take owner's copy in exchange for its own.
+  rv3 = 2 * w;
+  {
+    VectorRefType owner(v + v);
+    owner = VectorRefType(rv3);
+    rv3 = std::move(owner);
+  }
+  VERIFY_IS_EQUAL(rv3.toDense(), (2 * w).toDense());
+}
+
+// std::vector moves const Refs when it reallocates, since their move constructors are noexcept. A copied Ref would read
+// the original's copy, which the reallocation destroys.
+void check_const_ref_vector_reallocation() {
+  using RefType = Ref<const SparseMatrix<double>>;
+  using VectorRefType = Ref<const SparseVector<double>>;
+  STATIC_CHECK(std::is_nothrow_move_constructible<RefType>::value);
+  STATIC_CHECK((std::is_nothrow_move_constructible<Ref<const SparseMatrix<double>, StandardCompressedFormat>>::value));
+  STATIC_CHECK(std::is_nothrow_move_constructible<VectorRefType>::value);
+
+  SparseMatrix<double> A = MatrixXd::Random(6, 6).sparseView(0.5, 1);
+  SparseMatrix<double, RowMajor> B = MatrixXd::Random(6, 6).sparseView(0.5, 1);
+  std::vector<RefType> refs;
+  refs.reserve(1);
+  refs.emplace_back(2 * B);
+  refs.emplace_back(A);
+  VERIFY_IS_EQUAL(refs[0].toDense(), (2 * B).toDense());
+  VERIFY_IS_EQUAL(refs[1].valuePtr(), A.valuePtr());
+
+  SparseVector<double> v = VectorXd::Random(6).sparseView(0.5, 1);
+  std::vector<VectorRefType> vectorRefs;
+  vectorRefs.reserve(1);
+  vectorRefs.emplace_back(2 * v);
+  vectorRefs.emplace_back(v);
+  VERIFY_IS_EQUAL(vectorRefs[0].toDense(), (2 * v).toDense());
+
+  // Taking over the copy allocates nothing, which is what lets the move constructor be noexcept.
+  RefType source(3 * B);
+  VectorRefType vectorSource(3 * v);
+  internal::set_is_malloc_allowed(false);
+  RefType target(std::move(source));
+  VectorRefType vectorTarget(std::move(vectorSource));
+  internal::set_is_malloc_allowed(true);
+  VERIFY_IS_EQUAL(target.toDense(), (3 * B).toDense());
+  VERIFY_IS_EQUAL(vectorTarget.toDense(), (3 * v).toDense());
+}
+
 void call_ref() {
   SparseMatrix<float> A = MatrixXf::Random(10, 10).sparseView(0.5, 1);
   SparseMatrix<float, RowMajor> B = MatrixXf::Random(10, 10).sparseView(0.5, 1);
@@ -346,6 +515,8 @@ EIGEN_DECLARE_TEST(sparse_ref) {
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(check_const_correctness(SparseMatrix<float>()));
     CALL_SUBTEST_1(check_const_correctness(SparseMatrix<double, RowMajor>()));
+    CALL_SUBTEST_1(check_const_ref_assignment());
+    CALL_SUBTEST_1(check_const_ref_vector_reallocation());
     CALL_SUBTEST_2(call_ref());
     CALL_SUBTEST_4(check_ref_slice_coeffs());
     CALL_SUBTEST_4(check_noncompressed_ref_slices());

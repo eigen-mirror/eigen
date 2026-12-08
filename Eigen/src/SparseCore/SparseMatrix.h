@@ -167,6 +167,9 @@ using sparse_diagonal_read_t =
                        std::conditional_t<bool(blas_traits<DiagXpr>::HasUsableDirectAccess),
                                           sparse_diagonal_check_range, sparse_diagonal_copy>>;
 
+// Selects the SparseMatrix constructor that takes another matrix's storage without allocating.
+struct take_storage_tag {};
+
 }  // end namespace internal
 
 template <typename Scalar_, int Options_, typename StorageIndex_>
@@ -952,6 +955,12 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
 
   /** Move constructor */
   inline SparseMatrix(SparseMatrix&& other) : SparseMatrix() { this->swap(other); }
+
+  /** \internal Takes the storage of \a other without allocating. Unlike the move constructor, it leaves \a other
+   * without an outer index, so \a other may only be destroyed. */
+  SparseMatrix(internal::take_storage_tag, SparseMatrix& other) noexcept : SparseMatrix(EmptyStorageTag()) {
+    this->swap(other);
+  }
 
   template <typename OtherDerived>
   inline SparseMatrix(SparseCompressedBase<OtherDerived>&& other) : SparseMatrix() {
