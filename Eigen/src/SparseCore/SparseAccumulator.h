@@ -517,10 +517,10 @@ void sort_inner_vector(StorageIndex* indices, Scalar* values, Index n, StorageIn
     move_or_copy(sortedValues, sortedValues + n, values);
     return;
   }
-  bool small = n <= kSmall && Index(hi) - Index(lo) + 1 > 2 * n;
+  bool isSmall = n <= kSmall && Index(hi) - Index(lo) + 1 > 2 * n;
   Index sortedEnd = 1;
-  if (small || (n > kSmall && descents * 4 <= n)) {
-    Index budget = small ? n * n : 4 * n;
+  if (isSmall || (n > kSmall && descents * 4 <= n)) {
+    Index budget = isSmall ? n * n : 4 * n;
     for (; sortedEnd < n && budget >= 0; ++sortedEnd) {
       Index q = sortedEnd;
       if (indices[q - 1] < indices[q]) continue;
