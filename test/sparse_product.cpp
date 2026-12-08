@@ -80,6 +80,44 @@ void sparse_structured_view_product_sfinae() {
   STATIC_CHECK((has_product<DiagonalType, SelfAdjointViewType>::value));
 }
 
+template <typename StorageIndex>
+void sparse_product_with_storage_order_traits() {
+  using ColMat = SparseMatrix<double, ColMajor, StorageIndex>;
+  using RowMat = SparseMatrix<double, RowMajor, StorageIndex>;
+  using ColVec = SparseVector<double, ColMajor, StorageIndex>;
+  using RowVec = SparseVector<double, RowMajor, StorageIndex>;
+  using TransposedCol = Transpose<const ColMat>;
+  using TransposedRow = Transpose<const RowMat>;
+  using CrossOrderIndex = std::conditional_t<(sizeof(StorageIndex) < sizeof(int)), Index, StorageIndex>;
+
+  STATIC_CHECK((std::is_same<typename internal::sparse_product_with_storage_order<ColMat, ColMajor>::type,
+                             SparseMatrix<double, ColMajor, StorageIndex>>::value));
+  STATIC_CHECK((std::is_same<typename internal::sparse_product_with_storage_order<ColMat, RowMajor>::type,
+                             SparseMatrix<double, RowMajor, CrossOrderIndex>>::value));
+  STATIC_CHECK((std::is_same<typename internal::sparse_product_with_storage_order<RowMat, RowMajor>::type,
+                             SparseMatrix<double, RowMajor, StorageIndex>>::value));
+  STATIC_CHECK((std::is_same<typename internal::sparse_product_with_storage_order<RowMat, ColMajor>::type,
+                             SparseMatrix<double, ColMajor, CrossOrderIndex>>::value));
+
+  STATIC_CHECK((std::is_same<typename internal::sparse_product_with_storage_order<ColVec, ColMajor>::type,
+                             SparseMatrix<double, ColMajor, StorageIndex>>::value));
+  STATIC_CHECK((std::is_same<typename internal::sparse_product_with_storage_order<ColVec, RowMajor>::type,
+                             SparseMatrix<double, RowMajor, CrossOrderIndex>>::value));
+  STATIC_CHECK((std::is_same<typename internal::sparse_product_with_storage_order<RowVec, RowMajor>::type,
+                             SparseMatrix<double, RowMajor, StorageIndex>>::value));
+  STATIC_CHECK((std::is_same<typename internal::sparse_product_with_storage_order<RowVec, ColMajor>::type,
+                             SparseMatrix<double, ColMajor, CrossOrderIndex>>::value));
+
+  STATIC_CHECK((std::is_same<typename internal::sparse_product_with_storage_order<TransposedCol, RowMajor>::type,
+                             SparseMatrix<double, RowMajor, StorageIndex>>::value));
+  STATIC_CHECK((std::is_same<typename internal::sparse_product_with_storage_order<TransposedCol, ColMajor>::type,
+                             SparseMatrix<double, ColMajor, CrossOrderIndex>>::value));
+  STATIC_CHECK((std::is_same<typename internal::sparse_product_with_storage_order<TransposedRow, ColMajor>::type,
+                             SparseMatrix<double, ColMajor, StorageIndex>>::value));
+  STATIC_CHECK((std::is_same<typename internal::sparse_product_with_storage_order<TransposedRow, RowMajor>::type,
+                             SparseMatrix<double, RowMajor, CrossOrderIndex>>::value));
+}
+
 template <typename SparseMatrixType>
 void sparse_product() {
   using StorageIndex = typename SparseMatrixType::StorageIndex;
@@ -2657,6 +2695,10 @@ void test_sparse_product_index_limit() {
 EIGEN_DECLARE_TEST(sparse_product) {
   sparse_structured_view_product_sfinae<SparseMatrix<double, ColMajor>>();
   sparse_structured_view_product_sfinae<SparseMatrix<double, RowMajor>>();
+  sparse_product_with_storage_order_traits<signed char>();
+  sparse_product_with_storage_order_traits<short>();
+  sparse_product_with_storage_order_traits<int>();
+  sparse_product_with_storage_order_traits<long long>();
 
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1((test_sparse_vector_dense_product<>()));
