@@ -162,9 +162,13 @@ class sparse_matrix_block_impl : public SparseCompressedBase<Block<SparseMatrixT
 
     // 1 - eval to a temporary to avoid transposition and/or aliasing issues. The entries are copied as one contiguous
     // range below, so an uncompressed source is compressed into a copy rather than bound in place.
+    constexpr bool transpose_vector = IsVectorAtCompileTime && OtherDerived::IsVectorAtCompileTime &&
+                                      bool(IsRowMajor) != bool(OtherDerived::IsRowMajor);
+    using Source = std::conditional_t<transpose_vector, Transpose<const OtherDerived>, const OtherDerived&>;
+    Source source(other.derived());
     Ref<const SparseMatrix<Scalar, IsRowMajor ? RowMajor : ColMajor, StorageIndex>, StandardCompressedFormat> tmp(
-        other.derived());
-    eigen_internal_assert(tmp.outerSize() == m_outerSize.value());
+        source);
+    eigen_assert(tmp.rows() == rows() && tmp.cols() == cols());
     // the Ref binds to a slice of this very matrix without copying, e.g., A.col(0) = A.col(1)
     const Scalar* first = matrix.valuePtr();
     if (tmp.nonZeros() > 0 && std::less_equal<const Scalar*>()(first, tmp.valuePtr()) &&

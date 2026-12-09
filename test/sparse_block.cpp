@@ -741,7 +741,48 @@ void sparse_block(const SparseMatrixType& ref) {
   }
 }
 
+template <int Order>
+void check_sparse_vector_block_assignment() {
+  SparseMatrix<double, Order> matrix(Order == RowMajor ? 3 : 5, Order == RowMajor ? 5 : 3);
+  SparseVector<double, Order == RowMajor ? ColMajor : RowMajor> source(5);
+  source.insert(1) = 1;
+  source.insert(3) = 2;
+  matrix.innerVector(1) = source;
+  VERIFY_IS_EQUAL(matrix.nonZeros(), 2);
+  VERIFY_IS_EQUAL(MatrixXd(matrix.innerVector(1)), MatrixXd(source.transpose()));
+  matrix.innerVector(1) = 2.0 * source;
+  VERIFY_IS_EQUAL(MatrixXd(matrix.innerVector(1)), MatrixXd(2.0 * source.transpose()));
+
+  SparseMatrix<double, Order> other = matrix.transpose();
+  EIGEN_IF_CONSTEXPR (Order == RowMajor) {
+    matrix.innerVector(0) = other.col(1);
+  } else {
+    matrix.innerVector(0) = other.row(1);
+  }
+  VERIFY_IS_EQUAL(MatrixXd(matrix.innerVector(0)), MatrixXd(2.0 * source.transpose()));
+}
+
+void check_sparse_vector_middle_block_assignment() {
+  SparseVector<double> v(3);
+  v.insert(0) = 1;
+  v.insert(2) = 3;
+  VectorXd expected(6);
+  expected << 0, 0, 1, 0, 3, 0;
+
+  SparseMatrix<double, RowMajor> column(6, 1);
+  column.middleRows(2, 3) = v;
+  VERIFY_IS_EQUAL(MatrixXd(column), expected);
+
+  SparseVector<double, RowMajor> w = v.transpose();
+  SparseMatrix<double, ColMajor> row(1, 6);
+  row.middleCols(2, 3) = w;
+  VERIFY_IS_EQUAL(MatrixXd(row), expected.transpose());
+}
+
 EIGEN_DECLARE_TEST(sparse_block) {
+  CALL_SUBTEST_1(check_sparse_vector_middle_block_assignment());
+  CALL_SUBTEST_1(check_sparse_vector_block_assignment<RowMajor>());
+  CALL_SUBTEST_1(check_sparse_vector_block_assignment<ColMajor>());
   for (int i = 0; i < g_repeat; i++) {
     int r = Eigen::internal::random<int>(1, 200), c = Eigen::internal::random<int>(1, 200);
     if (Eigen::internal::random<int>(0, 4) == 0) {

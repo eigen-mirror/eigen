@@ -860,7 +860,25 @@ void test_block_triplet_traits() {
 // Main entry point
 // ---------------------------------------------------------------------------
 
+void check_block_sparse_move_dimensions() {
+  using BSM = BlockSparseMatrix<double, ColMajor, 2, 2>;
+  static_assert(std::is_nothrow_move_constructible<BSM>::value, "block sparse matrices must move without throwing");
+  BSM source(2, 3);
+  BSM moved(std::move(source));
+  VERIFY_IS_EQUAL(source.rows(), 0);  // NOLINT(bugprone-use-after-move)
+  VERIFY_IS_EQUAL(source.cols(), 0);
+  VERIFY_IS_EQUAL(moved.cols(), 6);
+  BSM target(4, 5);
+  target = std::move(moved);
+  VERIFY_IS_EQUAL(target.rows(), 4);
+  VERIFY_IS_EQUAL(target.cols(), 6);
+  VERIFY_IS_EQUAL(moved.rows(), 8);  // NOLINT(bugprone-use-after-move)
+  VERIFY_IS_EQUAL(moved.cols(), 10);
+  VERIFY_IS_EQUAL(moved.nonZeroBlocks(), 0);
+}
+
 EIGEN_DECLARE_TEST(block_sparse_matrix) {
+  CALL_SUBTEST_2(check_block_sparse_move_dimensions());
   // ColMajor, real double, various block sizes and matrix sizes
   CALL_SUBTEST_1((test_block_sparse<1, 1, ColMajor>(6, 8)));
   CALL_SUBTEST_2((test_block_sparse<2, 2, ColMajor>(4, 6)));

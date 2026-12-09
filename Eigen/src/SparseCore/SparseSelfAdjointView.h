@@ -587,10 +587,12 @@ void permute_symm_to_fullsymm(const MatrixType& mat,
   using Scalar = typename MatrixType::Scalar;
   using Dest = SparseMatrix<Scalar, DestOrder, DestIndex>;
   using VectorI = Matrix<Index, Dynamic, 1>;
-  using MatEval = evaluator<MatrixType>;
-  using MatIterator = typename evaluator<MatrixType>::InnerIterator;
+  using Input = sparse_two_pass_input<MatrixType>;
+  using MatEval = evaluator<remove_all_t<Input>>;
+  using MatIterator = typename MatEval::InnerIterator;
 
-  MatEval matEval(mat);
+  Input input(mat);
+  MatEval matEval(input);
   Dest& dest(_dest.derived());
   enum { StorageOrderMatch = int(Dest::IsRowMajor) == int(MatrixType::IsRowMajor) };
 
@@ -698,8 +700,9 @@ void permute_symm_to_symm(const MatrixType& mat, SparseMatrix<typename MatrixTyp
   using Scalar = typename MatrixType::Scalar;
   SparseMatrix<Scalar, DstOrder, DstIndex>& dest(_dest.derived());
   using VectorI = Matrix<Index, Dynamic, 1>;
-  using MatEval = evaluator<MatrixType>;
-  using MatIterator = typename evaluator<MatrixType>::InnerIterator;
+  using Input = sparse_two_pass_input<MatrixType>;
+  using MatEval = evaluator<remove_all_t<Input>>;
+  using MatIterator = typename MatEval::InnerIterator;
 
   enum {
     SrcOrder = MatrixType::IsRowMajor ? RowMajor : ColMajor,
@@ -710,7 +713,8 @@ void permute_symm_to_symm(const MatrixType& mat, SparseMatrix<typename MatrixTyp
         SrcOrder == RowMajor ? (SrcMode_ == Upper ? Lower : Upper) : (SrcMode_ == (Upper | Lower) ? Upper : SrcMode_)
   };
 
-  MatEval matEval(mat);
+  Input input(mat);
+  MatEval matEval(input);
   const Index maxStored = sparse_max_stored_entries<DstIndex>();
 
   Index size = mat.rows();

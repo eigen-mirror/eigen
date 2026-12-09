@@ -35,8 +35,7 @@ struct traits<Ref<SparseMatrix<MatScalar, MatOptions, MatIndex>, Options_, Strid
   template <typename Derived>
   struct match {
     enum {
-      StorageOrderMatch = PlainObjectType::IsVectorAtCompileTime || Derived::IsVectorAtCompileTime ||
-                          ((PlainObjectType::Flags & RowMajorBit) == (Derived::Flags & RowMajorBit)),
+      StorageOrderMatch = (PlainObjectType::Flags & RowMajorBit) == (Derived::Flags & RowMajorBit),
       MatchAtCompileTime = (Derived::Flags & CompressedAccessBit) && StorageOrderMatch
     };
     using type = bool_constant<MatchAtCompileTime>;

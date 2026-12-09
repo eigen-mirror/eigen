@@ -204,6 +204,26 @@ class BlockSparseMatrix
   /** Default constructor; creates a 0×0 matrix. */
   BlockSparseMatrix() = default;
 
+  BlockSparseMatrix(const BlockSparseMatrix&) = default;
+  BlockSparseMatrix& operator=(const BlockSparseMatrix&) = default;
+
+  BlockSparseMatrix(BlockSparseMatrix&& other) noexcept : BlockSparseMatrix() { swap(other); }
+
+  BlockSparseMatrix& operator=(BlockSparseMatrix&& other) noexcept {
+    swap(other);
+    return *this;
+  }
+
+  /** Swaps the contents of two matrices in constant time. */
+  void swap(BlockSparseMatrix& other) noexcept {
+    using std::swap;
+    swap(m_blockOuterSize, other.m_blockOuterSize);
+    swap(m_blockInnerSize, other.m_blockInnerSize);
+    m_outerIndex.swap(other.m_outerIndex);
+    m_innerIndex.swap(other.m_innerIndex);
+    m_values.swap(other.m_values);
+  }
+
   /** Construct a zero matrix with the given number of block-rows and block-columns. */
   BlockSparseMatrix(Index blockRows, Index blockCols)
       : m_blockOuterSize(IsRowMajor ? blockRows : blockCols), m_blockInnerSize(IsRowMajor ? blockCols : blockRows) {}

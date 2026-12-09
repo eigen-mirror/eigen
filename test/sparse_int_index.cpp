@@ -155,6 +155,21 @@ void sparse_dense_product_openmp_scratch_gate() {
 }
 #endif
 
+void sparse_wide_assembly_count() {
+#ifdef EIGEN_EXCEPTIONS
+  SparseMatrix<double, ColMajor, long long> matrix(2, 2);
+  VectorX<Index> counts(2);
+  counts << NumTraits<Index>::highest(), 1;
+  bool threw = false;
+  try {
+    internal::sparse_allocate_counted_entries(matrix, counts);
+  } catch (const std::bad_alloc&) {
+    threw = true;
+  }
+  VERIFY(threw);
+#endif
+}
+
 EIGEN_DECLARE_TEST(sparse_int_index) {
   STATIC_CHECK(sizeof(Index) == sizeof(int));
   for (int i = 0; i < g_repeat; ++i) {
@@ -163,6 +178,7 @@ EIGEN_DECLARE_TEST(sparse_int_index) {
   }
   CALL_SUBTEST_3(sparselu_buffer_sizes::run());
   CALL_SUBTEST_3(sparse_triplet_count_limit());
+  CALL_SUBTEST_3(sparse_wide_assembly_count());
 #ifdef EIGEN_HAS_OPENMP
   CALL_SUBTEST_2(sparse_dense_product_openmp_scratch_gate<double>());
 #endif

@@ -2394,7 +2394,96 @@ void sparse_reserve_bad_alloc() {
 #endif
 }
 
+template <int Order>
+void sparse_wide_outer_triplets() {
+  using SpMat = SparseMatrix<double, Order, signed char>;
+  auto triplet = [](int outer, int inner, double value) {
+    return Triplet<double>(Order == RowMajor ? outer : inner, Order == RowMajor ? inner : outer, value);
+  };
+  SpMat m(Order == RowMajor ? 300 : 3, Order == RowMajor ? 3 : 300);
+  std::vector<Triplet<double>> entries = {triplet(250, 1, 1), triplet(5, 0, 2), triplet(250, 1, 10),
+                                          triplet(299, 2, 3)};
+  auto subtract = [](double a, double b) { return a - b; };
+  for (bool sorted : {false, true}) {
+    if (sorted) {
+      std::swap(entries[0], entries[1]);
+      m.setFromSortedTriplets(entries.begin(), entries.end(), subtract);
+    } else {
+      m.setFromTriplets(entries.begin(), entries.end(), subtract);
+    }
+    VERIFY_IS_EQUAL(m.nonZeros(), 3);
+    VERIFY_IS_EQUAL(m.coeff(entries[2].row(), entries[2].col()), -9);
+    m.prune([](Index row, Index col, double) { return (Order == RowMajor ? row : col) < 260; });
+    VERIFY_IS_EQUAL(m.nonZeros(), 2);
+    VERIFY_IS_EQUAL(m.coeff(entries.back().row(), entries.back().col()), 0);
+  }
+}
+
+#ifdef EIGEN_EXCEPTIONS
+void sparse_assembly_count_boundaries() {
+  using Narrow = SparseMatrix<double, ColMajor, signed char>;
+  using Wide = SparseMatrix<double, RowMajor>;
+  for (bool compressed : {false, true}) {
+    Wide source(128, 1);
+    for (Index i = 0; i < 127; ++i) source.insert(i, 0) = 1;
+    if (compressed) source.makeCompressed();
+    VERIFY_IS_EQUAL(Narrow(source).nonZeros(), 127);
+    // The scaled expression takes the entry-by-entry counting path.
+    VERIFY_IS_EQUAL(Narrow(2.0 * source).nonZeros(), 127);
+    source.insert(127, 0) = 1;
+    if (compressed) source.makeCompressed();
+    VERIFY_IS_EQUAL(source.isCompressed(), compressed);
+    const auto checkOverflow = [](const auto& input) {
+      bool threw = false;
+      try {
+        Narrow dest(input);
+      } catch (const std::bad_alloc&) {
+        threw = true;
+      }
+      VERIFY(threw);
+    };
+    checkOverflow(source);
+    checkOverflow(2.0 * source);
+  }
+}
+#endif
+
+void sparse_nonrepeatable_selfadjoint() {
+  using SpMat = SparseMatrix<double, ColMajor, Index>;
+  constexpr Index n = 16;
+  std::mt19937 rng;
+  const auto input = MatrixXd::NullaryExpr(n, n, [&rng]() { return double(1 + rng() % 4); }).sparseView(2.0, 1.0);
+  const SpMat snapshot = input;
+  const SpMat expected = snapshot.selfadjointView<Lower>();
+  rng.seed();
+  SpMat result = input.selfadjointView<Lower>();
+  VERIFY_IS_EQUAL(result.nonZeros(), expected.nonZeros());
+  VERIFY_IS_EQUAL(MatrixXd(result), MatrixXd(expected));
+
+  rng.seed();
+  result = input.selfadjointView<Lower>() * VectorXd::Ones(n).asDiagonal();
+  VERIFY_IS_EQUAL(result.nonZeros(), expected.nonZeros());
+  VERIFY_IS_EQUAL(MatrixXd(result), MatrixXd(expected));
+
+  PermutationMatrix<Dynamic, Dynamic, Index> perm(n);
+  perm.setIdentity();
+  perm.indices().reverseInPlace();
+  SpMat upper(n, n);
+  upper.selfadjointView<Upper>() = snapshot.selfadjointView<Lower>().twistedBy(perm);
+  rng.seed();
+  result.selfadjointView<Upper>() = input.selfadjointView<Lower>().twistedBy(perm);
+  VERIFY_IS_EQUAL(result.nonZeros(), upper.nonZeros());
+  VERIFY_IS_EQUAL(MatrixXd(result), MatrixXd(upper));
+}
+
 EIGEN_DECLARE_TEST(sparse_basic) {
+  CALL_SUBTEST_3(sparse_wide_outer_triplets<ColMajor>());
+  CALL_SUBTEST_3(sparse_wide_outer_triplets<RowMajor>());
+  CALL_SUBTEST_3(sparse_nonrepeatable_selfadjoint());
+#ifdef EIGEN_EXCEPTIONS
+  CALL_SUBTEST_2(sparse_assembly_count_boundaries());
+#endif
+
   g_dense_op_sparse_count = 0;  // Suppresses compiler warning.
   for (int i = 0; i < g_repeat; i++) {
     int r = Eigen::internal::random<int>(1, 200), c = Eigen::internal::random<int>(1, 200);
