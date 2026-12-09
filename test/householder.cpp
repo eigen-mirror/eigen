@@ -1962,6 +1962,11 @@ void householder_eval_into_vectors(Index n) {
   }
 }
 
+template <typename Scalar>
+void householder_eval_into_vectors_sizes() {
+  for (Index n : {1, 2, 5, 60}) householder_eval_into_vectors<Scalar>(n);
+}
+
 // Reflectors in the leading columns of the destination, with a shift of one. The evaluation lost them once
 // is_same_dense compared sizes, because it then no longer took the in-place path.
 template <typename = void>
@@ -1993,10 +1998,8 @@ EIGEN_DECLARE_TEST(householder) {
   CALL_SUBTEST_26(householder_real_sequence_complex_matrix<double>(1));
   CALL_SUBTEST_26(householder_real_sequence_complex_matrix<double>(3));
   CALL_SUBTEST_26(householder_eval_into_vectors_leading_columns());
-  for (Index n : {1, 2, 5, 60}) {
-    CALL_SUBTEST_26(householder_eval_into_vectors<double>(n));
-    CALL_SUBTEST_26(householder_eval_into_vectors<std::complex<float>>(n));
-  }
+  CALL_SUBTEST_26(householder_eval_into_vectors_sizes<double>());
+  CALL_SUBTEST_26(householder_eval_into_vectors_sizes<std::complex<float>>());
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(householder(Matrix<double, 2, 2>()));
     CALL_SUBTEST_2(householder(Matrix<float, 2, 3>()));
