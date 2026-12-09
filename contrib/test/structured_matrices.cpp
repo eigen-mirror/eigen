@@ -11,7 +11,52 @@
 #include "fp_control.h"
 #include "structured_test_helpers.h"
 
+// Pre-include standard and external-backend headers pulled in by <contrib/Eigen/StructuredMatrices>
+// so they are not first parsed under the macro guards below.
+#include <iterator>
+#include <map>
+#include <numeric>
+#ifdef EIGEN_USE_THREADS
+#include <atomic>
+#include <condition_variable>
+#include <forward_list>
+#include <mutex>
+#include <thread>
+#endif
+#if defined(EIGEN_FFTW_DEFAULT) || defined(EIGEN_MKL_DEFAULT) || defined(EIGEN_POCKETFFT_DEFAULT) || \
+    defined(EIGEN_DUCCFFT_DEFAULT)
+#include <contrib/Eigen/FFT>
+#endif
+
+// Guard contrib/Eigen/StructuredMatrices against common Windows SDK macros (<rpcndr.h> defines `small` as `char`,
+// and <windef.h> defines `near` and `far`) without leaking them into test files or third-party headers.
+#ifndef small
+#define small char
+#define EIGEN_TEST_UNDEF_SMALL
+#endif
+#ifndef near
+#define near FORBIDDEN_IDENTIFIER
+#define EIGEN_TEST_UNDEF_NEAR
+#endif
+#ifndef far
+#define far FORBIDDEN_IDENTIFIER
+#define EIGEN_TEST_UNDEF_FAR
+#endif
+
 #include <contrib/Eigen/StructuredMatrices>
+
+#ifdef EIGEN_TEST_UNDEF_SMALL
+#undef small
+#undef EIGEN_TEST_UNDEF_SMALL
+#endif
+#ifdef EIGEN_TEST_UNDEF_NEAR
+#undef near
+#undef EIGEN_TEST_UNDEF_NEAR
+#endif
+#ifdef EIGEN_TEST_UNDEF_FAR
+#undef far
+#undef EIGEN_TEST_UNDEF_FAR
+#endif
 
 using namespace Eigen;
 

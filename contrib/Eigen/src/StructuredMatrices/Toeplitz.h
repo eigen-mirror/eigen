@@ -254,8 +254,8 @@ class Toeplitz : public EigenBase<Toeplitz<Scalar_, Rows_, Cols_>> {
   void addProduct(Dest& dst, const Rhs& rhs, const ProductScalar& alpha) const {
     const Index m = rows(), n = cols();
     EIGEN_INTERNAL_ASSERT_PRODUCT_SHAPE_MSG(*this, rhs, "invalid product: dimensions do not match");
-    const bool small = m <= internal::structured_direct_threshold() && n <= internal::structured_direct_threshold();
-    if (small)
+    const bool useDirect = m <= internal::structured_direct_threshold() && n <= internal::structured_direct_threshold();
+    if (useDirect)
       directProduct(dst, rhs, alpha);
     else
       internal::structured_fft_apply(dst, m_symbol, m, rhs, alpha);

@@ -21,7 +21,7 @@
 #undef max
 #endif
 
-// Pre-include standard headers pulled in by <Eigen/SparseCore> (directly, via
+// Pre-include standard headers pulled in by <Eigen/Sparse> (via SparseCore,
 // BlockSparseMatrix.h, and under EIGEN_USE_THREADS via <Eigen/ThreadPool> and
 // ThreadLocal.h) so they are not first parsed under the macro guards below.
 #include <iterator>
@@ -40,7 +40,7 @@
 #include <Eigen/Cholesky>
 #include <Eigen/LU>
 
-// Guard Eigen/SparseCore against common Windows SDK macros (<rpcndr.h> defines `small` as `char`,
+// Guard Eigen/Sparse against common Windows SDK macros (<rpcndr.h> defines `small` as `char`,
 // and <windef.h> defines `near` and `far`) without leaking them into test files or third-party headers.
 #ifndef small
 #define small char
@@ -55,7 +55,7 @@
 #define EIGEN_TEST_UNDEF_FAR
 #endif
 
-#include <Eigen/SparseCore>
+#include <Eigen/Sparse>
 
 #ifdef EIGEN_TEST_UNDEF_SMALL
 #undef small
@@ -69,8 +69,6 @@
 #undef far
 #undef EIGEN_TEST_UNDEF_FAR
 #endif
-
-#include <Eigen/Sparse>
 
 enum { ForceNonZeroDiag = 1, MakeLowerTriangular = 2, MakeUpperTriangular = 4, ForceRealDiag = 8 };
 

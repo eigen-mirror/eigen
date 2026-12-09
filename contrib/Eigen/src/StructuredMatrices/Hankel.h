@@ -275,9 +275,10 @@ class Hankel : public EigenBase<Hankel<Scalar_, Rows_, Cols_>> {
   void addProduct(Dest& dst, const Rhs& rhs, const ProductScalar& alpha) const {
     const Index m = rows(), n = cols();
     EIGEN_INTERNAL_ASSERT_PRODUCT_SHAPE_MSG(*this, rhs, "invalid product: dimensions do not match");
-    const bool small = m == 1 || n == 1 ||
-                       (m <= internal::structured_direct_threshold() && n <= internal::structured_direct_threshold());
-    if (small) {
+    const bool useDirect =
+        m == 1 || n == 1 ||
+        (m <= internal::structured_direct_threshold() && n <= internal::structured_direct_threshold());
+    if (useDirect) {
       directProduct(dst, rhs, alpha);
       return;
     }
