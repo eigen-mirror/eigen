@@ -304,7 +304,7 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void trmv_correct_unit_diagonal(const Lhs&
   EIGEN_IF_CONSTEXPR ((Mode & UnitDiag) == UnitDiag) {
     if (!numext::is_exactly_one(lhs_alpha)) {
       Index diagSize = (std::min)(lhs.rows(), lhs.cols());
-      dest.matrix().head(diagSize) -= (alpha * (lhs_alpha - LhsScalar(1))) * rhs.head(diagSize);
+      dest.matrix().col(0).head(diagSize) -= (alpha * (lhs_alpha - LhsScalar(1))) * rhs.head(diagSize);
     }
   }
 }
@@ -332,11 +332,13 @@ struct trmv_selector<Mode, ColMajor> {
 
     // FIXME find a way to allow an inner stride on the result if packet_traits<Scalar>::size==1
     // On the other hand, it is good for the cache to pack the vector anyways...
-    constexpr bool EvalToDestAtCompileTime = Dest::InnerStrideAtCompileTime == 1;
+    using ActualDest = std::conditional_t<Dest::IsVectorAtCompileTime, Dest, typename Dest::ColXpr>;
+    constexpr bool EvalToDestAtCompileTime = ActualDest::InnerStrideAtCompileTime == 1;
     constexpr bool ComplexByReal = (NumTraits<LhsScalar>::IsComplex) && (!NumTraits<RhsScalar>::IsComplex);
-    constexpr bool MightCannotUseDest = (Dest::InnerStrideAtCompileTime != 1) || ComplexByReal;
+    constexpr bool MightCannotUseDest = !EvalToDestAtCompileTime || ComplexByReal;
 
-    gemv_static_vector_if<ResScalar, Dest::SizeAtCompileTime, Dest::MaxSizeAtCompileTime, MightCannotUseDest>
+    gemv_static_vector_if<ResScalar, ActualDest::SizeAtCompileTime, ActualDest::MaxSizeAtCompileTime,
+                          MightCannotUseDest>
         static_dest;
 
     gemv_destination_policy<RhsScalar, ResScalar, EvalToDestAtCompileTime, ComplexByReal> destPolicy(actualAlpha);
@@ -413,7 +415,7 @@ struct trmv_selector<Mode, RowMajor> {
                                                                                               actualLhs.outerStride(),
                                                                                               actualRhsPtr, 1,
                                                                                               dest.data(),
-                                                                                              dest.innerStride(),
+                                                                                              dest.col(0).innerStride(),
                                                                                               actualAlpha);
 
     trmv_correct_unit_diagonal<Mode>(lhs, rhs, dest, alpha, lhs_alpha);

@@ -154,6 +154,31 @@ void trmv_real_times_complex_fixed_size_all_modes() {
   trmv_real_times_complex_fixed_size<Size, UnitUpper>();
 }
 
+template <int Order, int LowerMode, int UpperMode>
+void trmv_runtime_block_destination(double scale) {
+  // A mapped 129-by-129 matrix exceeds the default stack limit, but one column fits.
+  constexpr int n = 129;
+  const Matrix<double, Dynamic, Dynamic, Order> mat = MatrixXd::Random(n, n);
+  const VectorXd vec = VectorXd::Random(n);
+  VectorXd buffer = VectorXd::Ones(n * n);
+  Map<Matrix<double, n, n, RowMajor>> rows(buffer.data());
+  const auto lower = (scale * mat).template triangularView<LowerMode>();
+  const VectorXd expectedCol = VectorXd::Ones(n) + lower.toDenseMatrix() * vec;
+  rows.block(0, 1, n, 1).noalias() += lower * vec;
+  VERIFY_IS_APPROX(rows.col(1), expectedCol);
+  VERIFY((rows.col(0).array() == 1).all());
+  VERIFY((rows.rightCols(n - 2).array() == 1).all());
+
+  buffer.setOnes();
+  Map<Matrix<double, n, n, ColMajor>> cols(buffer.data());
+  const auto upper = (scale * mat).template triangularView<UpperMode>();
+  const RowVectorXd expectedRow = RowVectorXd::Ones(n) + vec.transpose() * upper.toDenseMatrix();
+  cols.block(1, 0, 1, n).noalias() += vec.transpose() * upper;
+  VERIFY_IS_APPROX(cols.row(1), expectedRow);
+  VERIFY((cols.row(0).array() == 1).all());
+  VERIFY((cols.bottomRows(n - 2).array() == 1).all());
+}
+
 EIGEN_DECLARE_TEST(product_trmv) {
   int s = 0;
   for (int i = 0; i < g_repeat; i++) {
@@ -175,6 +200,10 @@ EIGEN_DECLARE_TEST(product_trmv) {
     CALL_SUBTEST_8(trmv_real_times_complex_fixed_size_all_modes<4>());
     CALL_SUBTEST_8(trmv_real_times_complex_fixed_size_all_modes<5>());
   }
+  CALL_SUBTEST_7((trmv_runtime_block_destination<ColMajor, Lower, Upper>(1.0)));
+  CALL_SUBTEST_7((trmv_runtime_block_destination<RowMajor, Lower, Upper>(1.0)));
+  CALL_SUBTEST_7((trmv_runtime_block_destination<ColMajor, UnitLower, UnitUpper>(2.0)));
+  CALL_SUBTEST_7((trmv_runtime_block_destination<RowMajor, UnitLower, UnitUpper>(2.0)));
   CALL_SUBTEST_7(trmv_negative_stride_destination_all<float>());
   CALL_SUBTEST_7(trmv_negative_stride_destination_all<double>());
   CALL_SUBTEST_7(trmv_negative_stride_destination_all<std::complex<float>>());
