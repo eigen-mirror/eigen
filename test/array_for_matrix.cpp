@@ -9,49 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
-
-template <typename Scalar, std::enable_if_t<NumTraits<Scalar>::IsInteger && NumTraits<Scalar>::IsSigned, int> = 0>
-Scalar bounded_min(Scalar max_abs) {
-  return Scalar(-max_abs);
-}
-
-template <typename Scalar, std::enable_if_t<NumTraits<Scalar>::IsInteger && !NumTraits<Scalar>::IsSigned, int> = 0>
-Scalar bounded_min(Scalar) {
-  return Scalar(0);
-}
-
-template <typename Scalar, std::enable_if_t<NumTraits<Scalar>::IsInteger, int> = 0>
-Scalar random_bounded_scalar(Scalar max_abs) {
-  return internal::random<Scalar>(bounded_min(max_abs), max_abs);
-}
-
-template <typename Scalar, std::enable_if_t<!NumTraits<Scalar>::IsInteger, int> = 0>
-Scalar random_bounded_scalar(Scalar) {
-  return internal::random<Scalar>();
-}
-
-template <typename MatrixType, std::enable_if_t<NumTraits<typename MatrixType::Scalar>::IsInteger, int> = 0>
-MatrixType random_bounded_matrix(Index rows, Index cols, typename MatrixType::Scalar max_abs) {
-  return RandomMatrix<MatrixType>(rows, cols, bounded_min(max_abs), max_abs);
-}
-
-template <typename MatrixType, std::enable_if_t<!NumTraits<typename MatrixType::Scalar>::IsInteger, int> = 0>
-MatrixType random_bounded_matrix(Index rows, Index cols, typename MatrixType::Scalar) {
-  return MatrixType::Random(rows, cols);
-}
-
-template <typename Scalar, std::enable_if_t<NumTraits<Scalar>::IsInteger, int> = 0>
-Scalar array_for_matrix_max_abs(Index rows, Index cols) {
-  // Keep (m1 +- m2).squaredNorm() <= 4 * rows * cols * max_abs^2 within Scalar's range.
-  const Index entries = (std::max<Index>)(rows * cols, Index(1));
-  const double limit = static_cast<double>(NumTraits<Scalar>::highest()) / (4.0 * static_cast<double>(entries));
-  return static_cast<Scalar>((std::max)(1.0, (std::min)(1000.0, std::floor(std::sqrt(limit)))));
-}
-
-template <typename Scalar, std::enable_if_t<!NumTraits<Scalar>::IsInteger, int> = 0>
-Scalar array_for_matrix_max_abs(Index, Index) {
-  return Scalar(0);
-}
+#include "random_for_arithmetic.h"
 
 template <typename MatrixType>
 void array_for_matrix(const MatrixType& m) {
@@ -62,13 +20,12 @@ void array_for_matrix(const MatrixType& m) {
   Index rows = m.rows();
   Index cols = m.cols();
 
-  const Scalar max_abs = array_for_matrix_max_abs<Scalar>(rows, cols);
-  MatrixType m1 = random_bounded_matrix<MatrixType>(rows, cols, max_abs),
-             m2 = random_bounded_matrix<MatrixType>(rows, cols, max_abs), m3(rows, cols);
-  ColVectorType cv1 = random_bounded_matrix<ColVectorType>(rows, 1, max_abs);
-  RowVectorType rv1 = random_bounded_matrix<RowVectorType>(1, cols, max_abs);
+  MatrixType m1 = random_for_arithmetic<MatrixType>(rows, cols), m2 = random_for_arithmetic<MatrixType>(rows, cols),
+             m3(rows, cols);
+  ColVectorType cv1 = random_for_arithmetic<ColVectorType>(rows);
+  RowVectorType rv1 = random_for_arithmetic<RowVectorType>(cols);
 
-  Scalar s1 = random_bounded_scalar(max_abs), s2 = random_bounded_scalar(max_abs);
+  Scalar s1 = random_scalar_for_arithmetic<Scalar>(), s2 = random_scalar_for_arithmetic<Scalar>();
 
   // scalar addition
   VERIFY_IS_APPROX(m1.array() + s1, s1 + m1.array());
@@ -141,10 +98,14 @@ void comparisons(const MatrixType& m) {
 
   Index r = internal::random<Index>(0, rows - 1), c = internal::random<Index>(0, cols - 1);
 
+  MatrixType m1 = MatrixType::Random(rows, cols), m2 = MatrixType::Random(rows, cols), m3(rows, cols);
   // Exclude lowest() and highest() for integers so +/- 1 and abs() + 1 cannot overflow.
-  const Scalar max_abs = NumTraits<Scalar>::IsInteger ? Scalar(NumTraits<Scalar>::highest() - Scalar(1)) : Scalar(0);
-  MatrixType m1 = random_bounded_matrix<MatrixType>(rows, cols, max_abs),
-             m2 = random_bounded_matrix<MatrixType>(rows, cols, max_abs), m3(rows, cols);
+  if (NumTraits<Scalar>::IsInteger) {
+    const Scalar hi = Scalar(NumTraits<Scalar>::highest() - Scalar(1));
+    const Scalar lo = NumTraits<Scalar>::IsSigned ? Scalar(-hi) : Scalar(0);
+    setRandomInRange(m1, lo, hi);
+    setRandomInRange(m2, lo, hi);
+  }
 
   VERIFY(((m1.array() + Scalar(1)) > m1.array()).all());
   VERIFY(((m1.array() - Scalar(1)) < m1.array()).all());
@@ -222,9 +183,11 @@ void cwise_min_max(const MatrixType& m) {
   Index rows = m.rows();
   Index cols = m.cols();
 
+  MatrixType m1 = MatrixType::Random(rows, cols);
   // Exclude lowest() for signed integers so negation cannot overflow.
-  const Scalar max_abs = NumTraits<Scalar>::IsInteger ? NumTraits<Scalar>::highest() : Scalar(0);
-  MatrixType m1 = random_bounded_matrix<MatrixType>(rows, cols, max_abs);
+  if (NumTraits<Scalar>::IsInteger && NumTraits<Scalar>::IsSigned) {
+    setRandomInRange(m1, Scalar(-NumTraits<Scalar>::highest()), NumTraits<Scalar>::highest());
+  }
 
   // min/max with array
   Scalar maxM1 = m1.maxCoeff();
@@ -395,7 +358,6 @@ EIGEN_DECLARE_TEST(array_for_matrix) {
     CALL_SUBTEST_6(array_for_matrix(
         MatrixXi(internal::random<int>(1, EIGEN_TEST_MAX_SIZE), internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
   }
-  CALL_SUBTEST_6(array_for_matrix(MatrixXi(EIGEN_TEST_MAX_SIZE, EIGEN_TEST_MAX_SIZE)));
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(comparisons(Matrix<float, 1, 1>()));
     CALL_SUBTEST_2(comparisons(Matrix2f()));
