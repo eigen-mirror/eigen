@@ -141,6 +141,9 @@ BENCHMARK(BM_PartialPivLU_Compute<float>)->Arg(8)->Arg(32)->Arg(64)->Arg(128)->A
 BENCHMARK(BM_PartialPivLU_Compute<double>)->Arg(8)->Arg(32)->Arg(64)->Arg(128)->Arg(256)->Arg(512)->Arg(1024)->Name("PartialPivLU_Compute_double");
 BENCHMARK(BM_PartialPivLU_Solve<float>)->ArgsProduct({{8, 32, 128, 512, 1024}, {1, 16, 64}})->Name("PartialPivLU_Solve_float");
 BENCHMARK(BM_PartialPivLU_Solve<double>)->ArgsProduct({{8, 32, 128, 512, 1024}, {1, 16, 64}})->Name("PartialPivLU_Solve_double");
+// One right-hand side, with operands beyond the last-level cache.
+BENCHMARK(BM_PartialPivLU_Solve<float>)->ArgsProduct({{2048, 4096}, {1}})->Name("PartialPivLU_Solve_float");
+BENCHMARK(BM_PartialPivLU_Solve<double>)->ArgsProduct({{2048, 4096}, {1}})->Name("PartialPivLU_Solve_double");
 BENCHMARK(BM_PartialPivLU_SolveFixed<float, 4>)->Name("PartialPivLU_SolveFixed_float/4");
 BENCHMARK(BM_PartialPivLU_SolveFixed<double, 2>)->Name("PartialPivLU_SolveFixed_double/2");
 BENCHMARK(BM_PartialPivLU_SolveFixed<double, 3>)->Name("PartialPivLU_SolveFixed_double/3");

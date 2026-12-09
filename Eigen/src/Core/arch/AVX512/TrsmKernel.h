@@ -1104,6 +1104,46 @@ void triSolve(Scalar* A_arr, Scalar* B_arr, int64_t M, int64_t numRHS, int64_t L
   EIGEN_IF_CONSTEXPR (!isBRowMajor) handmade_aligned_free(B_temp);
 }
 
+// has_safe_reciprocal of the 8 coefficients gathered from diagonal[offsets[i]], i in live; the other lanes read 1.
+EIGEN_STRONG_INLINE bool avx512_safe_reciprocals(const double* diagonal, __m512i offsets, __mmask8 live) {
+  const double smallest = (std::numeric_limits<double>::min)();
+  const Packet8d norm = pabs(_mm512_mask_i64gather_pd(pset1<Packet8d>(1.0), live, offsets, diagonal, 8));
+  const __mmask8 ge = _mm512_cmp_pd_mask(norm, pset1<Packet8d>(smallest), _CMP_GE_OQ);
+  return _mm512_mask_cmp_pd_mask(ge, norm, pset1<Packet8d>(1.0 / smallest), _CMP_LE_OQ) == 0xFF;
+}
+
+EIGEN_STRONG_INLINE bool avx512_safe_reciprocals(const float* diagonal, __m512i offsets, __mmask8 live) {
+  const float smallest = (std::numeric_limits<float>::min)();
+  const Packet8f norm = pabs(_mm512_mask_i64gather_ps(pset1<Packet8f>(1.0f), live, offsets, diagonal, 4));
+  const __m256 ok = _mm256_and_ps(_mm256_cmp_ps(norm, pset1<Packet8f>(smallest), _CMP_GE_OQ),
+                                  _mm256_cmp_ps(norm, pset1<Packet8f>(1.0f / smallest), _CMP_LE_OQ));
+  return _mm256_movemask_ps(ok) == 0xFF;
+}
+
+// True when every diagonal coefficient diagonal[k * step], k < size, has a safe reciprocal.
+template <typename Scalar, typename Index>
+EIGEN_STRONG_INLINE bool avx512_diagonal_has_safe_reciprocals(const Scalar* diagonal, Index size, Index step) {
+  const long long s = step;
+  const __m512i offsets = _mm512_set_epi64(7 * s, 6 * s, 5 * s, 4 * s, 3 * s, 2 * s, s, 0);
+  bool safe = true;
+  for (Index k = 0; k < size; k += 8) {
+    const Index count = (numext::mini)(size - k, Index(8));
+    safe &= avx512_safe_reciprocals(diagonal + k * step, offsets, __mmask8((1u << count) - 1));
+  }
+  return safe;
+}
+
+// True when a specialization below must delegate to the generic kernel, which divides by diagonal coefficients that
+// lack a safe reciprocal and allocates no memory.
+template <int Mode, typename Scalar, typename Index>
+EIGEN_ALWAYS_INLINE bool avx512_trsm_use_generic_kernel(const Scalar* tri, Index size, Index triStride) {
+  bool generic = (Mode & UnitDiag) == 0 && !avx512_diagonal_has_safe_reciprocals(tri, size, triStride + 1);
+#ifdef EIGEN_RUNTIME_NO_MALLOC
+  generic = generic || !is_malloc_allowed();
+#endif
+  return generic;
+}
+
 // Template specializations of trsmKernelL/R for float/double and inner strides of 1.
 #if (EIGEN_USE_AVX512_TRSM_R_KERNELS)
 template <typename Scalar, typename Index, int Mode, bool Conjugate, int TriStorageOrder, int OtherInnerStride,
@@ -1126,14 +1166,11 @@ template <typename Index, int Mode, int TriStorageOrder>
 EIGEN_DONT_INLINE void trsmKernelR<float, Index, Mode, false, TriStorageOrder, 1, true>::kernel(
     Index size, Index otherSize, const float* _tri, Index triStride, float* _other, Index otherIncr,
     Index otherStride) {
-  EIGEN_UNUSED_VARIABLE(otherIncr);
-#ifdef EIGEN_RUNTIME_NO_MALLOC
-  if (!is_malloc_allowed()) {
+  if (avx512_trsm_use_generic_kernel<Mode>(_tri, size, triStride)) {
     trsmKernelR<float, Index, Mode, false, TriStorageOrder, 1, /*Specialized=*/false>::kernel(
         size, otherSize, _tri, triStride, _other, otherIncr, otherStride);
     return;
   }
-#endif
   triSolve<float, TriStorageOrder != RowMajor, true, (Mode & Lower) != Lower, (Mode & UnitDiag) != 0>(
       const_cast<float*>(_tri), _other, size, otherSize, triStride, otherStride);
 }
@@ -1142,14 +1179,11 @@ template <typename Index, int Mode, int TriStorageOrder>
 EIGEN_DONT_INLINE void trsmKernelR<double, Index, Mode, false, TriStorageOrder, 1, true>::kernel(
     Index size, Index otherSize, const double* _tri, Index triStride, double* _other, Index otherIncr,
     Index otherStride) {
-  EIGEN_UNUSED_VARIABLE(otherIncr);
-#ifdef EIGEN_RUNTIME_NO_MALLOC
-  if (!is_malloc_allowed()) {
+  if (avx512_trsm_use_generic_kernel<Mode>(_tri, size, triStride)) {
     trsmKernelR<double, Index, Mode, false, TriStorageOrder, 1, /*Specialized=*/false>::kernel(
         size, otherSize, _tri, triStride, _other, otherIncr, otherStride);
     return;
   }
-#endif
   triSolve<double, TriStorageOrder != RowMajor, true, (Mode & Lower) != Lower, (Mode & UnitDiag) != 0>(
       const_cast<double*>(_tri), _other, size, otherSize, triStride, otherStride);
 }
@@ -1177,9 +1211,7 @@ template <typename Index, int Mode, int TriStorageOrder>
 EIGEN_DONT_INLINE void trsmKernelL<float, Index, Mode, false, TriStorageOrder, 1, true>::kernel(
     Index size, Index otherSize, const float* _tri, Index triStride, float* _other, Index otherIncr,
     Index otherStride) {
-  EIGEN_UNUSED_VARIABLE(otherIncr);
-#ifdef EIGEN_RUNTIME_NO_MALLOC
-  if (!is_malloc_allowed()) {
+  if (avx512_trsm_use_generic_kernel<Mode>(_tri, size, triStride)) {
     // The unspecialized kernel takes an upper-triangular panel by its bottom-right element and
     // indexes it backwards, while triangular_solve_matrix() hands these specializations the
     // panel's top-left element. Move the origin before delegating.
@@ -1188,7 +1220,6 @@ EIGEN_DONT_INLINE void trsmKernelL<float, Index, Mode, false, TriStorageOrder, 1
         size, otherSize, _tri + shift + shift * triStride, triStride, _other + shift, otherIncr, otherStride);
     return;
   }
-#endif
   triSolve<float, TriStorageOrder == RowMajor, false, (Mode & Lower) == Lower, (Mode & UnitDiag) != 0>(
       const_cast<float*>(_tri), _other, size, otherSize, triStride, otherStride);
 }
@@ -1197,9 +1228,7 @@ template <typename Index, int Mode, int TriStorageOrder>
 EIGEN_DONT_INLINE void trsmKernelL<double, Index, Mode, false, TriStorageOrder, 1, true>::kernel(
     Index size, Index otherSize, const double* _tri, Index triStride, double* _other, Index otherIncr,
     Index otherStride) {
-  EIGEN_UNUSED_VARIABLE(otherIncr);
-#ifdef EIGEN_RUNTIME_NO_MALLOC
-  if (!is_malloc_allowed()) {
+  if (avx512_trsm_use_generic_kernel<Mode>(_tri, size, triStride)) {
     // The unspecialized kernel takes an upper-triangular panel by its bottom-right element and
     // indexes it backwards, while triangular_solve_matrix() hands these specializations the
     // panel's top-left element. Move the origin before delegating.
@@ -1208,7 +1237,6 @@ EIGEN_DONT_INLINE void trsmKernelL<double, Index, Mode, false, TriStorageOrder, 
         size, otherSize, _tri + shift + shift * triStride, triStride, _other + shift, otherIncr, otherStride);
     return;
   }
-#endif
   triSolve<double, TriStorageOrder == RowMajor, false, (Mode & Lower) == Lower, (Mode & UnitDiag) != 0>(
       const_cast<double*>(_tri), _other, size, otherSize, triStride, otherStride);
 }

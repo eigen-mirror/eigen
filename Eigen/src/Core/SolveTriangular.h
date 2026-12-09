@@ -20,7 +20,10 @@ namespace internal {
 
 // Forward declarations:
 // The following two routines are implemented in the products/TriangularSolver*.h files
-template <typename LhsScalar, typename RhsScalar, typename Index, int Side, int Mode, bool Conjugate, int StorageOrder>
+// SafeDiagonal promises that every diagonal coefficient has a safe reciprocal (see has_safe_reciprocal); the vector
+// kernels then multiply by the reciprocals without checking them.
+template <typename LhsScalar, typename RhsScalar, typename Index, int Side, int Mode, bool Conjugate, int StorageOrder,
+          bool SafeDiagonal = false>
 struct triangular_solve_vector;
 
 template <typename Scalar, typename Index, int Side, int Mode, bool Conjugate, int TriStorageOrder,
@@ -46,11 +49,11 @@ template <typename Lhs, typename Rhs,
           int Side,  // can be OnTheLeft/OnTheRight
           int Mode,  // can be Upper/Lower | UnitDiag
           int Unrolling = trsolve_traits<Lhs, Rhs, Side>::Unrolling,
-          int RhsVectors = trsolve_traits<Lhs, Rhs, Side>::RhsVectors>
+          int RhsVectors = trsolve_traits<Lhs, Rhs, Side>::RhsVectors, bool SafeDiagonal = false>
 struct triangular_solver_selector;
 
-template <typename Lhs, typename Rhs, int Side, int Mode>
-struct triangular_solver_selector<Lhs, Rhs, Side, Mode, NoUnrolling, 1> {
+template <typename Lhs, typename Rhs, int Side, int Mode, bool SafeDiagonal>
+struct triangular_solver_selector<Lhs, Rhs, Side, Mode, NoUnrolling, 1, SafeDiagonal> {
   using LhsScalar = typename Lhs::Scalar;
   using RhsScalar = typename Rhs::Scalar;
   using LhsProductTraits = blas_traits<Lhs>;
@@ -69,28 +72,45 @@ struct triangular_solver_selector<Lhs, Rhs, Side, Mode, NoUnrolling, 1> {
     if (!useRhsDirectly) MappedRhs(actualRhs, rhs.size()) = rhs;
 
     triangular_solve_vector<LhsScalar, RhsScalar, Index, Side, Mode, LhsProductTraits::NeedToConjugate,
-                            (int(ActualLhsTypeCleaned::Flags) & RowMajorBit) ? RowMajor
-                                                                             : ColMajor>::run(actualLhs.cols(),
-                                                                                              actualLhs.data(),
-                                                                                              actualLhs.outerStride(),
-                                                                                              actualRhs);
+                            (int(ActualLhsTypeCleaned::Flags) & RowMajorBit) ? RowMajor : ColMajor,
+                            SafeDiagonal>::run(actualLhs.cols(), actualLhs.data(), actualLhs.outerStride(), actualRhs);
 
     if (!useRhsDirectly) rhs = MappedRhs(actualRhs, rhs.size());
   }
 };
 
 // the rhs is a matrix
-template <typename Lhs, typename Rhs, int Side, int Mode>
-struct triangular_solver_selector<Lhs, Rhs, Side, Mode, NoUnrolling, Dynamic> {
+template <typename Lhs, typename Rhs, int Side, int Mode, bool SafeDiagonal>
+struct triangular_solver_selector<Lhs, Rhs, Side, Mode, NoUnrolling, Dynamic, SafeDiagonal> {
   using Scalar = typename Rhs::Scalar;
   using LhsProductTraits = blas_traits<Lhs>;
   using ActualLhsType = typename LhsProductTraits::DirectLinearAccessType;
 
-  static EIGEN_DEVICE_FUNC void run(const Lhs& lhs, Rhs& rhs) {
-    add_const_on_value_type_t<ActualLhsType> actualLhs = LhsProductTraits::extract(lhs);
+  // Only a Dynamic other dimension can be 1 at run time; a fixed 1 selects the vector solver. Instantiating the block
+  // for a dimension fixed at 0 would not compile: a Block keeps that dimension 0 whatever its block size.
+  static constexpr bool OtherSizeIsDynamic =
+      int(Side == OnTheLeft ? Rhs::ColsAtCompileTime : Rhs::RowsAtCompileTime) == Dynamic;
 
+  static EIGEN_DEVICE_FUNC void run_one_column(const Lhs&, Rhs&, false_type) {}
+
+  static EIGEN_DEVICE_FUNC void run_one_column(const Lhs& lhs, Rhs& rhs, true_type) {
+    using RhsVector = Block<Rhs, Side == OnTheLeft ? int(Rhs::RowsAtCompileTime) : 1,
+                            Side == OnTheLeft ? 1 : int(Rhs::ColsAtCompileTime)>;
+    RhsVector rhsVector(rhs, 0);
+    triangular_solver_selector<Lhs, RhsVector, Side, Mode, NoUnrolling, 1, SafeDiagonal>::run(lhs, rhsVector);
+  }
+
+  static EIGEN_DEVICE_FUNC void run(const Lhs& lhs, Rhs& rhs) {
     const Index size = lhs.rows();
     const Index othersize = Side == OnTheLeft ? rhs.cols() : rhs.rows();
+
+    // Ahead of extracting lhs, which evaluates a lazy triangle that the vector solver would evaluate again.
+    if (OtherSizeIsDynamic && othersize == 1) {
+      run_one_column(lhs, rhs, bool_constant<OtherSizeIsDynamic>());
+      return;
+    }
+
+    add_const_on_value_type_t<ActualLhsType> actualLhs = LhsProductTraits::extract(lhs);
 
     using BlockingType = internal::gemm_blocking_space<(Rhs::Flags & RowMajorBit) ? RowMajor : ColMajor, Scalar, Scalar,
                                                        Rhs::MaxRowsAtCompileTime, Rhs::MaxColsAtCompileTime,
@@ -145,15 +165,15 @@ struct triangular_solver_unroller<Lhs, Rhs, Mode, LoopIndex, Size, true> {
   static EIGEN_DEVICE_FUNC void run(const Lhs&, Rhs&) {}
 };
 
-template <typename Lhs, typename Rhs, int Mode>
-struct triangular_solver_selector<Lhs, Rhs, OnTheLeft, Mode, CompleteUnrolling, 1> {
+template <typename Lhs, typename Rhs, int Mode, bool SafeDiagonal>
+struct triangular_solver_selector<Lhs, Rhs, OnTheLeft, Mode, CompleteUnrolling, 1, SafeDiagonal> {
   static EIGEN_DEVICE_FUNC void run(const Lhs& lhs, Rhs& rhs) {
     triangular_solver_unroller<Lhs, Rhs, Mode, 0, Rhs::SizeAtCompileTime>::run(lhs, rhs);
   }
 };
 
-template <typename Lhs, typename Rhs, int Mode>
-struct triangular_solver_selector<Lhs, Rhs, OnTheRight, Mode, CompleteUnrolling, 1> {
+template <typename Lhs, typename Rhs, int Mode, bool SafeDiagonal>
+struct triangular_solver_selector<Lhs, Rhs, OnTheRight, Mode, CompleteUnrolling, 1, SafeDiagonal> {
   static EIGEN_DEVICE_FUNC void run(const Lhs& lhs, Rhs& rhs) {
     Transpose<const Lhs> trLhs(lhs);
     Transpose<Rhs> trRhs(rhs);
@@ -189,31 +209,33 @@ struct triangular_solve_lhs_source<false> {
  ***************************************************************************/
 
 #ifndef EIGEN_PARSED_BY_DOXYGEN
-template <typename MatrixType, unsigned int Mode>
-template <int Side, typename OtherDerived>
-EIGEN_DEVICE_FUNC void TriangularViewImpl<MatrixType, Mode, Dense>::solveInPlace(
-    const MatrixBase<OtherDerived>& _other) const {
+namespace internal {
+
+// TriangularView::solveInPlace. SafeDiagonal = true skips the reciprocal checks of the vector kernels; see
+// triangular_solve_vector.
+template <int Side, bool SafeDiagonal, typename MatrixType, unsigned int Mode, typename OtherDerived>
+EIGEN_DEVICE_FUNC void triangular_solve_in_place(const TriangularView<MatrixType, Mode>& tri,
+                                                 const MatrixBase<OtherDerived>& _other) {
   OtherDerived& other = _other.const_cast_derived();
-  EIGEN_INTERNAL_ASSERT_SQUARE(derived());
+  EIGEN_INTERNAL_ASSERT_SQUARE(tri);
   // TODO(C++17): use if constexpr (Side == OnTheLeft) with PRODUCT_SHAPE/SAME_COLS checks directly.
-  EIGEN_INTERNAL_CHECK_SHAPE(
-      (Side == OnTheLeft ? derived().cols() == other.rows() : derived().cols() == other.cols()),
-      YOU_MIXED_MATRICES_OF_DIFFERENT_SIZES,
-      std::conditional_t<Side == OnTheLeft, internal::product_dimensions<MatrixType, OtherDerived>,
-                         internal::matching_cols<MatrixType, OtherDerived>>);
+  EIGEN_INTERNAL_CHECK_SHAPE((Side == OnTheLeft ? tri.cols() == other.rows() : tri.cols() == other.cols()),
+                             YOU_MIXED_MATRICES_OF_DIFFERENT_SIZES,
+                             std::conditional_t<Side == OnTheLeft, product_dimensions<MatrixType, OtherDerived>,
+                                                matching_cols<MatrixType, OtherDerived>>);
   eigen_assert((!(int(Mode) & int(ZeroDiag))) && bool(int(Mode) & (int(Upper) | int(Lower))));
   // If solving for a 0x0 matrix, nothing to do, simply return.
-  if (derived().cols() == 0) return;
+  if (tri.cols() == 0) return;
 
   enum {
-    OtherFlags = internal::traits<OtherDerived>::Flags,
+    OtherFlags = traits<OtherDerived>::Flags,
     IsRowMajorVector =
         (OtherFlags & RowMajorBit) && OtherDerived::IsVectorAtCompileTime && OtherDerived::SizeAtCompileTime != 1,
     copy = IsRowMajorVector || ((OtherFlags & DirectAccessBit) == 0)
   };
   using OtherPlainObject =
-      std::conditional_t<IsRowMajorVector, typename internal::plain_matrix_type_column_major<OtherDerived>::type,
-                         typename internal::plain_matrix_type<OtherDerived>::type>;
+      std::conditional_t<IsRowMajorVector, typename plain_matrix_type_column_major<OtherDerived>::type,
+                         typename plain_matrix_type<OtherDerived>::type>;
   using OtherCopy = std::conditional_t<copy, OtherPlainObject, OtherDerived&>;
   OtherCopy otherCopy(other);
   using OtherCopyCleaned = std::remove_reference_t<OtherCopy>;
@@ -222,16 +244,25 @@ EIGEN_DEVICE_FUNC void TriangularViewImpl<MatrixType, Mode, Dense>::solveInPlace
   // scale with that factor, so a scaled matrix is evaluated rather than its factor applied to the solution.
   // Only the triangle is evaluated: the other coefficients, and an implicit unit diagonal, need not be readable.
   // The unrolled solver reads the scaled coefficients itself and needs no evaluated copy.
-  constexpr bool EvalLhs =
-      internal::blas_traits<MatrixType>::HasScalarFactor &&
-      int(internal::trsolve_traits<MatrixType, OtherCopyCleaned, Side>::Unrolling) != int(CompleteUnrolling);
+  constexpr bool EvalLhs = blas_traits<MatrixType>::HasScalarFactor &&
+                           int(trsolve_traits<MatrixType, OtherCopyCleaned, Side>::Unrolling) != int(CompleteUnrolling);
   using Lhs = std::conditional_t<EvalLhs, typename MatrixType::PlainObject, MatrixType>;
-  std::conditional_t<EvalLhs, const Lhs, const MatrixType&> lhs(
-      internal::triangular_solve_lhs_source<EvalLhs>::run(derived()));
+  std::conditional_t<EvalLhs, const Lhs, const MatrixType&> lhs(triangular_solve_lhs_source<EvalLhs>::run(tri));
 
-  internal::triangular_solver_selector<Lhs, OtherCopyCleaned, Side, Mode>::run(lhs, otherCopy);
+  using Traits = trsolve_traits<Lhs, OtherCopyCleaned, Side>;
+  triangular_solver_selector<Lhs, OtherCopyCleaned, Side, Mode, Traits::Unrolling, Traits::RhsVectors,
+                             SafeDiagonal>::run(lhs, otherCopy);
 
   if (copy) other = otherCopy;
+}
+
+}  // namespace internal
+
+template <typename MatrixType, unsigned int Mode>
+template <int Side, typename OtherDerived>
+EIGEN_DEVICE_FUNC void TriangularViewImpl<MatrixType, Mode, Dense>::solveInPlace(
+    const MatrixBase<OtherDerived>& other) const {
+  internal::triangular_solve_in_place<Side, false>(derived(), other);
 }
 
 template <typename Derived, unsigned int Mode>

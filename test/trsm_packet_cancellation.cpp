@@ -28,7 +28,8 @@ void trsm_packet_cancellation() {
       a(offset + 3, offset) = -half_max;
       a(offset + 3, offset + 1) = half_max;
       a.template triangularView<StrictlyUpper>().setConstant(NumTraits<Scalar>::quiet_NaN());
-      const Index widths[] = {packet, 2 * packet, 2 * packet + 1, 4 * packet + 3};
+      // One column takes the vector solver, as the vectors below do.
+      const Index widths[] = {1, packet, 2 * packet, 2 * packet + 1, 4 * packet + 3};
       for (Index nrhs : widths) {
         Operand b = Operand::Ones(n, nrhs), x(n, nrhs);
         b.row(offset + 3).setConstant(large);
@@ -77,6 +78,26 @@ void trsm_packet_cancellation() {
         VERIFY(((right - b.transpose()).cwiseAbs().array() <= unit_tolerance * scale.transpose().array()).all());
         a.diagonal().setOnes();
       }
+      // The vector solver's register panels add the cancelling terms to b one after the other, so they overflow
+      // where a row-major triangle's dot product does not; the panel is then solved again with dot products.
+      Vector<Scalar, Dynamic> b = Vector<Scalar, Dynamic>::Ones(n);
+      b(offset + 3) = large;
+      const Vector<Scalar, Dynamic> reversed = b.reverse();
+      const Triangle upper = a.reverse();
+      Vector<Scalar, Dynamic> x = b;
+      a.template triangularView<Lower>().solveInPlace(x);
+      VERIFY(x.array().isFinite().all());
+      VERIFY(((x - b).cwiseAbs().array() <= Scalar(4) * NumTraits<Scalar>::epsilon() * b.array()).all());
+      x = reversed;
+      upper.template triangularView<Upper>().solveInPlace(x);
+      VERIFY(x.array().isFinite().all());
+      VERIFY(((x - reversed).cwiseAbs().array() <= Scalar(4) * NumTraits<Scalar>::epsilon() * reversed.array()).all());
+      RowVector<Scalar, Dynamic> right = b.transpose();
+      a.transpose().template triangularView<Upper>().template solveInPlace<OnTheRight>(right);
+      VERIFY(right.array().isFinite().all());
+      VERIFY(((right - b.transpose()).cwiseAbs().array() <=
+              Scalar(4) * NumTraits<Scalar>::epsilon() * b.transpose().array())
+                 .all());
     }
   }
   internal::manage_caching_sizes(SetAction, &saved_l1, &saved_l2, &saved_l3, &saved_l3_per_cpu);

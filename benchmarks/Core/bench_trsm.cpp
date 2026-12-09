@@ -65,10 +65,14 @@ static void BM_TRSM_Right(benchmark::State& state) {
 }
 
 // ---------- TRSV benchmarks ----------
-// Only Lower is benchmarked; Upper exercises the same kernel via transposed storage.
 
-BENCHMARK(BM_TRSV<float, Lower>)->Arg(32)->Arg(128)->Arg(512)->Name("TRSV_float_Lower");
-BENCHMARK(BM_TRSV<double, Lower>)->Arg(32)->Arg(128)->Arg(512)->Name("TRSV_double_Lower");
+BENCHMARK(BM_TRSV<float, Lower>)->Arg(8)->Arg(32)->Arg(128)->Arg(512)->Name("TRSV_float_Lower");
+BENCHMARK(BM_TRSV<double, Lower>)->Arg(8)->Arg(32)->Arg(128)->Arg(512)->Name("TRSV_double_Lower");
+BENCHMARK(BM_TRSV<float, Upper>)->Arg(8)->Arg(32)->Arg(128)->Arg(512)->Name("TRSV_float_Upper");
+BENCHMARK(BM_TRSV<double, Upper>)->Arg(8)->Arg(32)->Arg(128)->Arg(512)->Name("TRSV_double_Upper");
+// The sizes of the one-column TRSM cases below, which take the same vector solver.
+BENCHMARK(BM_TRSV<float, Lower>)->Arg(1024)->Arg(2048)->Arg(4096)->Name("TRSV_float_Lower_Large");
+BENCHMARK(BM_TRSV<double, Lower>)->Arg(1024)->Arg(2048)->Arg(4096)->Name("TRSV_double_Lower_Large");
 
 // ---------- TRSM Left benchmarks ----------
 
@@ -79,6 +83,9 @@ BENCHMARK(BM_TRSM_Left<double, Lower>)->ArgsProduct({{64, 256, 512}, {1, 16, 64}
 // with an L2 of 2 MiB or more solve the float ones of size 1024 with the unblocked kernel.
 BENCHMARK(BM_TRSM_Left<float, Lower>)->ArgsProduct({{1024, 2048, 4096}, {1024, 4096}})->Name("TRSM_Left_float_Lower_Large");
 BENCHMARK(BM_TRSM_Left<double, Lower>)->ArgsProduct({{1024, 2048, 4096}, {1024, 4096}})->Name("TRSM_Left_double_Lower_Large");
+// One column at run time: a Matrix right-hand side of the shape of a vector.
+BENCHMARK(BM_TRSM_Left<float, Lower>)->ArgsProduct({{1024, 2048, 4096}, {1}})->Name("TRSM_Left_float_Lower_OneColumn");
+BENCHMARK(BM_TRSM_Left<double, Lower>)->ArgsProduct({{1024, 2048, 4096}, {1}})->Name("TRSM_Left_double_Lower_OneColumn");
 
 // ---------- TRSM Right benchmarks ----------
 
@@ -86,4 +93,6 @@ BENCHMARK(BM_TRSM_Right<float, Lower>)->ArgsProduct({{64, 256, 512}, {1, 16, 64}
 BENCHMARK(BM_TRSM_Right<double, Lower>)->ArgsProduct({{64, 256, 512}, {1, 16, 64}})->Name("TRSM_Right_double_Lower");
 BENCHMARK(BM_TRSM_Right<float, Lower>)->ArgsProduct({{1024, 2048, 4096}, {1024, 4096}})->Name("TRSM_Right_float_Lower_Large");
 BENCHMARK(BM_TRSM_Right<double, Lower>)->ArgsProduct({{1024, 2048, 4096}, {1024, 4096}})->Name("TRSM_Right_double_Lower_Large");
+BENCHMARK(BM_TRSM_Right<float, Lower>)->ArgsProduct({{1024, 2048, 4096}, {1}})->Name("TRSM_Right_float_Lower_OneRow");
+BENCHMARK(BM_TRSM_Right<double, Lower>)->ArgsProduct({{1024, 2048, 4096}, {1}})->Name("TRSM_Right_double_Lower_OneRow");
 // clang-format on

@@ -892,6 +892,14 @@ template <typename T>
 struct numeric_limits_has_nonfinite
     : bool_constant<numeric_limits_has_infinity<T>::value || numeric_limits_has_nan<T>::value> {};
 
+// numeric_limits<T>::is_iec559, or false when a partial specialization omits it.
+template <typename T, typename = void>
+struct numeric_limits_is_iec559 : false_type {};
+
+template <typename T>
+struct numeric_limits_is_iec559<T, void_t<decltype(std::numeric_limits<T>::is_iec559)>>
+    : bool_constant<bool(std::numeric_limits<T>::is_iec559)> {};
+
 template <typename T, std::enable_if_t<!numeric_limits_has_nonfinite<T>::value, int> = 0>
 EIGEN_DEVICE_FUNC bool isfinite_impl(const T&) {
   return true;

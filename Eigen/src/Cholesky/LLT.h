@@ -575,8 +575,11 @@ template <bool Conjugate, typename RhsType, typename DstType>
 void LLT<MatrixType_, UpLo_>::_solve_impl_transposed(const RhsType& rhs, DstType& dst) const {
   dst = rhs;
 
-  matrixL().template conjugateIf<!Conjugate>().solveInPlace(dst);
-  matrixU().template conjugateIf<!Conjugate>().solveInPlace(dst);
+  // sqrt(denorm_min) <= |L(i, i)| <= sqrt(A(i, i)) <= sqrt(max) after a successful compute(), update or downdate, so
+  // the diagonal has safe reciprocals; an update never shrinks |L(i, i)|, since makeGivens(p, q, &r) gives |r| >= |p|.
+  // After a failed factorization, or an update whose L L^* overflows, the solution is meaningless either way.
+  internal::triangular_solve_in_place<OnTheLeft, true>(matrixL().template conjugateIf<!Conjugate>(), dst);
+  internal::triangular_solve_in_place<OnTheLeft, true>(matrixU().template conjugateIf<!Conjugate>(), dst);
 }
 #endif
 

@@ -565,6 +565,302 @@ void trsolve_ignores_scratch_padding() {
 #endif
 }
 
+// Row k of T scaled by a subnormal s (column k for a solve on the right) leaves the solution of T X = B (X T = B)
+// unchanged, but |t_kk| = min / 8, whose reciprocal overflows. The solves are judged by the componentwise backward
+// error max |B - T X| / (|T| |X| + |B|), which the scaling leaves unchanged. Right-hand sides of one column take the
+// vector solver; those of 16 columns take the matrix solver's packet kernels.
+template <typename Scalar, int StorageOrder>
+void trsolve_extreme_diagonal(Index n, const Scalar& phase) {
+  using Real = typename NumTraits<Scalar>::Real;
+  using RealMatrix = Matrix<Real, Dynamic, Dynamic>;
+  using Tri = Matrix<Scalar, Dynamic, Dynamic, StorageOrder>;
+  using Rhs = Matrix<Scalar, Dynamic, Dynamic>;
+  const Real smallest = (std::numeric_limits<Real>::min)();
+  const Real denormMin = (std::numeric_limits<Real>::denorm_min)();
+  const bool gradualUnderflow = subnormalDivisionIsExact<Real>() && underflowProbe<Real>() != Real(0);
+  if (!gradualUnderflow)
+    std::cout << "SKIP: trsolve_extreme_diagonal's small diagonals need gradual underflow and IEEE 754 division by "
+                 "subnormals."
+              << std::endl;
+  const auto check = [&](const Tri& tri, const Rhs& b, const Rhs& x, bool right) {
+    VERIFY(x.allFinite());
+    const Rhs residual = right ? Rhs(b - x * tri) : Rhs(b - tri * x);
+    const RealMatrix scale =
+        right ? RealMatrix(x.cwiseAbs() * tri.cwiseAbs()) : RealMatrix(tri.cwiseAbs() * x.cwiseAbs());
+    const Real relative = Real(16 * n) * NumTraits<Real>::epsilon();
+    // Products that underflow carry an absolute error of up to denorm_min / 2 instead of a relative one.
+    const Real absolute = Real(16 * n) * denormMin;
+    VERIFY((residual.cwiseAbs().array() <= relative * (scale + b.cwiseAbs()).array() + absolute).all());
+  };
+  // A real solve, all of it Eigen's arithmetic, must not form the reciprocals that overflow. Complex solves divide
+  // with std::complex, whose implementations may raise FE_OVERFLOW on their own. Only GCC is held to this: its default
+  // -ftrapping-math keeps a division behind the check that guards it, while Clang by default assumes that
+  // floating-point operations do not trap and may hoist it (Apple clang 21 does, on an Apple M4).
+  const auto solve = [](const Tri& tri, bool upper, bool right, auto& x) {
+    const auto run = [&]() {
+      if (upper && right)
+        tri.template triangularView<Upper>().template solveInPlace<OnTheRight>(x);
+      else if (upper)
+        tri.template triangularView<Upper>().solveInPlace(x);
+      else if (right)
+        tri.template triangularView<Lower>().template solveInPlace<OnTheRight>(x);
+      else
+        tri.template triangularView<Lower>().solveInPlace(x);
+    };
+#if defined(FE_OVERFLOW)
+    const int raised = fp_exceptions_raised_by(FE_OVERFLOW, run);
+    if (EIGEN_COMP_GNUC_STRICT && !NumTraits<Scalar>::IsComplex && raised >= 0) VERIFY_IS_EQUAL(raised, 0);
+#else
+    run();
+#endif
+  };
+  // Cases 0-2 scale row (column) k by s, so the diagonal coefficient is (n + 1) s phase: subnormal, whose reciprocal
+  // overflows, then two whose reciprocals are near 1 / min and near min. Case 3 sets the diagonal coefficient alone to
+  // 3/4 max phase, above 1 / min; for complex phases its norm1 overflows.
+  const Real scales[] = {smallest / Real(8 * (n + 1)), smallest, Real(1) / (Real(4 * (n + 1)) * smallest)};
+  for (int c = gradualUnderflow ? 0 : 2; c < 4; ++c) {
+    for (Index k : {Index(0), n / 2, n - 1}) {
+      for (int right = 0; right < 2; ++right) {
+        Tri t = Tri::Ones(n, n);
+        t.diagonal().array() += Scalar(Real(n));
+        if (c == 3)
+          t(k, k) = Scalar(Real(0.75) * (std::numeric_limits<Real>::max)()) * phase;
+        else if (right)
+          t.col(k) *= Scalar(scales[c]) * phase;
+        else
+          t.row(k) *= Scalar(scales[c]) * phase;
+        // The solution is all ones, except in case 3: there x(k) = 1 / sqrt(max) keeps the right-hand side far below
+        // max, where std::complex division (libc++'s) can overflow.
+        Matrix<Scalar, Dynamic, 1> w = Matrix<Scalar, Dynamic, 1>::Ones(n);
+        if (c == 3) w(k) = Scalar(Real(1) / numext::sqrt((std::numeric_limits<Real>::max)()));
+        for (int upper = 0; upper < 2; ++upper) {
+          const Tri tri = upper ? Tri(t.template triangularView<Upper>()) : Tri(t.template triangularView<Lower>());
+          for (Index cols : {1, 16}) {
+            const Rhs b = right ? Rhs(w.transpose().replicate(cols, 1) * tri) : Rhs(tri * w.replicate(1, cols));
+            Rhs x = b;
+            solve(tri, upper, right, x);
+            check(tri, b, x, right);
+          }
+          if (right) {
+            Matrix<Scalar, 1, Dynamic> x = w.transpose() * tri;
+            const Rhs b = x;
+            solve(tri, upper, true, x);
+            check(tri, b, x, true);
+          } else {
+            Matrix<Scalar, Dynamic, 1> x = tri * w;
+            const Rhs b = x;
+            solve(tri, upper, false, x);
+            check(tri, b, x, false);
+          }
+        }
+      }
+    }
+  }
+}
+
+// b(k) / a(k, k) is about 0.95 max, while b(k) (1 / a(k, k)) passes through 1.05 max without fused multiply-adds:
+// the vector solver, which also takes matrices of one column, must not overflow where the quotient does not.
+template <typename Real, int StorageOrder>
+void trsolve_complex_near_overflow() {
+  using Scalar = std::complex<Real>;
+  using Tri = Matrix<Scalar, Dynamic, Dynamic, StorageOrder>;
+  const Real big = (std::numeric_limits<Real>::max)();
+  const Scalar d(Real(0.75), Real(-0.25));
+  const Scalar b(Real(0.875) * big, Real(0.25) * big);
+  const Scalar expected(Real(0.95) * big, Real(0.65) * big);
+  const auto check = [&](const Tri& tri, bool upper, Index k, auto x) {
+    x(k) = b;
+    if (upper)
+      tri.template triangularView<Upper>().solveInPlace(x);
+    else
+      tri.template triangularView<Lower>().solveInPlace(x);
+    VERIFY(x.allFinite());
+    VERIFY_IS_APPROX(x(k), expected);
+  };
+  for (Index n : {1, 8, 9, 19}) {
+    for (Index k : {Index(0), n / 2, n - 1}) {
+      Tri tri = Tri::Identity(n, n);
+      tri(k, k) = d;
+      for (bool upper : {false, true}) {
+        check(tri, upper, k, Matrix<Scalar, Dynamic, 1>::Zero(n).eval());
+        check(tri, upper, k, Matrix<Scalar, Dynamic, Dynamic>::Zero(n, 1).eval());
+      }
+    }
+  }
+}
+
+// One evaluation of a lazy triangle reads each coefficient once.
+struct trsolve_counting_diagonal {
+  int* calls;
+  double operator()(Index i, Index j) const {
+    ++*calls;
+    return i == j ? 2.0 : 0.0;
+  }
+};
+
+// A right-hand side of one column takes the vector solver, which evaluates a lazy triangle once, as the matrix solver
+// does: the dispatch to it must not evaluate the triangle first.
+void trsolve_lazy_triangle_evaluated_once() {
+  const Index n = 9;
+  for (bool right : {false, true}) {
+    int calls = 0;
+    const auto tri = MatrixXd::NullaryExpr(n, n, trsolve_counting_diagonal{&calls});
+    MatrixXd x = right ? MatrixXd::Ones(1, n) : MatrixXd::Ones(n, 1);
+    if (right)
+      tri.triangularView<Lower>().solveInPlace<OnTheRight>(x);
+    else
+      tri.triangularView<Lower>().solveInPlace(x);
+    VERIFY(calls <= n * n);
+    VERIFY_IS_APPROX(x, MatrixXd::Constant(x.rows(), x.cols(), 0.5));
+  }
+}
+
+// The reciprocal check rejects a complex coefficient near max without overflowing in |Re a| + |Im a|.
+template <typename Real>
+void trsolve_reciprocal_check_near_max() {
+#if defined(FE_OVERFLOW)
+  using Scalar = std::complex<Real>;
+  const Real big = Real(0.75) * (std::numeric_limits<Real>::max)();
+  const Scalar in[1] = {Scalar(big, big)};
+  Scalar safe[1];
+  const int raised = fp_exceptions_raised_by_staged<1, 1>(FE_OVERFLOW, in, safe, [](const Scalar* a, Scalar* out) {
+    out[0] = Scalar(Real(internal::has_safe_reciprocal(a[0])));
+  });
+  VERIFY_IS_EQUAL(safe[0], Scalar(0));
+  if (raised >= 0) VERIFY_IS_EQUAL(raised, 0);
+#endif
+}
+
+// Solves T x = b in place for a vector x and for x of one column (both take the vector solver) and, when cols > 1, for
+// x of cols columns; b(k, :) = value, b is zero elsewhere. Returns the solutions side by side.
+template <typename Tri>
+Matrix<typename Tri::Scalar, Dynamic, Dynamic> trsolve_single_row_rhs(const Tri& tri, bool upper, Index k,
+                                                                      const typename Tri::Scalar& value, Index cols) {
+  using Scalar = typename Tri::Scalar;
+  using Rhs = Matrix<Scalar, Dynamic, Dynamic>;
+  const Index n = tri.rows();
+  const auto solve = [&](auto& x) {
+    if (upper)
+      tri.template triangularView<Upper>().solveInPlace(x);
+    else
+      tri.template triangularView<Lower>().solveInPlace(x);
+  };
+  Matrix<Scalar, Dynamic, 1> vector = Matrix<Scalar, Dynamic, 1>::Zero(n);
+  vector(k) = value;
+  Rhs column = vector;
+  Rhs matrix = Rhs::Zero(n, cols);
+  matrix.row(k).setConstant(value);
+  solve(vector);
+  solve(column);
+  if (cols > 1) solve(matrix);
+  Rhs all(n, cols > 1 ? cols + 2 : 2);
+  all.col(0) = vector;
+  all.col(1) = column;
+  if (cols > 1) all.rightCols(cols) = matrix;
+  return all;
+}
+
+// Under x86 FTZ without DAZ, min - |Im a| and |Re a| + |Im a| flush to 0 for a = i |Im a| with |Im a| subnormal. The
+// reciprocal check must still reject a, so that every solver divides by it, as std::complex does. The right-hand side
+// b = i min stays normal: FTZ would flush a subnormal one as soon as the solvers add 0 to it.
+template <typename Real, int StorageOrder>
+void trsolve_subnormal_diagonal_flush_to_zero() {
+  using Scalar = std::complex<Real>;
+  using Tri = Matrix<Scalar, Dynamic, Dynamic, StorageOrder>;
+  const ScopedFlushToZero flush(FlushToZeroMode::Results);
+  if (!flush.isSupported() || flush.mode() != FlushToZeroMode::Results) {
+    std::cout << "SKIP: trsolve_subnormal_diagonal_flush_to_zero needs flush-to-zero of results alone (x86 FTZ)."
+              << std::endl;
+    return;
+  }
+  const Real smallest = (std::numeric_limits<Real>::min)();
+  for (const Real im : {smallest / Real(2), (std::numeric_limits<Real>::denorm_min)()}) {
+    volatile Real opaque = im;
+    const Scalar a(Real(0), Real(opaque));
+    const Scalar b(Real(0), smallest);
+    // min / |Im a| is 2 or 2^(digits - 1), exact.
+    const Scalar expected(smallest / im, Real(0));
+    volatile Real quotient = numext::real(b / a);
+    if (!(Real(quotient) == numext::real(expected))) {
+      std::cout << "SKIP: std::complex division by i |Im a| is inexact under FTZ." << std::endl;
+      continue;
+    }
+    for (Index n : {1, 9}) {
+      for (Index k : {Index(0), n / 2, n - 1}) {
+        Tri tri = Tri::Identity(n, n);
+        tri(k, k) = a;
+        for (bool upper : {false, true}) {
+          const Matrix<Scalar, Dynamic, Dynamic> x = trsolve_single_row_rhs(tri, upper, k, b, 16);
+          Matrix<Scalar, Dynamic, Dynamic> solution = Matrix<Scalar, Dynamic, Dynamic>::Zero(n, x.cols());
+          solution.row(k).setConstant(expected);
+          VERIFY_IS_EQUAL(x, solution);
+        }
+      }
+    }
+  }
+}
+
+// b(k) / a(k, k) where rotating b(k) by conj(a) / norm1(a) rounds past max although the quotient is about 0.14 max, and
+// where a subnormal b(k) loses its digits in that rotation: the vector solver must stay finite in the one and keep the
+// absolute error within (1 + sqrt(2)) epsilon in the other.
+template <typename Real, int StorageOrder>
+void trsolve_complex_division_range() {
+  using Scalar = std::complex<Real>;
+  using Tri = Matrix<Scalar, Dynamic, Dynamic, StorageOrder>;
+  const Real smallest = (std::numeric_limits<Real>::min)();
+  const Real big = (std::numeric_limits<Real>::max)();
+  const Real eps = NumTraits<Real>::epsilon();
+  const bool gradualUnderflow = subnormalDivisionIsExact<Real>() && underflowProbe<Real>() != Real(0);
+  if (!gradualUnderflow)
+    std::cout << "SKIP: trsolve_complex_division_range's subnormal case needs gradual underflow." << std::endl;
+  struct Case {
+    Scalar d, b, expected;
+    Real tolerance;
+  };
+  // (big + i big) / (1 + 10 i) = big (11 - 9 i) / 101, and denorm_min / (min (1 + i)) = (eps / 2) (1 - i).
+  const Scalar large(big / Real(101) * Real(11), -(big / Real(101) * Real(9)));
+  const Case cases[] = {{Scalar(Real(1), Real(10)), Scalar(big, big), large, Real(4) * eps * numext::abs(large)},
+                        {Scalar(smallest, smallest), Scalar((std::numeric_limits<Real>::denorm_min)(), Real(0)),
+                         Scalar(eps / Real(2), -eps / Real(2)), Real(2.5) * eps}};
+  for (int c = 0; c < (gradualUnderflow ? 2 : 1); ++c) {
+    const Case& test = cases[c];
+    for (Index n : {1, 9}) {
+      for (Index k : {Index(0), n / 2, n - 1}) {
+        Tri tri = Tri::Identity(n, n);
+        tri(k, k) = test.d;
+        for (bool upper : {false, true}) {
+          const Matrix<Scalar, Dynamic, Dynamic> x = trsolve_single_row_rhs(tri, upper, k, test.b, 16);
+          Matrix<Scalar, Dynamic, Dynamic> solution = Matrix<Scalar, Dynamic, Dynamic>::Zero(n, x.cols());
+          solution.row(k).setConstant(test.expected);
+          VERIFY(x.allFinite());
+          VERIFY((x - solution).cwiseAbs().maxCoeff() <= test.tolerance);
+        }
+      }
+    }
+  }
+}
+
+struct trsolve_custom_complex {};
+
+namespace Eigen {
+template <>
+struct NumTraits<trsolve_custom_complex> : NumTraits<std::complex<double>> {};
+}  // namespace Eigen
+
+// The vector solver's register panels take built-in real scalars with IEEE 754 limits and std::complex of them, when
+// the triangle has the same scalar type.
+void trsolve_register_panel_scalars() {
+  STATIC_CHECK((internal::trsv_solves_in_registers<float, float>::value));
+  STATIC_CHECK((internal::trsv_solves_in_registers<double, double>::value));
+  STATIC_CHECK((internal::trsv_solves_in_registers<std::complex<float>, std::complex<float>>::value));
+  STATIC_CHECK((internal::trsv_solves_in_registers<std::complex<double>, std::complex<double>>::value));
+  STATIC_CHECK((internal::trsv_solves_in_registers<long double, long double>::value ==
+                std::numeric_limits<long double>::is_iec559));
+  STATIC_CHECK((!internal::trsv_solves_in_registers<std::complex<double>, double>::value));
+  STATIC_CHECK((!internal::trsv_solves_in_registers<trsolve_custom_complex, trsolve_custom_complex>::value));
+  STATIC_CHECK((!internal::trsv_solves_in_registers<half, half>::value));
+}
+
 EIGEN_DECLARE_TEST(product_trsolve) {
   for (int i = 0; i < g_repeat; i++) {
     // matrices
@@ -576,6 +872,13 @@ EIGEN_DECLARE_TEST(product_trsolve) {
                                                                    internal::random<int>(1, EIGEN_TEST_MAX_SIZE / 2))));
     CALL_SUBTEST_4((trsolve<std::complex<double>, Dynamic, Dynamic>(
         internal::random<int>(1, EIGEN_TEST_MAX_SIZE / 2), internal::random<int>(1, EIGEN_TEST_MAX_SIZE / 2))));
+    // Matrices of one column or row, which take the vector solver at run time.
+    CALL_SUBTEST_1((trsolve<float, Dynamic, Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE), 1)));
+    CALL_SUBTEST_2((trsolve<double, Dynamic, Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE), 1)));
+    CALL_SUBTEST_3(
+        (trsolve<std::complex<float>, Dynamic, Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE / 2), 1)));
+    CALL_SUBTEST_4(
+        (trsolve<std::complex<double>, Dynamic, Dynamic>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE / 2), 1)));
 
     // vectors
     CALL_SUBTEST_5((trsolve<float, Dynamic, 1>(internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
@@ -606,4 +909,27 @@ EIGEN_DECLARE_TEST(product_trsolve) {
   CALL_SUBTEST_20(trsolve_panels_restoring_caches<double>(391, 1100, false));
   CALL_SUBTEST_21(trsolve_ignores_scratch_padding<float>());
   CALL_SUBTEST_21(trsolve_ignores_scratch_padding<double>());
+  // 19 spans three panels of the vector solver; 300 exceeds the 128 rows of the matrix solver's unblocked kernel.
+  CALL_SUBTEST_21((trsolve_extreme_diagonal<float, ColMajor>(19, 1.0f)));
+  CALL_SUBTEST_21((trsolve_extreme_diagonal<float, RowMajor>(19, 1.0f)));
+  CALL_SUBTEST_21((trsolve_extreme_diagonal<double, ColMajor>(19, 1.0)));
+  CALL_SUBTEST_21((trsolve_extreme_diagonal<double, RowMajor>(19, 1.0)));
+  CALL_SUBTEST_21((trsolve_extreme_diagonal<double, ColMajor>(300, 1.0)));
+  CALL_SUBTEST_21((trsolve_extreme_diagonal<std::complex<float>, ColMajor>(19, std::complex<float>(0.6f, 0.8f))));
+  CALL_SUBTEST_21((trsolve_extreme_diagonal<std::complex<float>, RowMajor>(19, std::complex<float>(0.6f, 0.8f))));
+  CALL_SUBTEST_21((trsolve_extreme_diagonal<std::complex<double>, ColMajor>(19, std::complex<double>(0.6, 0.8))));
+  CALL_SUBTEST_21((trsolve_extreme_diagonal<std::complex<double>, RowMajor>(19, std::complex<double>(0.6, 0.8))));
+  CALL_SUBTEST_21((trsolve_complex_near_overflow<float, ColMajor>()));
+  CALL_SUBTEST_21((trsolve_complex_near_overflow<double, ColMajor>()));
+  CALL_SUBTEST_21((trsolve_complex_near_overflow<double, RowMajor>()));
+  CALL_SUBTEST_21(trsolve_lazy_triangle_evaluated_once());
+  CALL_SUBTEST_21(trsolve_reciprocal_check_near_max<float>());
+  CALL_SUBTEST_21(trsolve_reciprocal_check_near_max<double>());
+  CALL_SUBTEST_21((trsolve_subnormal_diagonal_flush_to_zero<float, ColMajor>()));
+  CALL_SUBTEST_21((trsolve_subnormal_diagonal_flush_to_zero<double, ColMajor>()));
+  CALL_SUBTEST_21((trsolve_subnormal_diagonal_flush_to_zero<double, RowMajor>()));
+  CALL_SUBTEST_21(trsolve_register_panel_scalars());
+  CALL_SUBTEST_21((trsolve_complex_division_range<float, ColMajor>()));
+  CALL_SUBTEST_21((trsolve_complex_division_range<double, ColMajor>()));
+  CALL_SUBTEST_21((trsolve_complex_division_range<double, RowMajor>()));
 }
