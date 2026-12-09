@@ -20,7 +20,7 @@ namespace Eigen {
 namespace internal {
 template <typename ExpressionType>
 struct traits<NestByValue<ExpressionType> > : public traits<ExpressionType> {
-  enum { Flags = traits<ExpressionType>::Flags & ~NestByRefBit };
+  static constexpr int Flags = traits<ExpressionType>::Flags & ~(NestByRefBit | DirectAccessBit | LvalueBit);
 };
 }  // namespace internal
 
@@ -68,6 +68,21 @@ class NestByValue : public internal::dense_xpr_base<NestByValue<ExpressionType> 
     return m_expression.outerStride();
   }
 
+  template <bool Enable = HasDirectAccess, std::enable_if_t<Enable, bool> = true>
+  EIGEN_DEVICE_FUNC constexpr Index rowStride() const {
+    return m_expression.rowStride();
+  }
+
+  template <bool Enable = HasDirectAccess, std::enable_if_t<Enable, bool> = true>
+  EIGEN_DEVICE_FUNC constexpr Index colStride() const {
+    return m_expression.colStride();
+  }
+
+  template <bool Enable = HasDirectAccess, std::enable_if_t<Enable, bool> = true>
+  EIGEN_DEVICE_FUNC constexpr Index stride() const {
+    return IsVectorAtCompileTime ? innerStride() : outerStride();
+  }
+
  protected:
   const ExpressionType m_expression;
 };
@@ -85,6 +100,7 @@ namespace internal {
 template <typename ArgType>
 struct evaluator<NestByValue<ArgType> > : public evaluator<ArgType> {
   using Base = evaluator<ArgType>;
+  static constexpr int Flags = Base::Flags & ~(DirectAccessBit | LvalueBit);
 
   EIGEN_DEVICE_FUNC constexpr explicit evaluator(const NestByValue<ArgType>& xpr) : Base(xpr.nestedExpression()) {}
 };

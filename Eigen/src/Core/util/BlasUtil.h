@@ -611,6 +611,22 @@ struct default_blas_traits {
 template <typename XprType>
 struct blas_traits : default_blas_traits<XprType> {};
 
+// Product evaluation can borrow the owned expression for the duration of the kernel call.
+template <typename NestedXpr>
+struct blas_traits<NestByValue<NestedXpr>> : blas_traits<NestedXpr> {
+  using Base = blas_traits<NestedXpr>;
+  using XprType = NestByValue<NestedXpr>;
+  EIGEN_DEVICE_FUNC static inline typename Base::ExtractType extract(const XprType& x) {
+    return Base::extract(x.nestedExpression());
+  }
+  EIGEN_DEVICE_FUNC static inline typename Base::Scalar extractScalarFactor(const XprType& x) {
+    return Base::extractScalarFactor(x.nestedExpression());
+  }
+  EIGEN_DEVICE_FUNC static bool hasZeroScalarFactor(const XprType& x) {
+    return Base::hasZeroScalarFactor(x.nestedExpression());
+  }
+};
+
 // pop conjugate
 template <typename Scalar, typename NestedXpr>
 struct blas_traits<CwiseUnaryOp<scalar_conjugate_op<Scalar>, NestedXpr> > : blas_traits<NestedXpr> {

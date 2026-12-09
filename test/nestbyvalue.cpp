@@ -21,7 +21,31 @@ XprType get_xpr_with_temps(const MatrixXd& a) {
   return t1.nestByValue() + t2.nestByValue();
 }
 
+void check_owned_matrix_kernels() {
+  const MatrixXd a = MatrixXd::Random(48, 48);
+  const VectorXd x = VectorXd::Random(a.cols());
+  VectorXd y(a.rows());
+  RowVectorXd z(a.cols());
+  // A bounded number of temporaries is fine; copying the owned matrix for each column is not.
+  nb_temporaries = 0;
+  y.noalias() = a.nestByValue() * x;
+  VERIFY(nb_temporaries <= 8);
+  VERIFY_IS_APPROX(y, a * x);
+  nb_temporaries = 0;
+  z.noalias() = x.transpose() * a.nestByValue();
+  VERIFY(nb_temporaries <= 8);
+  VERIFY_IS_APPROX(z, x.transpose() * a);
+  nb_temporaries = 0;
+  const double norm = a.nestByValue().stableNorm();
+  VERIFY(nb_temporaries <= 8);
+  VERIFY_IS_APPROX(norm, a.norm());
+}
+
 EIGEN_DECLARE_TEST(nestbyvalue) {
+  STATIC_CHECK(!internal::has_direct_access<CpyMatrixXd>::value);
+  STATIC_CHECK(!internal::is_lvalue<CpyMatrixXd>::value);
+  STATIC_CHECK(!internal::is_lvalue<CpyMatrixXd::ColXpr>::value);
+  check_owned_matrix_kernels();
   for (int i = 0; i < g_repeat; i++) {
     Index rows = internal::random<Index>(1, EIGEN_TEST_MAX_SIZE);
     Index cols = internal::random<Index>(1, EIGEN_TEST_MAX_SIZE);
@@ -34,6 +58,14 @@ EIGEN_DECLARE_TEST(nestbyvalue) {
     VERIFY_IS_APPROX(b, a.rowwise().reverse().eval() + (a + a).eval());
     // Block expressions work with dense NestByValue.
     VERIFY_IS_APPROX(b, a.nestByValue().rowwise().reverse().eval() + (a.nestByValue() + a.nestByValue()).eval());
+    const auto column = a.nestByValue().col(0);
+    VERIFY_IS_APPROX(column, a.col(0));
+    Ref<const VectorXd> ref(column);
+    VERIFY_IS_APPROX(ref, a.col(0));
+    const auto owned = a.nestByValue();
+    VERIFY_IS_EQUAL(owned.rowStride(), a.rowStride());
+    VERIFY_IS_EQUAL(owned.colStride(), a.colStride());
+    VERIFY_IS_EQUAL(owned.stride(), a.stride());
     // Expressions without direct access can be nested by value too.
     VERIFY_IS_APPROX(MatrixXd((a + a).nestByValue()), (a + a).eval());
     // select() on a comparison evaluates a rewritten expression, which holds its own copy of these operands.

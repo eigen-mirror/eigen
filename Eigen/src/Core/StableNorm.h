@@ -232,6 +232,11 @@ typename MatrixType::RealScalar stable_norm_impl(const MatrixType& mat) {
   return RealScalar(scale * numext::sqrt(ssq));
 }
 
+template <typename Derived>
+inline typename Derived::RealScalar stable_norm_impl(const NestByValue<Derived>& x) {
+  return x.nestedExpression().stableNorm();
+}
+
 inline int stable_norm_floor_div2(int value) { return value / 2 - ((value < 0 && value % 2 != 0) ? 1 : 0); }
 
 inline int stable_norm_ceil_div2(int value) { return value / 2 + ((value > 0 && value % 2 != 0) ? 1 : 0); }
