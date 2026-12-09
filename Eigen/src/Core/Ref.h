@@ -367,7 +367,14 @@ class Ref<const TPlainObjectType, Options, StrideType>
     // copy constructor shall not copy the m_object, to avoid unnecessary malloc and copy
   }
 
-  EIGEN_DEVICE_FUNC constexpr inline Ref(Ref&& other) {
+  // std::vector reallocates by copying unless this is noexcept, and a copy views the original's m_object, which the
+  // reallocation destroys. For a dynamic maximum size, default-constructing m_object and move-assigning to it touch no
+  // Scalar. For a fixed one, the construction default-constructs Scalars. Those that need no initialization have
+  // constructors Eigen may skip, so they do not throw, although std::complex, half and bfloat16 do not declare them
+  // noexcept.
+  EIGEN_DEVICE_FUNC constexpr inline Ref(Ref&& other) noexcept(
+      TPlainObjectType::MaxSizeAtCompileTime == Dynamic ||
+      (!NumTraits<Scalar>::RequireInitialization && std::is_nothrow_move_assignable<TPlainObjectType>::value)) {
     // other owns its data iff data() points into m_object. Null pointers tell nothing: an unused m_object and an empty
     // external object are both null, and the unused m_object is 0 x 0, not the size of the referenced object.
     if (other.data() != nullptr && other.data() == other.m_object.data()) {

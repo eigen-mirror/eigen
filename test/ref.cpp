@@ -18,6 +18,9 @@
 #include "main.h"
 #include "random_for_arithmetic.h"
 
+#define EIGEN_TEST_ANNOYING_SCALAR_DONT_THROW
+#include "AnnoyingScalar.h"
+
 // test Ref.h
 
 // Deal with i387 extended precision
@@ -642,6 +645,26 @@ void test_cref_move_ctor_empty(const DenseBase<Derived> &expr) {
   VERIFY_IS_EQUAL(cref3.cols(), expr.cols());
 }
 
+// std::vector moves const Refs when it reallocates, since their move constructor cannot throw. A copy would view the
+// m_object of the Ref it was copied from, which the reallocation destroys.
+template <typename MatrixType>
+void test_cref_vector_reallocation(const MatrixType &m) {
+  using CRef = Ref<const MatrixType>;
+  STATIC_CHECK(std::is_nothrow_move_constructible<CRef>::value);
+  std::vector<CRef> refs;
+  refs.reserve(1);
+  refs.emplace_back(m + m);
+  refs.emplace_back(m);
+  VERIFY_IS_APPROX(refs[0], (m + m).eval());
+  VERIFY(refs[1].data() == m.data());
+}
+
+// For a fixed maximum size, the move constructs and assigns Scalars, which may throw when they need initialization.
+void test_cref_move_may_throw() {
+  STATIC_CHECK((!std::is_nothrow_move_constructible<Ref<const Matrix<AnnoyingScalar, 3, 1>>>::value));
+  STATIC_CHECK((!std::is_nothrow_move_constructible<Ref<const Matrix<AnnoyingScalar, Dynamic, 1, 0, 4, 1>>>::value));
+}
+
 template <typename MatrixType>
 void test_contiguous_ref_no_copy(const PlainObjectBase<MatrixType> &obj) {
   using Ref_ = Ref<MatrixType, Unaligned, Stride<0, 0>>;
@@ -778,4 +801,18 @@ EIGEN_DECLARE_TEST(ref) {
   CALL_SUBTEST_11(test_cref_runtime_transpose<Vector3d>());
   CALL_SUBTEST_11(test_cref_runtime_transpose<RowVector3d>());
   CALL_SUBTEST_11(test_cref_runtime_transpose<RowVectorXcf>());
+  CALL_SUBTEST_12(test_cref_vector_reallocation<VectorXd>(VectorXd::Random(9)));
+  CALL_SUBTEST_12(test_cref_vector_reallocation<MatrixXd>(MatrixXd::Random(9, 5)));
+  CALL_SUBTEST_12(test_cref_vector_reallocation<Matrix3d>(Matrix3d::Random()));
+  CALL_SUBTEST_12(test_cref_vector_reallocation<MatrixXcf>(MatrixXcf::Random(4, 3)));
+  CALL_SUBTEST_12((test_cref_vector_reallocation<Matrix<half, Dynamic, 1>>(VectorXf::Random(7).cast<half>())));
+  CALL_SUBTEST_12(test_cref_vector_reallocation<Vector3cf>(Vector3cf::Random()));
+  CALL_SUBTEST_12(
+      (test_cref_vector_reallocation<Matrix<std::complex<float>, Dynamic, 1, 0, 3, 1>>(Vector3cf::Random())));
+  CALL_SUBTEST_12((test_cref_vector_reallocation<Matrix<half, 3, 1>>(Vector3f::Random().cast<half>())));
+  CALL_SUBTEST_12((test_cref_vector_reallocation<Matrix<bfloat16, 3, 1>>(Vector3f::Random().cast<bfloat16>())));
+  CALL_SUBTEST_12(test_cref_vector_reallocation<Array33f>(Array33f::Random()));
+  CALL_SUBTEST_12(
+      (test_cref_vector_reallocation<Matrix<AnnoyingScalar, Dynamic, 1>>(VectorXf::Random(5).cast<AnnoyingScalar>())));
+  CALL_SUBTEST_12(test_cref_move_may_throw());
 }
