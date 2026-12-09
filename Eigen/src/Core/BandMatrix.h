@@ -606,10 +606,14 @@ struct band_storage_may_overlap {
 
 template <typename A, typename B>
 struct band_storage_may_overlap<A, B, true> {
+  // Strides may be negative (Map, IndexedView with a negative step), so data() need not be the lowest address.
   template <typename Xpr>
   static void range(const Xpr& xpr, std::uintptr_t& begin, std::uintptr_t& end) {
-    const Index last = (xpr.innerSize() - 1) * xpr.innerStride() + (xpr.outerSize() - 1) * xpr.outerStride();
-    begin = reinterpret_cast<std::uintptr_t>(xpr.data());
+    const Index innerSpan = (xpr.innerSize() - 1) * xpr.innerStride();
+    const Index outerSpan = (xpr.outerSize() - 1) * xpr.outerStride();
+    const Index first = numext::mini<Index>(0, innerSpan) + numext::mini<Index>(0, outerSpan);
+    const Index last = numext::maxi<Index>(0, innerSpan) + numext::maxi<Index>(0, outerSpan);
+    begin = reinterpret_cast<std::uintptr_t>(xpr.data() + first);
     end = reinterpret_cast<std::uintptr_t>(xpr.data() + last + 1);
   }
 
@@ -646,8 +650,8 @@ struct Assignment<DstXprType, SrcXprType, Functor, Band2Dense> {
   }
 
   template <typename SrcScalar>
-  static void update(DstXprType& dst, const SrcXprType& src, const assign_op<DstScalar, SrcScalar>&) {
-    if (dst.rows() != src.rows() || dst.cols() != src.cols()) dst.resize(src.rows(), src.cols());
+  static void update(DstXprType& dst, const SrcXprType& src, const assign_op<DstScalar, SrcScalar>& func) {
+    resize_if_allowed(dst, src, func);
     src.evalTo(dst);
   }
 
@@ -665,33 +669,89 @@ struct Assignment<DstXprType, SrcXprType, Functor, Band2Dense> {
 };
 
 // Band * dense: dst += alpha * lhs * rhs, one scaled block of rhs rows per diagonal of lhs.
+//
+// The unscaled products do not pass the unit scale that generic_product_impl_base would: it costs a multiplication
+// per term and, for complex scalars, turns an infinite coefficient into (1, 0) * (inf, 0) = (inf, NaN).
 template <typename Lhs, typename Rhs, int ProductTag>
 struct generic_product_impl<Lhs, Rhs, BandShape, DenseShape, ProductTag>
     : generic_product_impl_base<Lhs, Rhs, generic_product_impl<Lhs, Rhs, BandShape, DenseShape, ProductTag>> {
   using Scalar = typename Product<Lhs, Rhs>::Scalar;
 
   template <typename Dest>
+  static void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs) {
+    dst.setZero();
+    accumulate<1>(dst, lhs, rhs);
+  }
+
+  template <typename Dest>
+  static void addTo(Dest& dst, const Lhs& lhs, const Rhs& rhs) {
+    accumulate<1>(dst, lhs, rhs);
+  }
+
+  template <typename Dest>
+  static void subTo(Dest& dst, const Lhs& lhs, const Rhs& rhs) {
+    accumulate<-1>(dst, lhs, rhs);
+  }
+
+  // dst += Sign * lhs * rhs. dense_block_update instantiates only the operator of that sign: C++14 compiles both arms
+  // of EIGEN_IF_CONSTEXPR, and bool has no subtraction. dst may be an Array, so the blocks are viewed as matrices.
+  template <int Sign, typename Dest>
+  static void accumulate(Dest& dst, const Lhs& lhs, const Rhs& rhs) {
+    typename nested_eval<Rhs, Dynamic>::type actualRhs(rhs);
+    lhs.forEachDiagonal([&dst, &actualRhs](Index k, const auto& d) {
+      dense_block_update<false, Sign>::run(dst.middleRows(numext::maxi<Index>(0, -k), d.size()).matrix(),
+                                           d.asDiagonal() * actualRhs.middleRows(numext::maxi<Index>(0, k), d.size()));
+    });
+  }
+
+  template <typename Dest>
   static void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
     // Each diagonal reads the dense operand again.
     typename nested_eval<Rhs, Dynamic>::type actualRhs(rhs);
     lhs.forEachDiagonal([&dst, &actualRhs, &alpha](Index k, const auto& d) {
-      dst.middleRows(numext::maxi<Index>(0, -k), d.size()) +=
+      dst.middleRows(numext::maxi<Index>(0, -k), d.size()).matrix() +=
           (alpha * d).asDiagonal() * actualRhs.middleRows(numext::maxi<Index>(0, k), d.size());
     });
   }
 };
 
-// Dense * band: dst += alpha * lhs * rhs, one scaled block of lhs columns per diagonal of rhs.
+// Dense * band: dst += alpha * lhs * rhs, one scaled block of lhs columns per diagonal of rhs. The unscaled products
+// pass no scale, as for band * dense.
 template <typename Lhs, typename Rhs, int ProductTag>
 struct generic_product_impl<Lhs, Rhs, DenseShape, BandShape, ProductTag>
     : generic_product_impl_base<Lhs, Rhs, generic_product_impl<Lhs, Rhs, DenseShape, BandShape, ProductTag>> {
   using Scalar = typename Product<Lhs, Rhs>::Scalar;
 
   template <typename Dest>
+  static void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs) {
+    dst.setZero();
+    accumulate<1>(dst, lhs, rhs);
+  }
+
+  template <typename Dest>
+  static void addTo(Dest& dst, const Lhs& lhs, const Rhs& rhs) {
+    accumulate<1>(dst, lhs, rhs);
+  }
+
+  template <typename Dest>
+  static void subTo(Dest& dst, const Lhs& lhs, const Rhs& rhs) {
+    accumulate<-1>(dst, lhs, rhs);
+  }
+
+  template <int Sign, typename Dest>
+  static void accumulate(Dest& dst, const Lhs& lhs, const Rhs& rhs) {
+    typename nested_eval<Lhs, Dynamic>::type actualLhs(lhs);
+    rhs.forEachDiagonal([&dst, &actualLhs](Index k, const auto& d) {
+      dense_block_update<false, Sign>::run(dst.middleCols(numext::maxi<Index>(0, k), d.size()).matrix(),
+                                           actualLhs.middleCols(numext::maxi<Index>(0, -k), d.size()) * d.asDiagonal());
+    });
+  }
+
+  template <typename Dest>
   static void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha) {
     typename nested_eval<Lhs, Dynamic>::type actualLhs(lhs);
     rhs.forEachDiagonal([&dst, &actualLhs, &alpha](Index k, const auto& d) {
-      dst.middleCols(numext::maxi<Index>(0, k), d.size()) +=
+      dst.middleCols(numext::maxi<Index>(0, k), d.size()).matrix() +=
           (alpha * actualLhs.middleCols(numext::maxi<Index>(0, -k), d.size())) * d.asDiagonal();
     });
   }
