@@ -16,6 +16,7 @@
 
 // IWYU pragma: private
 #include "./InternalHeaderCheck.h"
+#include "./EigenSolverOptions.h"
 
 namespace Eigen {
 
@@ -156,6 +157,13 @@ class EigenSolver {
     computeFromSchur(computeEigenvectors);
   }
 
+  /** \overload
+   * Pass #EigenvaluesOnly or #ComputeEigenvectors as \p option.
+   */
+  template <typename InputType, typename Option, internal::enable_if_eigensolver_option_t<Option> = 0>
+  explicit EigenSolver(const EigenBase<InputType>& matrix, Option option)
+      : EigenSolver(matrix, internal::requests_eigenvectors(option)) {}
+
   /** \brief Constructor for \link InplaceDecomposition inplace decomposition \endlink
    *
    * \param[in,out]  matrix  Square matrix whose eigendecomposition is to be computed.
@@ -177,6 +185,13 @@ class EigenSolver {
     check_template_parameters();
     computeFromSchur(computeEigenvectors);
   }
+
+  /** \overload
+   * Pass #EigenvaluesOnly or #ComputeEigenvectors as \p option.
+   */
+  template <typename InputType, typename Option, internal::enable_if_eigensolver_option_t<Option> = 0>
+  explicit EigenSolver(EigenBase<InputType>& matrix, Option option)
+      : EigenSolver(matrix, internal::requests_eigenvectors(option)) {}
 
   /** \brief Returns the eigenvectors of given matrix.
    *
@@ -298,6 +313,14 @@ class EigenSolver {
    */
   template <typename InputType>
   EigenSolver& compute(const EigenBase<InputType>& matrix, bool computeEigenvectors = true);
+
+  /** \overload
+   * Pass #EigenvaluesOnly or #ComputeEigenvectors as \p option.
+   */
+  template <typename InputType, typename Option, internal::enable_if_eigensolver_option_t<Option> = 0>
+  EigenSolver& compute(const EigenBase<InputType>& matrix, Option option) {
+    return compute(matrix, internal::requests_eigenvectors(option));
+  }
 
   /** \returns NumericalIssue if the input contains INF or NaN values or overflow occurred, NoConvergence if the Schur
    * decomposition did not converge within the maximum number of iterations, and Success otherwise.

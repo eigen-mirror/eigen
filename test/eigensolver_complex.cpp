@@ -153,6 +153,21 @@ void eigensolver_verify_assert(const MatrixType& m) {
   MatrixType a = MatrixType::Random(m.rows(), m.cols());
   eig.compute(a, false);
   VERIFY_RAISES_ASSERT(eig.eigenvectors());
+
+  const MatrixType& original = a;
+  ComplexEigenSolver<MatrixType> fromMutable(a, EigenvaluesOnly);
+  VERIFY_IS_EQUAL(fromMutable.info(), Success);
+  VERIFY_RAISES_ASSERT(fromMutable.eigenvectors());
+  ComplexEigenSolver<MatrixType> fromConst(original, EigenvaluesOnly);
+  VERIFY_IS_EQUAL(fromConst.info(), Success);
+  VERIFY_RAISES_ASSERT(fromConst.eigenvectors());
+  eig.compute(original, ComputeEigenvectors);
+  VERIFY_IS_EQUAL(eig.info(), Success);
+  VERIFY_IS_EQUAL(eig.eigenvectors().cols(), a.cols());
+  eig.compute(original, EigenvaluesOnly);
+  VERIFY_RAISES_ASSERT(eig.eigenvectors());
+  eig.compute(original, {});
+  VERIFY_RAISES_ASSERT(eig.eigenvectors());
 }
 
 void custom_complex_stable_normalization() {

@@ -17,6 +17,7 @@
 
 // IWYU pragma: private
 #include "./InternalHeaderCheck.h"
+#include "./EigenSolverOptions.h"
 
 namespace Eigen {
 
@@ -193,6 +194,14 @@ class GeneralizedEigenSolver {
     computeFromQZ(computeEigenvectors);
   }
 
+  /** \overload
+   * Pass #EigenvaluesOnly or #ComputeEigenvectors as \p option.
+   */
+  template <typename InputTypeA, typename InputTypeB, typename Option,
+            internal::enable_if_eigensolver_option_t<Option> = 0>
+  GeneralizedEigenSolver(const EigenBase<InputTypeA>& A, const EigenBase<InputTypeB>& B, Option option)
+      : GeneralizedEigenSolver(A, B, internal::requests_eigenvectors(option)) {}
+
   /** \brief Constructor for \link InplaceDecomposition inplace decomposition \endlink
    *
    * \param[in,out]  A  Square matrix whose eigendecomposition is to be computed.
@@ -215,6 +224,14 @@ class GeneralizedEigenSolver {
         m_tmp(A.cols()) {
     computeFromQZ(computeEigenvectors);
   }
+
+  /** \overload
+   * Pass #EigenvaluesOnly or #ComputeEigenvectors as \p option.
+   */
+  template <typename InputTypeA, typename InputTypeB, typename Option,
+            internal::enable_if_eigensolver_option_t<Option> = 0>
+  GeneralizedEigenSolver(EigenBase<InputTypeA>& A, EigenBase<InputTypeB>& B, Option option)
+      : GeneralizedEigenSolver(A, B, internal::requests_eigenvectors(option)) {}
 
   /** \brief Returns the computed generalized eigenvectors.
    *
@@ -303,6 +320,15 @@ class GeneralizedEigenSolver {
   template <typename InputTypeA, typename InputTypeB>
   GeneralizedEigenSolver& compute(const EigenBase<InputTypeA>& A, const EigenBase<InputTypeB>& B,
                                   bool computeEigenvectors = true);
+
+  /** \overload
+   * Pass #EigenvaluesOnly or #ComputeEigenvectors as \p option.
+   */
+  template <typename InputTypeA, typename InputTypeB, typename Option,
+            internal::enable_if_eigensolver_option_t<Option> = 0>
+  GeneralizedEigenSolver& compute(const EigenBase<InputTypeA>& A, const EigenBase<InputTypeB>& B, Option option) {
+    return compute(A, B, internal::requests_eigenvectors(option));
+  }
 
   ComputationInfo info() const {
     eigen_assert(m_isInitialized && "EigenSolver is not initialized.");

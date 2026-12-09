@@ -117,6 +117,27 @@ void eigensolver_verify_assert(const MatrixType& m) {
   VERIFY_RAISES_ASSERT(eig.pseudoEigenvectors());
 }
 
+void eigensolver_named_options() {
+  Matrix2d a;
+  a << 1, 2, 0, 3;
+  const Matrix2d original = a;
+  EigenSolver<Matrix2d> eig(a, EigenvaluesOnly);
+  VERIFY_IS_EQUAL(eig.info(), Success);
+  VERIFY_IS_APPROX(eig.eigenvalues().sum(), std::complex<double>(4));
+  VERIFY_IS_APPROX(eig.eigenvalues().prod(), std::complex<double>(3));
+  VERIFY_RAISES_ASSERT(eig.eigenvectors());
+
+  EigenSolver<Matrix2d> fromConst(original, EigenvaluesOnly);
+  VERIFY_RAISES_ASSERT(fromConst.eigenvectors());
+  EigenSolver<Matrix2d> fromBraces(original, {});
+  VERIFY_RAISES_ASSERT(fromBraces.eigenvectors());
+  eig.compute(original, ComputeEigenvectors);
+  const Matrix2cd v = eig.eigenvectors();
+  VERIFY_IS_APPROX(original * v, v * eig.eigenvalues().asDiagonal());
+  eig.compute(original, EigenvaluesOnly);
+  VERIFY_RAISES_ASSERT(eig.eigenvectors());
+}
+
 // After a failed compute(), eigenvectors() passed its assertions and indexed the eigenvalues of an earlier
 // decomposition by the columns of a U that had another size.
 void eigensolver_failed_compute() {
@@ -416,6 +437,7 @@ EIGEN_DECLARE_TEST(eigensolver_generic) {
   CALL_SUBTEST_2(eigensolver_verify_assert(MatrixXd(s, s)));
   CALL_SUBTEST_3(eigensolver_verify_assert(Matrix<double, 1, 1>()));
   CALL_SUBTEST_4(eigensolver_verify_assert(Matrix2d()));
+  CALL_SUBTEST_4(eigensolver_named_options());
 
   // Test problem size constructors
   CALL_SUBTEST_5(EigenSolver<MatrixXf> tmp(s));

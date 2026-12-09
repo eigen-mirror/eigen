@@ -110,6 +110,28 @@ void generalized_eigensolver_assert() {
   eig.alphas();
   eig.betas();
 
+  MatrixType a = MatrixType::Identity(2, 2);
+  const MatrixType& original = a;
+  GeneralizedEigenSolver<MatrixType> fromMutable(a, a, EigenvaluesOnly);
+  VERIFY_IS_EQUAL(fromMutable.info(), Success);
+  VERIFY_RAISES_ASSERT(fromMutable.eigenvectors());
+  GeneralizedEigenSolver<MatrixType> fromConst(original, original, EigenvaluesOnly);
+  VERIFY_IS_EQUAL(fromConst.info(), Success);
+  VERIFY_RAISES_ASSERT(fromConst.eigenvectors());
+  eig.compute(original, original, ComputeEigenvectors);
+  VERIFY_IS_EQUAL(eig.info(), Success);
+  VERIFY_IS_EQUAL(eig.eigenvectors().cols(), a.cols());
+  eig.compute(original, original, EigenvaluesOnly);
+  VERIFY_RAISES_ASSERT(eig.eigenvectors());
+  eig.compute(original, original, {});
+  VERIFY_RAISES_ASSERT(eig.eigenvectors());
+#if defined(EIGEN_NO_DEBUG) && defined(EIGEN_NO_ASSERTION_CHECKING)
+  GeneralizedEigenSolver<MatrixType> fallback(original, original, ComputeFullU);
+  VERIFY_IS_APPROX(fallback.eigenvectors().colwise().norm(), a.colwise().norm());
+  VERIFY(!internal::requests_eigenvectors(DecompositionOptions{}));
+#else
+  VERIFY_RAISES_ASSERT(eig.compute(original, original, ComputeFullU));
+#endif
   // all except info raise assert if realQZ did not converge
   eig.setMaxIterations(0);  // force real QZ to fail.
   eig.compute(MatrixType::Random(20, 20), MatrixType::Random(20, 20));

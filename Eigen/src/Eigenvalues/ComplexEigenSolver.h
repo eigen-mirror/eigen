@@ -17,6 +17,7 @@
 
 // IWYU pragma: private
 #include "./InternalHeaderCheck.h"
+#include "./EigenSolverOptions.h"
 
 namespace Eigen {
 
@@ -123,6 +124,13 @@ class ComplexEigenSolver {
     computeFromSchur(computeEigenvectors);
   }
 
+  /** \overload
+   * Pass #EigenvaluesOnly or #ComputeEigenvectors as \p option.
+   */
+  template <typename InputType, typename Option, internal::enable_if_eigensolver_option_t<Option> = 0>
+  explicit ComplexEigenSolver(const EigenBase<InputType>& matrix, Option option)
+      : ComplexEigenSolver(matrix, internal::requests_eigenvectors(option)) {}
+
   /** \brief Constructor for \link InplaceDecomposition inplace decomposition \endlink
    *
    * \param[in,out]  matrix  Square matrix whose eigendecomposition is to be computed.
@@ -143,6 +151,13 @@ class ComplexEigenSolver {
         m_eigenvectorsOk(false) {
     computeFromSchur(computeEigenvectors);
   }
+
+  /** \overload
+   * Pass #EigenvaluesOnly or #ComputeEigenvectors as \p option.
+   */
+  template <typename InputType, typename Option, internal::enable_if_eigensolver_option_t<Option> = 0>
+  explicit ComplexEigenSolver(EigenBase<InputType>& matrix, Option option)
+      : ComplexEigenSolver(matrix, internal::requests_eigenvectors(option)) {}
 
   /** \brief Returns the eigenvectors of given matrix.
    *
@@ -220,6 +235,14 @@ class ComplexEigenSolver {
    */
   template <typename InputType>
   ComplexEigenSolver& compute(const EigenBase<InputType>& matrix, bool computeEigenvectors = true);
+
+  /** \overload
+   * Pass #EigenvaluesOnly or #ComputeEigenvectors as \p option.
+   */
+  template <typename InputType, typename Option, internal::enable_if_eigensolver_option_t<Option> = 0>
+  ComplexEigenSolver& compute(const EigenBase<InputType>& matrix, Option option) {
+    return compute(matrix, internal::requests_eigenvectors(option));
+  }
 
   /** \brief Reports whether previous computation was successful.
    *
