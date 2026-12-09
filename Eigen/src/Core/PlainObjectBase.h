@@ -59,45 +59,17 @@ struct is_valid_dense_conversion<Scalar, OtherDerived, true>
 template <typename Scalar, typename OtherDerived>
 struct is_valid_dense_conversion<Scalar, ReturnByValue<OtherDerived>, true> : std::true_type {};
 
-#ifndef EIGEN_NO_DEBUG
-template <int MaxSizeAtCompileTime, int MaxRowsAtCompileTime, int MaxColsAtCompileTime>
-struct check_rows_cols_for_overflow {
-  EIGEN_STATIC_ASSERT(MaxRowsAtCompileTime* MaxColsAtCompileTime == MaxSizeAtCompileTime,
-                      YOU MADE A PROGRAMMING MISTAKE)
-  template <typename Index>
-  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE constexpr void run(Index, Index) {}
-};
-
-template <int MaxRowsAtCompileTime>
-struct check_rows_cols_for_overflow<Dynamic, MaxRowsAtCompileTime, Dynamic> {
-  template <typename Index>
-  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE constexpr void run(Index, Index cols) {
-    constexpr Index MaxIndex = NumTraits<Index>::highest();
-    bool error = cols > (MaxIndex / MaxRowsAtCompileTime);
-    if (error) throw_std_bad_alloc();
-  }
-};
-
-template <int MaxColsAtCompileTime>
-struct check_rows_cols_for_overflow<Dynamic, Dynamic, MaxColsAtCompileTime> {
-  template <typename Index>
-  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE constexpr void run(Index rows, Index) {
-    constexpr Index MaxIndex = NumTraits<Index>::highest();
-    bool error = rows > (MaxIndex / MaxColsAtCompileTime);
-    if (error) throw_std_bad_alloc();
-  }
-};
-
-template <>
-struct check_rows_cols_for_overflow<Dynamic, Dynamic, Dynamic> {
-  template <typename Index>
-  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE constexpr void run(Index rows, Index cols) {
-    constexpr Index MaxIndex = NumTraits<Index>::highest();
-    bool error = cols == 0 ? false : (rows > (MaxIndex / cols));
-    if (error) throw_std_bad_alloc();
-  }
-};
+// Storage sizes are products of nonnegative dimensions and must fit Index before allocation.
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr Index checked_matrix_size(Index rows, Index cols) {
+#if EIGEN_HAS_BUILTIN(__builtin_mul_overflow) && !defined(EIGEN_GPU_COMPILE_PHASE) && !defined(__SYCL_DEVICE_ONLY__)
+  Index size = 0;
+  if (__builtin_mul_overflow(rows, cols, &size)) throw_std_bad_alloc();
+  return size;
+#else
+  if (cols > 0 && rows > NumTraits<Index>::highest() / cols) throw_std_bad_alloc();
+  return rows * cols;
 #endif
+}
 
 template <typename Derived, typename OtherDerived = Derived,
           bool IsVector = bool(Derived::IsVectorAtCompileTime) && bool(OtherDerived::IsVectorAtCompileTime)>
@@ -288,6 +260,7 @@ class PlainObjectBase : public internal::dense_xpr_base<Derived>::type {
    * product \a rows * \a cols, then no memory allocation is performed and
    * the current values are left unchanged. In all other cases, including
    * shrinking, the data is reallocated and all previous values are lost.
+   * A dimension product that exceeds the range of Index is rejected before storage is resized.
    *
    * Example: \include Matrix_resize_int_int.cpp
    * Output: \verbinclude Matrix_resize_int_int.out
@@ -302,17 +275,13 @@ class PlainObjectBase : public internal::dense_xpr_base<Derived>::type {
                  internal::check_implication(ColsAtCompileTime == Dynamic && MaxColsAtCompileTime != Dynamic,
                                              cols <= MaxColsAtCompileTime) &&
                  rows >= 0 && cols >= 0 && "Invalid sizes when resizing a matrix or array.");
-#ifndef EIGEN_NO_DEBUG
-    internal::check_rows_cols_for_overflow<MaxSizeAtCompileTime, MaxRowsAtCompileTime, MaxColsAtCompileTime>::run(rows,
-                                                                                                                  cols);
-#endif
+    const Index size = internal::checked_matrix_size(rows, cols);
 #ifdef EIGEN_INITIALIZE_COEFFS
-    Index size = rows * cols;
     bool size_changed = size != this->size();
+#endif
     m_storage.resize(size, rows, cols);
+#ifdef EIGEN_INITIALIZE_COEFFS
     if (size_changed) EIGEN_INITIALIZE_COEFFS_IF_THAT_OPTION_IS_ENABLED
-#else
-    m_storage.resize(rows * cols, rows, cols);
 #endif
   }
 
@@ -379,15 +348,10 @@ class PlainObjectBase : public internal::dense_xpr_base<Derived>::type {
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE void resizeLike(const EigenBase<OtherDerived>& _other) {
     const OtherDerived& other = _other.derived();
     EIGEN_INTERNAL_ASSERT_VECTOR_IF(IsVectorAtCompileTime, other);
-#ifndef EIGEN_NO_DEBUG
-    internal::check_rows_cols_for_overflow<MaxSizeAtCompileTime, MaxRowsAtCompileTime, MaxColsAtCompileTime>::run(
-        other.rows(), other.cols());
-#endif
-    const Index othersize = other.rows() * other.cols();
     EIGEN_IF_CONSTEXPR (RowsAtCompileTime == 1) {
-      resize(1, othersize);
+      resize(1, internal::checked_matrix_size(other.rows(), other.cols()));
     } else EIGEN_IF_CONSTEXPR (ColsAtCompileTime == 1) {
-      resize(othersize, 1);
+      resize(internal::checked_matrix_size(other.rows(), other.cols()), 1);
     } else {
       resize(other.rows(), other.cols());
     }
@@ -975,11 +939,7 @@ struct conservative_resize_like_impl {
       if (((Derived::IsRowMajor && _this.cols() == cols) ||    // row-major and we change only the number of rows
            (!Derived::IsRowMajor && _this.rows() == rows)) &&  // column-major and we change only the number of columns
           !(MustInitializeAppended && (Derived::IsRowMajor ? rows > _this.rows() : cols > _this.cols()))) {
-#ifndef EIGEN_NO_DEBUG
-        internal::check_rows_cols_for_overflow<Derived::MaxSizeAtCompileTime, Derived::MaxRowsAtCompileTime,
-                                               Derived::MaxColsAtCompileTime>::run(rows, cols);
-#endif
-        _this.derived().m_storage.conservativeResize(rows * cols, rows, cols);
+        _this.derived().m_storage.conservativeResize(internal::checked_matrix_size(rows, cols), rows, cols);
         return;
       }
     }
@@ -1010,11 +970,8 @@ struct conservative_resize_like_impl {
       {
         const Index new_rows = other.rows() - _this.rows();
         const Index new_cols = other.cols() - _this.cols();
-#ifndef EIGEN_NO_DEBUG
-        internal::check_rows_cols_for_overflow<Derived::MaxSizeAtCompileTime, Derived::MaxRowsAtCompileTime,
-                                               Derived::MaxColsAtCompileTime>::run(other.rows(), other.cols());
-#endif
-        _this.derived().m_storage.conservativeResize(other.size(), other.rows(), other.cols());
+        _this.derived().m_storage.conservativeResize(internal::checked_matrix_size(other.rows(), other.cols()),
+                                                     other.rows(), other.cols());
         if (new_rows > 0)
           _this.bottomRightCorner(new_rows, other.cols()) = other.bottomRows(new_rows);
         else if (new_cols > 0)
