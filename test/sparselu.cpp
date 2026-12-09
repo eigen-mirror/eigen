@@ -46,6 +46,15 @@ void test_sparselu_T() {
 
   check_sparse_square_determinant(sparselu_colamd);
   check_sparse_square_determinant(sparselu_amd);
+
+  // The random matrix's condition-dependent tolerance can exceed one. Check an exact magnitude as well.
+  SparseMatrix<T, ColMajor> a(2, 2);
+  a.insert(0, 0) = T(-2);
+  a.insert(1, 0) = T(1);
+  a.insert(1, 1) = T(3);
+  sparselu_colamd.compute(a);
+  VERIFY_IS_EQUAL(sparselu_colamd.info(), Success);
+  VERIFY_IS_EQUAL(sparselu_colamd.absDeterminant(), T(6));
 }
 
 template <typename T>

@@ -335,6 +335,21 @@ void check_sparse_solving_real_cases(Solver& solver, const typename Solver::Matr
     std::cerr << "WARNING | found solution is different from the provided reference one\n";
   }
 }
+template <typename DenseMat>
+typename DenseMat::RealScalar sparse_determinant_tolerance(const DenseMat& dA) {
+  using Scalar = typename DenseMat::Scalar;
+  using RealScalar = typename DenseMat::RealScalar;
+  // d det(A) = det(A) tr(A^{-1} dA). With the LU backward error |dA| <= gamma_n |L||U| (Higham, ASNA, Thm. 9.3) and
+  // |L||U| ~ |A|, each determinant is off by about n eps cond |det(A)|, cond = sum_ij |A^{-1}_ji| |A_ij| >= n, which
+  // is unbounded for the matrices check_sparse_square_determinant draws. The factor 8 is empirical: partial pivoting
+  // stays below 0.5. The test_precision floor admits the growth of threshold pivoting, which |L||U| ~ |A| ignores;
+  // UMFPACK's symmetric strategy takes diagonal pivots down to 1e-3 of the column maximum.
+  const RealScalar cond = dA.inverse().transpose().cwiseAbs().cwiseProduct(dA.cwiseAbs()).sum();
+  const RealScalar tolerance =
+      numext::maxi(test_precision<Scalar>(), RealScalar(8 * dA.rows()) * NumTraits<RealScalar>::epsilon() * cond);
+  VERIFY((numext::isfinite)(tolerance));
+  return tolerance;
+}
 template <typename Solver, typename DenseMat>
 void check_sparse_determinant(Solver& solver, const typename Solver::MatrixType& A, const DenseMat& dA) {
   using Mat = typename Solver::MatrixType;
@@ -347,15 +362,7 @@ void check_sparse_determinant(Solver& solver, const typename Solver::MatrixType&
     return;
   }
 
-  // d det(A) = det(A) tr(A^{-1} dA). With the LU backward error |dA| <= gamma_n |L||U| (Higham, ASNA, Thm. 9.3) and
-  // |L||U| ~ |A|, each determinant is off by about n eps cond |det(A)|, cond = sum_ij |A^{-1}_ji| |A_ij| >= n, which
-  // is unbounded for the matrices check_sparse_square_determinant draws. The factor 8 is empirical: partial pivoting
-  // stays below 0.5. The test_precision floor admits the growth of threshold pivoting, which |L||U| ~ |A| ignores;
-  // UMFPACK's symmetric strategy takes diagonal pivots down to 1e-3 of the column maximum.
-  const RealScalar cond = dA.inverse().transpose().cwiseAbs().cwiseProduct(dA.cwiseAbs()).sum();
-  const RealScalar tolerance =
-      numext::maxi(test_precision<Scalar>(), RealScalar(8 * dA.rows()) * NumTraits<RealScalar>::epsilon() * cond);
-  VERIFY((numext::isfinite)(tolerance));
+  const RealScalar tolerance = sparse_determinant_tolerance(dA);
   const Scalar refDet = dA.determinant();
   VERIFY(numext::abs(solver.determinant() - refDet) <= tolerance * numext::abs(refDet));
 }
@@ -372,7 +379,7 @@ void check_sparse_abs_determinant(Solver& solver, const typename Solver::MatrixT
   }
 
   Scalar refDet = abs(dA.determinant());
-  VERIFY_IS_APPROX(refDet, solver.absDeterminant());
+  VERIFY(numext::abs(refDet - solver.absDeterminant()) <= sparse_determinant_tolerance(dA) * numext::abs(refDet));
 }
 
 template <typename Solver, typename DenseMat>
@@ -389,7 +396,8 @@ void check_sparse_log_abs_determinant(Solver& solver, const typename Solver::Mat
 
   Scalar refDet = dA.determinant();
   RealScalar refAbsDet = numext::abs(refDet);
-  VERIFY_IS_APPROX(refAbsDet, solver.absDeterminant());
+  const RealScalar tolerance = sparse_determinant_tolerance(dA);
+  VERIFY(numext::abs(refAbsDet - solver.absDeterminant()) <= tolerance * refAbsDet);
   VERIFY_IS_APPROX(numext::sign(refDet), solver.signDeterminant());
   // log|det| crosses zero, so the meaningful bound here is absolute once |log|det|| drops below one.
   RealScalar refLogAbsDet = numext::log(refAbsDet);

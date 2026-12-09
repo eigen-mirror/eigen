@@ -1146,7 +1146,10 @@ void array_real(const ArrayType& m) {
   VERIFY((!(m1 > m2) == (m1 <= m2)).all());
 
   VERIFY_IS_APPROX(sin(m1.asin()), m1);
-  VERIFY_IS_APPROX(cos(m1.acos()), m1);
+  // Near x = 0, rounding acos(x) near pi/2 gives an absolute error of order epsilon in cos(acos(x)).
+  // Evaluate before the scalar comparison so packet math is exercised when available.
+  const ArrayType roundTrip = cos(m1.acos());
+  VERIFY(((roundTrip - m1).abs() <= RealScalar(8) * NumTraits<RealScalar>::epsilon()).all());
   VERIFY_IS_APPROX(tan(m1.atan()), m1);
   VERIFY_IS_APPROX(sinh(m1), Scalar(0.5) * (exp(m1) - exp(-m1)));
   VERIFY_IS_APPROX(cosh(m1), Scalar(0.5) * (exp(m1) + exp(-m1)));

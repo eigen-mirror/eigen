@@ -672,7 +672,8 @@ void bdcsvd_invalid_input_resets() {
   using Vec = Matrix<RealScalar, Dynamic, 1>;
   const RealScalar nan = std::numeric_limits<RealScalar>::quiet_NaN();
   for (const Index n : {8, 20}) {
-    const Mat valid = Mat::Random(n, n);
+    Mat valid = Mat::Random(n, n);
+    valid.diagonal().array() += RealScalar(n + 1);
     Mat invalid = valid;
     invalid(n / 2, 1) = nan;
     BDCSVD<Mat> svd;
@@ -683,7 +684,8 @@ void bdcsvd_invalid_input_resets() {
     VERIFY_IS_EQUAL(svd.nonzeroSingularValues(), 0);
     VERIFY(svd.singularValues().isZero());
 
-    const Vec d = Vec::Random(n), e = Vec::Random(n - 1);
+    // Strict diagonal dominance keeps the valid bidiagonal away from numerical rank loss.
+    const Vec d = Vec::Random(n).array() + RealScalar(3), e = Vec::Random(n - 1);
     Vec badDiagonal = d;
     badDiagonal(n / 2) = nan;
     svd.compute(d, e);

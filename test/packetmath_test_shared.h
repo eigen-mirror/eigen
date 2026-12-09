@@ -452,14 +452,17 @@ struct packet_helper<false, Packet> {
     VERIFY(test::areApprox(ref, data2, 2 * PacketSize) && #POP);                                \
   }
 
-#define CHECK_CWISE3_IF(COND, REFOP, POP)                                                           \
+#define CHECK_CWISE3_IF_WITH(COND, REFOP, POP, CHECK)                                               \
   if (COND) {                                                                                       \
     test::packet_helper<COND, Packet> h;                                                            \
     for (int i = 0; i < PacketSize; ++i)                                                            \
       ref[i] = Scalar(REFOP(data1[i], data1[i + PacketSize], data1[i + 2 * PacketSize]));           \
     h.store(data2, POP(h.load(data1), h.load(data1 + PacketSize), h.load(data1 + 2 * PacketSize))); \
-    VERIFY(test::areApprox(ref, data2, PacketSize) && #POP);                                        \
+    VERIFY((CHECK) && #POP);                                                                        \
   }
+
+#define CHECK_CWISE3_IF(COND, REFOP, POP) \
+  CHECK_CWISE3_IF_WITH(COND, REFOP, POP, test::areApprox(ref, data2, PacketSize))
 
 // Specialize the runall struct in your test file by defining run().
 template <typename Scalar, typename PacketType, bool IsComplex = NumTraits<Scalar>::IsComplex,

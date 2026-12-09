@@ -107,7 +107,8 @@ void ctms_decompositions() {
   const Matrix A(Matrix::Random(size, size)), B(Matrix::Random(size, size));
   Matrix X(size, size);
   const ComplexMatrix complexA(ComplexMatrix::Random(size, size));
-  const Matrix saA = A.adjoint() * A;
+  Matrix saA = A.adjoint() * A;
+  saA.diagonal().array() += Scalar(1);  // Keep the Gram matrix positive definite after rounding.
   const Vector b(Vector::Random(size));
   Vector x(size);
 

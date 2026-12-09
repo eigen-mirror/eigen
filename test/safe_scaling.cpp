@@ -794,8 +794,8 @@ void check_scaled_product_real() {
     const long double tolerance = 4 * NumTraits<RealScalar>::epsilon() * (std::max)(1.0L, std::abs(expectedLog));
     if ((std::isfinite)(expectedLog))
       VERIFY(std::abs(static_cast<long double>(scaled.logAbs()) - expectedLog) <= tolerance);
-    else  // a zero factor
-      VERIFY_IS_EQUAL(static_cast<long double>(scaled.logAbs()), expectedLog);
+    else
+      VERIFY(identical(static_cast<long double>(scaled.logAbs()), expectedLog));
     if ((std::isnormal)(expected))
       ++normalResults;
     else

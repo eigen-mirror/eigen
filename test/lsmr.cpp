@@ -49,6 +49,8 @@ void test_lsmr_dense() {
     DenseVector b = DenseVector::Random(rows);
 
     LSMR<DenseMatrix> lsmr(A);
+    // Near-square random systems can require more than 2 * cols iterations at this tolerance.
+    lsmr.setMaxIterations(4 * cols);
     lsmr.setTolerance(NumTraits<RealScalar>::epsilon() * RealScalar(100));
     DenseVector x = lsmr.solve(b);
     VERIFY_IS_EQUAL(lsmr.info(), Success);

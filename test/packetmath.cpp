@@ -766,13 +766,32 @@ struct eigen_optimization_barrier_test<
   }
 };
 
+template <typename Scalar>
+bool madd_approx(const Scalar* ref, const Scalar* actual, const Scalar*, int size) {
+  return test::areApprox(ref, actual, size);
+}
+
+template <typename Real>
+bool madd_approx(const std::complex<Real>* ref, const std::complex<Real>* actual, const std::complex<Real>* data,
+                 int size) {
+  for (int i = 0; i < size; ++i) {
+    // Each component sums two real products and an addend. Bound rounding in both evaluations before cancellation.
+    const Real scale = std::abs(data[i]) * std::abs(data[i + size]) + std::abs(data[i + 2 * size]);
+    if (!(std::abs(ref[i] - actual[i]) <= 8 * NumTraits<Real>::epsilon() * scale)) return false;
+  }
+  return true;
+}
+
+#define CHECK_MADD_IF(COND, REFOP, POP) \
+  CHECK_CWISE3_IF_WITH(COND, REFOP, POP, madd_approx(ref, data2, data1, PacketSize))
+
 template <typename Scalar, typename Packet, bool HasNegate = internal::packet_traits<Scalar>::HasNegate>
 struct negate_test_impl {
   static void run_negate(Scalar* data1, Scalar* data2, Scalar* ref, int PacketSize) {
     CHECK_CWISE1_IF(HasNegate, test::negate, internal::pnegate);
   }
   static void run_nmsub(Scalar* data1, Scalar* data2, Scalar* ref, int PacketSize) {
-    CHECK_CWISE3_IF(HasNegate, REF_NMSUB, internal::pnmsub);
+    CHECK_MADD_IF(HasNegate, REF_NMSUB, internal::pnmsub);
   }
 };
 
@@ -1214,7 +1233,7 @@ void packetmath() {
 #if !defined(__FAST_MATH__)  // -fno-signed-zeros leaves the sign of a zero unspecified
   packetmath_madd_variants_zero_sign<Scalar, Packet>();
 #endif
-  CHECK_CWISE3_IF(PacketTraits::HasMul && PacketTraits::HasAdd, REF_MADD, internal::pmadd);
+  CHECK_MADD_IF(PacketTraits::HasMul && PacketTraits::HasAdd, REF_MADD, internal::pmadd);
   if (!std::is_same<Scalar, bool>::value && NumTraits<Scalar>::IsSigned) {
     nmsub_test<Scalar, Packet>(data1, data2, ref, PacketSize);
   }
@@ -1228,8 +1247,8 @@ void packetmath() {
     data1[i + 2 * PacketSize] = Scalar(0) - abs_helper(internal::random<Scalar>());
   }
   if (!std::is_same<Scalar, bool>::value && NumTraits<Scalar>::IsSigned) {
-    CHECK_CWISE3_IF(PacketTraits::HasMul && PacketTraits::HasSub, REF_MSUB, internal::pmsub);
-    CHECK_CWISE3_IF(PacketTraits::HasMul && PacketTraits::HasSub, REF_NMADD, internal::pnmadd);
+    CHECK_MADD_IF(PacketTraits::HasMul && PacketTraits::HasSub, REF_MSUB, internal::pmsub);
+    CHECK_MADD_IF(PacketTraits::HasMul && PacketTraits::HasSub, REF_NMADD, internal::pnmadd);
   }
 
   CHECK_CWISE1_IF(PacketTraits::HasSqrt, numext::sqrt, internal::psqrt);

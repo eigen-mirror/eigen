@@ -76,7 +76,19 @@ void testGeneral(const MatrixType& m, const typename MatrixType::RealScalar& tol
   RealScalar tol2 = tol * RealScalar(m.rows() * m.rows());
 
   for (int i = 0; i < g_repeat; ++i) {
-    generateTestMatrix<MatrixType>::run(m1, m.rows());
+    // A nonnormal matrix can be nearly singular even when its eigenvalues have comparable magnitudes.
+    RealScalar rcond = 0;
+    for (int draw = 0; draw < 100; ++draw) {
+      generateTestMatrix<MatrixType>::run(m1, m.rows());
+      rcond = m1.partialPivLu().rcond();
+      if (rcond >= RealScalar(0.01)) break;
+    }
+    if (!(rcond >= RealScalar(0.01))) {
+      std::cerr << "No well-conditioned " << m.rows() << "x" << m.cols()
+                << " matrix in 100 draws; last rcond = " << rcond << '\n';
+      VERIFY(rcond >= RealScalar(0.01));
+      return;
+    }
     MatrixPower<MatrixType> mpow(m1);
 
     x = internal::random<RealScalar>();

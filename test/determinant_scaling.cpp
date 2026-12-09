@@ -49,8 +49,10 @@ struct ScaledProblem {
     for (Index i = 0; i < size; ++i) {
       Scalar pivot = Scalar(internal::random<RealScalar>(RealScalar(1), RealScalar(2)));
       // A random sign or phase, except where L L^T needs a real square root.
-      if (symmetry == General || (symmetry == SymmetricComplex && NumTraits<Scalar>::IsComplex))
-        pivot *= numext::sign(internal::random<Scalar>());
+      if (symmetry == General || (symmetry == SymmetricComplex && NumTraits<Scalar>::IsComplex)) {
+        const Scalar phase = numext::sign(internal::random<Scalar>());
+        if (!numext::is_exactly_zero(phase)) pivot *= phase;
+      }
       if (symmetry == HermitianIndefinite && i % 3 == 0) pivot = -pivot;
       pivots[i] = pivot;
       determinant *= pivot;

@@ -354,7 +354,10 @@ void sparse_basic(const SparseMatrixType& ref) {
     VERIFY_IS_APPROX((RealScalar(0.5) * refM4 + (refM3 + m3)).eval(), RealScalar(0.5) * refM4 + (refM3 + refM3));
     VERIFY_IS_APPROX((RealScalar(0.5) * refM4 + (m3 + refM3)).eval(), RealScalar(0.5) * refM4 + (refM3 + refM3));
 
-    VERIFY_IS_APPROX(m1.sum(), refM1.sum());
+    // Only the stored entries contribute rounding error in either summation order.
+    const RealScalar rounding = RealScalar(2 * m1.nonZeros()) * NumTraits<RealScalar>::epsilon();
+    VERIFY(rounding < RealScalar(1));
+    VERIFY(numext::abs(m1.sum() - refM1.sum()) <= rounding / (1 - rounding) * refM1.cwiseAbs().sum());
 
     m4 = m1;
     refM4 = m4;

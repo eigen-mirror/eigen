@@ -315,15 +315,19 @@ void redux_block_boundary() {
       // A strict sub-block keeps the reduction off the linear path.
       Mat m = Mat::Random(rows + 3, cols + 3);
       Scalar ref_sum(0);
+      RealScalar sum_abs(0);
       RealScalar ref_min = numext::real(m(0, 0)), ref_max = numext::real(m(0, 0)), ref_sqnorm(0);
       for (Index j = 0; j < cols; ++j)
         for (Index i = 0; i < rows; ++i) {
           ref_sum += m(i, j);
+          sum_abs += numext::abs(m(i, j));
           ref_sqnorm += numext::abs2(m(i, j));
           ref_min = (std::min)(ref_min, numext::real(m(i, j)));
           ref_max = (std::max)(ref_max, numext::real(m(i, j)));
         }
-      VERIFY_IS_APPROX(m.block(0, 0, rows, cols).sum(), ref_sum);
+      // The packet and reference sums may cancel in different orders.
+      const RealScalar rounding = RealScalar(2 * rows * cols) * NumTraits<RealScalar>::epsilon();
+      VERIFY(numext::abs(m.block(0, 0, rows, cols).sum() - ref_sum) <= rounding / (1 - rounding) * sum_abs);
       VERIFY_IS_APPROX(m.block(0, 0, rows, cols).squaredNorm(), ref_sqnorm);
       VERIFY_IS_APPROX(m.block(0, 0, rows, cols).real().minCoeff(), ref_min);
       VERIFY_IS_APPROX(m.block(0, 0, rows, cols).real().maxCoeff(), ref_max);

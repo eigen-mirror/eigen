@@ -94,6 +94,8 @@ void svd_check_full(const MatrixType& m, const SvdType& svd) {
 template <typename MatrixType, typename SvdType, typename RhsType, typename SolutionType>
 bool svd_check_normal_equation(const MatrixType& m, const SvdType& svd, const RhsType& rhs, const SolutionType& x) {
   using RealScalar = typename MatrixType::RealScalar;
+  // If every singular direction was discarded, the truncated pseudoinverse is exactly zero.
+  if (svd.rank() == 0) return (x.array() == typename SolutionType::Scalar(0)).all();
   const RealScalar matrix_norm = m.stableNorm();
   const RealScalar rhs_norm = rhs.stableNorm();
   // Truncation gives A^H (A X - B) = -sum_{i >= rank} sigma_i v_i u_i^H B.
@@ -209,6 +211,13 @@ void svd_normal_equation_roundoff() {
   x(0, 0) = Scalar(RealScalar(1) + 32 * NumTraits<RealScalar>::epsilon());
   VERIFY(svd_check_normal_equation(m, scalar_svd, rhs, x));
   x(0, 0) = Scalar(RealScalar(1) + 33 * NumTraits<RealScalar>::epsilon());
+  VERIFY(!svd_check_normal_equation(m, scalar_svd, rhs, x));
+
+  // If the rank threshold discards the whole spectrum, only the zero solution is valid.
+  scalar_svd.setThreshold(RealScalar(2));
+  x.setZero();
+  VERIFY(svd_check_normal_equation(m, scalar_svd, rhs, x));
+  x.setOnes();
   VERIFY(!svd_check_normal_equation(m, scalar_svd, rhs, x));
 
   // A discarded singular direction must contribute its truncation allowance.

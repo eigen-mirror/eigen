@@ -56,16 +56,17 @@ void generalized_eigensolver_real(const MatrixType& m) {
   {
     GeneralizedEigenSolver<MatrixType> eig(rows);
     eig.compute(a, b);
+    VERIFY_IS_EQUAL(eig.info(), Success);
+    const auto V = eig.eigenvectors();
+    const Scalar tolerance = Scalar(4 * rows) * NumTraits<Scalar>::epsilon();
     for (Index k = 0; k < cols; ++k) {
+      // Check beta*A*v = alpha*B*v without magnifying errors in B*v when beta is small.
+      VERIFY(generalized_eigenpair_backward_error(a, b, eig.alphas()(k), eig.betas()(k), V.col(k)) <= tolerance);
       Matrix<ComplexScalar, Dynamic, Dynamic> tmp =
           (eig.betas()(k) * a).template cast<ComplexScalar>() - eig.alphas()(k) * b;
       if (tmp.size() > 1 && tmp.norm() > (std::numeric_limits<Scalar>::min)()) tmp /= tmp.norm();
       VERIFY_IS_MUCH_SMALLER_THAN(std::abs(tmp.determinant()), Scalar(1));
     }
-    // check eigenvectors
-    typename GeneralizedEigenSolver<MatrixType>::EigenvectorsType D = eig.eigenvalues().asDiagonal();
-    typename GeneralizedEigenSolver<MatrixType>::EigenvectorsType V = eig.eigenvectors();
-    VERIFY_IS_APPROX(a * V, b * V * D);
   }
 
   // regression test for bug 1098
