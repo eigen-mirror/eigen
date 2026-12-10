@@ -2479,6 +2479,61 @@ void sparse_nonrepeatable_selfadjoint() {
   VERIFY_IS_EQUAL(MatrixXd(result), MatrixXd(upper));
 }
 
+// resize() and conservativeResize() take non-negative sizes: an outer size of -1 used to slip through as a 0-entry
+// outer index array. An outer size whose outer index array needs more than PTRDIFF_MAX bytes is refused with
+// std::bad_alloc, including highest(), where outerSize + 1 overflows Index, and the matrix keeps its contents.
+template <int Options>
+void sparse_resize_invalid_sizes() {
+  using SpMat = SparseMatrix<double, Options>;
+  SpMat m(3, 3);
+  m.insert(1, 1) = 2.0;
+  m.makeCompressed();
+  VERIFY_RAISES_ASSERT(SpMat(-1, 3));
+  VERIFY_RAISES_ASSERT(SpMat(3, -1));
+  VERIFY_RAISES_ASSERT(m.resize(-1, 3));
+  VERIFY_RAISES_ASSERT(m.resize(3, -1));
+  VERIFY_RAISES_ASSERT(m.conservativeResize(-1, 3));
+  VERIFY_RAISES_ASSERT(m.conservativeResize(3, -1));
+#ifdef EIGEN_EXCEPTIONS
+  // With a 32-bit Index, highest() / sizeof(int) + 1 ints fit PTRDIFF_MAX bytes and would really be allocated.
+  std::vector<Index> outerSizes{NumTraits<Index>::highest()};
+  if (sizeof(Index) >= sizeof(std::ptrdiff_t)) outerSizes.push_back(NumTraits<Index>::highest() / Index(sizeof(int)));
+  for (bool compressed : {true, false}) {
+    if (!compressed) m.uncompress();
+    for (Index outer : outerSizes) {
+      // The requested inner size differs from the current one, so that assigning it before the allocation shows.
+      Index rows = SpMat::IsRowMajor ? outer : 4, cols = SpMat::IsRowMajor ? 4 : outer;
+      for (bool conservative : {false, true}) {
+        bool threw = false;
+        try {
+          if (conservative)
+            m.conservativeResize(rows, cols);
+          else
+            m.resize(rows, cols);
+        } catch (const std::bad_alloc&) {
+          threw = true;
+        }
+        VERIFY(threw);
+        VERIFY_IS_EQUAL(m.rows(), 3);
+        VERIFY_IS_EQUAL(m.cols(), 3);
+        VERIFY_IS_EQUAL(m.isCompressed(), compressed);
+        // A compressed matrix stores exactly its nonzeros: resize() used to clear them before the allocation threw.
+        if (compressed) VERIFY_IS_EQUAL(m.data().size(), 1);
+        VERIFY_IS_EQUAL(m.nonZeros(), 1);
+        VERIFY_IS_EQUAL(m.coeff(1, 1), 2.0);
+      }
+    }
+  }
+  m.makeCompressed();
+#endif
+  VERIFY_IS_EQUAL(m.rows(), 3);
+  VERIFY_IS_EQUAL(m.nonZeros(), 1);
+  m.coeffRef(0, 2) = 1.0;
+  VERIFY_IS_EQUAL(m.nonZeros(), 2);
+  VERIFY_IS_EQUAL(m.coeff(1, 1), 2.0);
+  VERIFY_IS_EQUAL(m.coeff(0, 2), 1.0);
+}
+
 EIGEN_DECLARE_TEST(sparse_basic) {
   CALL_SUBTEST_3(sparse_wide_outer_triplets<ColMajor>());
   CALL_SUBTEST_3(sparse_wide_outer_triplets<RowMajor>());
@@ -2526,6 +2581,8 @@ EIGEN_DECLARE_TEST(sparse_basic) {
   CALL_SUBTEST_2((sparse_reserve_overflow<RowMajor, short>()));
   CALL_SUBTEST_2((sparse_reserve_bad_alloc<ColMajor>()));
   CALL_SUBTEST_2((sparse_reserve_bad_alloc<RowMajor>()));
+  CALL_SUBTEST_2((sparse_resize_invalid_sizes<ColMajor>()));
+  CALL_SUBTEST_2((sparse_resize_invalid_sizes<RowMajor>()));
   CALL_SUBTEST_2((sparse_insert_narrow_index<ColMajor>()));
   CALL_SUBTEST_2((sparse_insert_narrow_index<RowMajor>()));
   CALL_SUBTEST_2((sparse_insert_full_index_range<ColMajor>()));

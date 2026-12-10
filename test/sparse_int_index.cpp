@@ -120,6 +120,40 @@ void sparse_triplet_count_limit() {
 #endif
 }
 
+// With a 32-bit Index on a 64-bit host, highest() + 1 entries of the outer index array fit PTRDIFF_MAX bytes, so the
+// allocation alone does not refuse an outer size of highest(); m_outerSize + 1 then overflowed Index, and resize()
+// returned with an uninitialized outer index array. Both resizes must throw std::bad_alloc and keep the matrix.
+template <typename StorageIndex, int Options>
+void sparse_resize_highest_outer_size() {
+#ifdef EIGEN_EXCEPTIONS
+  using SpMat = SparseMatrix<double, Options, StorageIndex>;
+  Index highest = NumTraits<Index>::highest();
+  Index rows = SpMat::IsRowMajor ? highest : 4, cols = SpMat::IsRowMajor ? 4 : highest;
+  for (bool compressed : {true, false}) {
+    for (bool conservative : {false, true}) {
+      SpMat m(3, 3);
+      m.insert(1, 1) = 2.0;
+      if (compressed) m.makeCompressed();
+      bool threw = false;
+      try {
+        if (conservative)
+          m.conservativeResize(rows, cols);
+        else
+          m.resize(rows, cols);
+      } catch (const std::bad_alloc&) {
+        threw = true;
+      }
+      VERIFY(threw);
+      VERIFY_IS_EQUAL(m.rows(), 3);
+      VERIFY_IS_EQUAL(m.cols(), 3);
+      VERIFY_IS_EQUAL(m.isCompressed(), compressed);
+      VERIFY_IS_EQUAL(m.nonZeros(), 1);
+      VERIFY_IS_EQUAL(m.coeff(1, 1), 2.0);
+    }
+  }
+#endif
+}
+
 #ifdef EIGEN_HAS_OPENMP
 // The OpenMP kernel for column-major sparse * vector gives each thread a scratch stripe of rows() scalars at offset
 // t * rows(), and runs only if nonZeros() >= threads * rows(). That product used to be formed in Index. Here it is
@@ -179,6 +213,10 @@ EIGEN_DECLARE_TEST(sparse_int_index) {
   CALL_SUBTEST_3(sparselu_buffer_sizes::run());
   CALL_SUBTEST_3(sparse_triplet_count_limit());
   CALL_SUBTEST_3(sparse_wide_assembly_count());
+  CALL_SUBTEST_3((sparse_resize_highest_outer_size<signed char, ColMajor>()));
+  CALL_SUBTEST_3((sparse_resize_highest_outer_size<signed char, RowMajor>()));
+  CALL_SUBTEST_3((sparse_resize_highest_outer_size<int, ColMajor>()));
+  CALL_SUBTEST_3((sparse_resize_highest_outer_size<int, RowMajor>()));
 #ifdef EIGEN_HAS_OPENMP
   CALL_SUBTEST_2(sparse_dense_product_openmp_scratch_gate<double>());
 #endif

@@ -818,6 +818,7 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
    * \sa resize(), reserve(), setZero(), makeCompressed()
    */
   void conservativeResize(Index rows, Index cols) {
+    eigen_assert(rows >= 0 && cols >= 0 && "Invalid sizes when resizing a sparse matrix.");
     // If one dimension is null, then there is nothing to be preserved
     if (rows == 0 || cols == 0) return resize(rows, cols);
 
@@ -828,8 +829,9 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
     Index outerChange = newOuterSize - m_outerSize;
 
     if (outerChange != 0) {
-      m_outerIndex = internal::conditional_aligned_realloc_new_auto<StorageIndex, true>(m_outerIndex, newOuterSize + 1,
-                                                                                        m_outerSize + 1);
+      checkOuterSize(newOuterSize);
+      m_outerIndex = internal::conditional_aligned_realloc_new_auto<StorageIndex, true>(
+          m_outerIndex, std::size_t(newOuterSize) + 1, std::size_t(m_outerSize) + 1);
 
       if (!isCompressed())
         m_innerNonZeros = internal::conditional_aligned_realloc_new_auto<StorageIndex, true>(m_innerNonZeros,
@@ -887,15 +889,18 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
    * \sa reserve(), setZero()
    */
   void resize(Index rows, Index cols) {
+    eigen_assert(rows >= 0 && cols >= 0 && "Invalid sizes when resizing a sparse matrix.");
     const Index outerSize = IsRowMajor ? rows : cols;
-    m_innerSize = IsRowMajor ? cols : rows;
-    m_data.clear();
 
+    // Allocate before clearing anything, so that std::bad_alloc leaves the matrix unchanged.
     if ((m_outerIndex == 0) || (m_outerSize != outerSize)) {
-      m_outerIndex = internal::conditional_aligned_realloc_new_auto<StorageIndex, true>(m_outerIndex, outerSize + 1,
-                                                                                        m_outerSize + 1);
+      checkOuterSize(outerSize);
+      m_outerIndex = internal::conditional_aligned_realloc_new_auto<StorageIndex, true>(
+          m_outerIndex, std::size_t(outerSize) + 1, std::size_t(m_outerSize) + 1);
       m_outerSize = outerSize;
     }
+    m_innerSize = IsRowMajor ? cols : rows;
+    m_data.clear();
 
     internal::conditional_aligned_delete_auto<StorageIndex, true>(m_innerNonZeros, m_outerSize);
     m_innerNonZeros = 0;
@@ -1127,6 +1132,16 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
 #endif
 
  protected:
+  // The outer index array holds outerSize + 1 entries. Throws std::bad_alloc unless outerSize + 1 <= highest(), since
+  // m_outerSize + 1 is formed in Index, and (outerSize + 1) * sizeof(StorageIndex) <= PTRDIFF_MAX. It compares before
+  // any conversion to std::size_t, which truncates an Index wider than std::size_t.
+  static void checkOuterSize(Index outerSize) {
+    if (outerSize >= NumTraits<Index>::highest() ||
+        std::uintmax_t(outerSize) >=
+            std::uintmax_t((std::numeric_limits<std::ptrdiff_t>::max)()) / sizeof(StorageIndex))
+      internal::throw_std_bad_alloc();
+  }
+
   template <typename Other>
   void initAssignment(const Other& other) {
     resize(other.rows(), other.cols());
