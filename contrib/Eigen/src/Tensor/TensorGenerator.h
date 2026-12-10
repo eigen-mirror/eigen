@@ -108,7 +108,7 @@ struct TensorEvaluator<const TensorGeneratorOp<Generator, ArgType>, Device> {
         if (m_strides[i] != 0) m_fast_strides[i] = IndexDivisor(m_strides[i]);
       }
     } else {
-      m_strides[NumDims - 1] = 1;
+      m_strides[NumDims > 0 ? NumDims - 1 : 0] = 1;
       EIGEN_UNROLL_LOOP
       for (int i = NumDims - 2; i >= 0; --i) {
         m_strides[i] = m_strides[i + 1] * m_dimensions[i + 1];
@@ -258,7 +258,7 @@ struct TensorEvaluator<const TensorGeneratorOp<Generator, ArgType>, Device> {
         index -= idx * m_strides[i];
         coords[i] = idx;
       }
-      coords[NumDims - 1] = index;
+      coords[NumDims > 0 ? NumDims - 1 : 0] = index;
     }
   }
 

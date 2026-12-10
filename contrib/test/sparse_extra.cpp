@@ -408,7 +408,7 @@ void check_sparse_inverse_random_entries() {
   using MatrixType = SparseMatrix<Scalar>;
   const Index n = 40;
 
-  std::vector<Triplet<Scalar> > triplets;
+  std::vector<Triplet<Scalar, Index>> triplets;
   for (Index i = 0; i < n; ++i) {
     triplets.emplace_back(i, i, Scalar(RealScalar(8)) + internal::random<Scalar>());
     for (int k = 0; k < 4; ++k) {

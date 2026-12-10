@@ -161,7 +161,7 @@ void test_idrs_default_accuracy() {
   using SpMat = SparseMatrix<float>;
   const float eps = NumTraits<float>::epsilon();
   for (Index n : {40, 10000}) {
-    std::vector<Triplet<float>> triplets;
+    std::vector<Triplet<float, Index>> triplets;
     for (Index i = 0; i < n; ++i) {
       triplets.emplace_back(i, i, 4.0f);
       if (i + 1 < n) {
@@ -191,7 +191,7 @@ void test_idrs_final_residual() {
   const Index n = 120;
   VectorXd d(n);
   for (Index i = 0; i < n; ++i) d(i) = std::pow(1e4, double((i * 7) % 9) / 8.0 - 0.5);
-  std::vector<Triplet<double>> triplets;
+  std::vector<Triplet<double, Index>> triplets;
   for (Index i = 0; i < n; ++i) {
     triplets.emplace_back(i, i, d(i) * d(i) * 4);
     if (i + 1 < n) {
@@ -218,7 +218,7 @@ void test_idrs_final_residual() {
 // The 5-point Laplacian on an m x m grid.
 template <typename SpMat>
 SpMat idrs_poisson2d(Index m) {
-  std::vector<Triplet<double>> triplets;
+  std::vector<Triplet<double, Index>> triplets;
   for (Index i = 0; i < m; ++i) {
     for (Index j = 0; j < m; ++j) {
       const Index k = i * m + j;

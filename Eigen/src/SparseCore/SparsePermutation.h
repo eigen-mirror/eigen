@@ -107,11 +107,12 @@ struct permutation_matrix_product<ExpressionType, Side, Transposed, SparseShape>
     ResultType result(tmp.rows(), tmp.cols());
 
     for (Index j = 0; j < tmp.outerSize(); j++) {
-      Index jp = perm.indices().coeff(j);
+      Index jp = convert_index<Index>(perm.indices().coeff(j));
       Index jsrc = NeedInversePermutation ? jp : j;
       Index jdst = NeedInversePermutation ? j : jp;
-      Index begin = tmp.outerIndexPtr()[jsrc];
-      Index end = tmp.isCompressed() ? tmp.outerIndexPtr()[jsrc + 1] : begin + tmp.innerNonZeroPtr()[jsrc];
+      Index begin = convert_index<Index>(tmp.outerIndexPtr()[jsrc]);
+      Index end = convert_index<Index>(tmp.isCompressed() ? tmp.outerIndexPtr()[jsrc + 1]
+                                                          : tmp.outerIndexPtr()[jsrc] + tmp.innerNonZeroPtr()[jsrc]);
       result.outerIndexPtr()[jdst + 1] += end - begin;
     }
 
@@ -119,12 +120,13 @@ struct permutation_matrix_product<ExpressionType, Side, Transposed, SparseShape>
     result.resizeNonZeros(result.nonZeros());
 
     for (Index j = 0; j < tmp.outerSize(); j++) {
-      Index jp = perm.indices().coeff(j);
+      Index jp = convert_index<Index>(perm.indices().coeff(j));
       Index jsrc = NeedInversePermutation ? jp : j;
       Index jdst = NeedInversePermutation ? j : jp;
-      Index begin = tmp.outerIndexPtr()[jsrc];
-      Index end = tmp.isCompressed() ? tmp.outerIndexPtr()[jsrc + 1] : begin + tmp.innerNonZeroPtr()[jsrc];
-      Index target = result.outerIndexPtr()[jdst];
+      Index begin = convert_index<Index>(tmp.outerIndexPtr()[jsrc]);
+      Index end = convert_index<Index>(tmp.isCompressed() ? tmp.outerIndexPtr()[jsrc + 1]
+                                                          : tmp.outerIndexPtr()[jsrc] + tmp.innerNonZeroPtr()[jsrc]);
+      Index target = convert_index<Index>(result.outerIndexPtr()[jdst]);
       std::transform(tmp.innerIndexPtr() + begin, tmp.innerIndexPtr() + end, result.innerIndexPtr() + target,
                      [](StorageIndex i) { return convert_index<ResultIndex>(i); });
       smart_copy(tmp.valuePtr() + begin, tmp.valuePtr() + end, result.valuePtr() + target);
@@ -154,8 +156,9 @@ struct permutation_matrix_product<ExpressionType, Side, Transposed, SparseShape>
     ResultType result(tmp.rows(), tmp.cols());
 
     for (Index j = 0; j < tmp.outerSize(); j++) {
-      Index begin = tmp.outerIndexPtr()[j];
-      Index end = tmp.isCompressed() ? tmp.outerIndexPtr()[j + 1] : begin + tmp.innerNonZeroPtr()[j];
+      Index begin = convert_index<Index>(tmp.outerIndexPtr()[j]);
+      Index end = convert_index<Index>(tmp.isCompressed() ? tmp.outerIndexPtr()[j + 1]
+                                                          : tmp.outerIndexPtr()[j] + tmp.innerNonZeroPtr()[j]);
       result.outerIndexPtr()[j + 1] += end - begin;
     }
 
@@ -163,11 +166,14 @@ struct permutation_matrix_product<ExpressionType, Side, Transposed, SparseShape>
     result.resizeNonZeros(result.nonZeros());
 
     for (Index j = 0; j < tmp.outerSize(); j++) {
-      Index begin = tmp.outerIndexPtr()[j];
-      Index end = tmp.isCompressed() ? tmp.outerIndexPtr()[j + 1] : begin + tmp.innerNonZeroPtr()[j];
-      Index target = result.outerIndexPtr()[j];
+      Index begin = convert_index<Index>(tmp.outerIndexPtr()[j]);
+      Index end = convert_index<Index>(tmp.isCompressed() ? tmp.outerIndexPtr()[j + 1]
+                                                          : tmp.outerIndexPtr()[j] + tmp.innerNonZeroPtr()[j]);
+      Index target = convert_index<Index>(result.outerIndexPtr()[j]);
       std::transform(tmp.innerIndexPtr() + begin, tmp.innerIndexPtr() + end, result.innerIndexPtr() + target,
-                     [&innerPerm](StorageIndex i) { return convert_index<ResultIndex>(innerPerm.indices().coeff(i)); });
+                     [&innerPerm](StorageIndex i) {
+                       return convert_index<ResultIndex>(innerPerm.indices().coeff(convert_index<Index>(i)));
+                     });
       smart_copy(tmp.valuePtr() + begin, tmp.valuePtr() + end, result.valuePtr() + target);
     }
     // the inner indices were permuted, and must be sorted

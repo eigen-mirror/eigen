@@ -64,8 +64,8 @@ struct lapacke_partial_lu {
     if (info == -4) {
       // High-level LAPACKE may reject NaN inputs before calling LAPACK. Eigen's native path preserves determinant
       // propagation for these values.
-      return generic_partial_lu_impl<Scalar, StorageOrder, lapack_int, Dynamic>::blocked_lu(
-          rows, cols, lu_data, luStride, row_transpositions, nb_transpositions, maxBlockSize);
+      return convert_index<lapack_int>(generic_partial_lu_impl<Scalar, StorageOrder, lapack_int, Dynamic>::blocked_lu(
+          rows, cols, lu_data, luStride, row_transpositions, nb_transpositions, maxBlockSize));
     }
     eigen_assert(info >= 0);
 

@@ -791,7 +791,8 @@ void check_scaled_product_real() {
     // log(mantissa) and exponent log(2) each round once, and the mantissa is the eager one: the log is right
     // whether or not the product itself is representable.
     const long double expectedLog = eager.logAbs();
-    const long double tolerance = 4 * NumTraits<RealScalar>::epsilon() * (std::max)(1.0L, std::abs(expectedLog));
+    const long double tolerance =
+        4 * static_cast<long double>(NumTraits<RealScalar>::epsilon()) * (std::max)(1.0L, std::abs(expectedLog));
     if ((std::isfinite)(expectedLog))
       VERIFY(std::abs(static_cast<long double>(scaled.logAbs()) - expectedLog) <= tolerance);
     else
@@ -818,8 +819,8 @@ void check_scaled_product_real() {
     }
     const long double expectedLog = eager.logAbs();
     if (!(std::isfinite)(expectedLog)) continue;
-    const long double tolerance =
-        (4 + 2 * size) * NumTraits<RealScalar>::epsilon() * (std::max)(1.0L, std::abs(expectedLog));
+    const long double tolerance = (4 + 2 * size) * static_cast<long double>(NumTraits<RealScalar>::epsilon()) *
+                                  (std::max)(1.0L, std::abs(expectedLog));
     VERIFY(std::abs(static_cast<long double>(internal::scaled_prod(factors).logAbs()) - expectedLog) <= tolerance);
   }
   // At the block bound, just inside it and just outside it, with partial products that overflow and that do not.

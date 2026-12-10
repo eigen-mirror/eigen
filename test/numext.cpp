@@ -1144,7 +1144,7 @@ void check_complex_divide_extreme() {
 template <typename T>
 void check_complex_divide_ties_and_zero_signs() {
   using Complex = std::complex<T>;
-  const T zero(0), one(1);
+  const T one(1);
   const T highest = (std::numeric_limits<T>::max)();
   const T denorm_min = std::numeric_limits<T>::denorm_min();
   const T inf = std::numeric_limits<T>::infinity();
@@ -1161,6 +1161,7 @@ void check_complex_divide_ties_and_zero_signs() {
   }
   const T tiny_cases[] = {denorm_min, -denorm_min};
 #if !EIGEN_ARCH_ARM  // 32-bit ARM flushes subnormals.
+  const T zero(0);
   for (const T tiny : tiny_cases) {
     const Complex q = numext::divide(Complex(tiny, highest), Complex(one, zero));
     VERIFY_IS_EQUAL(q.real(), tiny);

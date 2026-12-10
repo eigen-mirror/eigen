@@ -133,7 +133,7 @@ class sparse_product_terms {
   class Term {
    public:
     EIGEN_ALWAYS_INLINE Term(const LhsEvaluator& lhsEval, const RhsIterator& rhsIt)
-        : m_it(lhsEval, rhsIt.index()), m_y(rhsIt.value()) {}
+        : m_it(lhsEval, Index(rhsIt.index())), m_y(rhsIt.value()) {}
     EIGEN_ALWAYS_INLINE explicit operator bool() const { return bool(m_it); }
     EIGEN_ALWAYS_INLINE Term& operator++() {
       ++m_it;
@@ -157,14 +157,14 @@ class sparse_product_terms {
   Index count() const { return m_terms; }
   Index maxEntries() const { return m_entries; }
   void range(StorageIndex& lo, StorageIndex& hi) const {
-    for (RhsIterator rhsIt(m_rhsEval, m_j); rhsIt; ++rhsIt) m_lhsStats.range(rhsIt.index(), lo, hi);
+    for (RhsIterator rhsIt(m_rhsEval, m_j); rhsIt; ++rhsIt) m_lhsStats.range(Index(rhsIt.index()), lo, hi);
   }
   void termRanges(StorageIndex* lo, StorageIndex* hi) const {
     Index t = 0;
     for (RhsIterator rhsIt(m_rhsEval, m_j); rhsIt; ++rhsIt, ++t) {
       lo[t] = NumTraits<StorageIndex>::highest();
       hi[t] = 0;
-      m_lhsStats.range(rhsIt.index(), lo[t], hi[t]);
+      m_lhsStats.range(Index(rhsIt.index()), lo[t], hi[t]);
     }
   }
   EIGEN_ALWAYS_INLINE Term term(Index t) const {
@@ -221,7 +221,7 @@ static void conservative_sparse_sparse_product_sorted_impl(const Lhs& lhs, const
   for (Index j = 0; j < cols; ++j) {
     outer[j] = convert_index<StorageIndex>(acc.size());
     Index entries = 0, terms = 0;
-    for (RhsIterator rhsIt(rhsEval, j); rhsIt; ++rhsIt, ++terms) entries += lhsStats.count(rhsIt.index());
+    for (RhsIterator rhsIt(rhsEval, j); rhsIt; ++rhsIt, ++terms) entries += lhsStats.count(Index(rhsIt.index()));
     acc.append(Terms(lhsEval, rhsEval, j, terms, entries, lhsStats), keep);
   }
   outer[cols] = convert_index<StorageIndex>(acc.size());
@@ -283,7 +283,7 @@ bool sparse_product_converts_result(const K& kernelLhs, const T& kernelRhs) {
   Index flops = 0;
   for (Index j = 0; j < kernelRhs.outerSize(); ++j)
     for (TIterator tIt(tEval, j); tIt; ++tIt) {
-      flops += kStats.count(tIt.index());
+      flops += kStats.count(Index(tIt.index()));
       if (flops >= bound) return false;
     }
   return true;

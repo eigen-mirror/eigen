@@ -37,13 +37,13 @@ void mixed_gemv_value_mapper() {
     std::complex<long double> reference(0);
     long double magnitude = 0;
     for (Index j = 0; j < 7; ++j) {
-      const auto term =
-          std::conj(std::complex<long double>(lhs(i, j))) * std::conj(std::complex<long double>(rhs(j, 0)));
+      const auto term = std::conj(std::complex<long double>(Complex(lhs(i, j)))) *
+                        std::conj(std::complex<long double>(Complex(rhs(j, 0))));
       reference += term;
       magnitude += std::abs(term);
     }
     VERIFY(std::abs(std::complex<long double>(result(i)) - reference) <=
-           128 * NumTraits<Real>::epsilon() * (1 + magnitude));
+           128 * static_cast<long double>(NumTraits<Real>::epsilon()) * (1 + magnitude));
   }
 }
 

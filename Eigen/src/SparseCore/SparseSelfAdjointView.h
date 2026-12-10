@@ -362,8 +362,8 @@ inline void sparse_selfadjoint_time_dense_product(const SparseLhsType& lhs, cons
         EIGEN_IF_CONSTEXPR (!LhsIsRowMajor) {
           lhs_ij = numext::conj(lhs_ij);
         }
-        res_j += lhs_ij * rhs.coeff(i.index(), k);
-        res(i.index(), k) += numext::conj(lhs_ij) * rhs_j;
+        res_j += lhs_ij * rhs.coeff(convert_index<Index>(i.index()), k);
+        res(convert_index<Index>(i.index()), k) += numext::conj(lhs_ij) * rhs_j;
       }
       res.coeffRef(j, k) += alpha * res_j;
 
@@ -513,10 +513,10 @@ void symm_to_fullsymm_unpermuted(
   const Index maxStored = sparse_max_stored_entries<StorageIndex>();
   Index total = 0;
   for (Index j = 0; j < size; ++j) {
-    Index begin = outer[j], end = innerNonZeros ? begin + innerNonZeros[j] : outer[j + 1];
+    Index begin = Index(outer[j]), end = innerNonZeros ? begin + Index(innerNonZeros[j]) : Index(outer[j + 1]);
     Index inPlace = 0, mirrored = 0;
     for (Index p = begin; p < end; ++p) {
-      Index i = indices[p];
+      Index i = Index(indices[p]);
       if (!(InnerGE ? i >= j : i <= j)) continue;
       ++inPlace;
       if (i != j) {
@@ -535,7 +535,7 @@ void symm_to_fullsymm_unpermuted(
   destOuter[0] = 0;
   for (Index v = 0; v < size; ++v)
     destOuter[v + 1] = convert_index<StorageIndex>(Index(destOuter[v]) + Index(kept[v]) + Index(count[v]));
-  dest.resizeNonZeros(destOuter[size]);
+  dest.resizeNonZeros(Index(destOuter[size]));
   StorageIndex* destIndices = dest.innerIndexPtr();
   Scalar* destValues = dest.valuePtr();
   // count[v] becomes the next position of a mirrored entry of vector v. When vector j is reached, every vector that
@@ -543,9 +543,9 @@ void symm_to_fullsymm_unpermuted(
   for (Index v = 0; v < size; ++v) count[v] = InnerGE ? destOuter[v] : destOuter[v + 1] - count[v];
 
   for (Index j = 0; j < size; ++j) {
-    Index begin = outer[j], end = innerNonZeros ? begin + innerNonZeros[j] : outer[j + 1];
+    Index begin = Index(outer[j]), end = innerNonZeros ? begin + Index(innerNonZeros[j]) : Index(outer[j + 1]);
     Index dst = InnerGE ? Index(count[j]) : Index(destOuter[j]);
-    Index inPlace = InnerGE ? destOuter[j + 1] - dst : count[j] - dst;
+    Index inPlace = InnerGE ? Index(destOuter[j + 1]) - dst : Index(count[j]) - dst;
     if (inPlace == end - begin && inPlace >= kMinBlockCopy) {
       smart_copy(indices + begin, indices + end, destIndices + dst);
       EIGEN_IF_CONSTEXPR (ConjugateInPlace) {
@@ -555,7 +555,7 @@ void symm_to_fullsymm_unpermuted(
         smart_copy(values + begin, values + end, destValues + dst);
       }
       for (Index p = begin; p < end; ++p) {
-        Index i = indices[p];
+        Index i = Index(indices[p]);
         if (i == j) continue;
         StorageIndex k = count[i]++;
         destIndices[k] = convert_index<StorageIndex>(j);
@@ -563,7 +563,7 @@ void symm_to_fullsymm_unpermuted(
       }
     } else {
       for (Index p = begin; p < end; ++p) {
-        Index i = indices[p];
+        Index i = Index(indices[p]);
         if (!(InnerGE ? i >= j : i <= j)) continue;
         destIndices[dst] = indices[p];
         destValues[dst++] = ConjugateInPlace && i != j ? numext::conj(values[p]) : values[p];

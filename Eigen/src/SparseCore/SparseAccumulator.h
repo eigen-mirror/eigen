@@ -108,7 +108,7 @@ class direct_accumulator {
     StorageIndex* keys = m_keys;
     Scalar* values = m_values;
     Index top = m_top;
-    Index lo = m_lo;
+    Index lo = Index(m_lo);
     for (; it; ++it) {
       StorageIndex i = StorageIndex(it.index());
       Index s = Index(i) - lo;
@@ -968,7 +968,7 @@ class sparse_accumulator {
     terms.forEachTerm([&](typename Terms::Term term) {
       for (; term; ++term) {
         StorageIndex i = term.index();
-        Index position = marker[i];
+        Index position = Index(marker[i]);
         if (position >= start) {
           term.addTo(values[position]);
         } else {

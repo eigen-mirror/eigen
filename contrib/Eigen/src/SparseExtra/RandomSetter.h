@@ -225,7 +225,7 @@ class RandomSetter {
       }
       m_target->finalize();
     } else {
-      VectorXi positions(m_target->outerSize());
+      Matrix<StorageIndex, Dynamic, 1> positions(m_target->outerSize());
       positions.setZero();
       // pass 1
       for (Index k = 0; k < m_outerPackets; ++k) {

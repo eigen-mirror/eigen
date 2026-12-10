@@ -217,7 +217,7 @@ void testSparseNoAutomaticResizing() {
 template <typename SparseMatrixType>
 SparseMatrixType makeSolverMatrix(Index n) {
   using Scalar = typename SparseMatrixType::Scalar;
-  std::vector<Triplet<Scalar>> triplets;
+  std::vector<Triplet<Scalar, Index>> triplets;
   for (Index i = 0; i < n; ++i) {
     triplets.emplace_back(i, i, Scalar(4));
     if (i > 0) triplets.emplace_back(i, i - 1, Scalar(-1));

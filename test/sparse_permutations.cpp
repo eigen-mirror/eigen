@@ -538,7 +538,7 @@ void sparse_selfadjoint_to_full() {
     // Unsorted: the entries of each vector reversed.
     Src reversed = src;
     for (Index j = 0; j < n; ++j) {
-      Index begin = reversed.outerIndexPtr()[j], end = reversed.outerIndexPtr()[j + 1];
+      auto begin = reversed.outerIndexPtr()[j], end = reversed.outerIndexPtr()[j + 1];
       std::reverse(reversed.innerIndexPtr() + begin, reversed.innerIndexPtr() + end);
       std::reverse(reversed.valuePtr() + begin, reversed.valuePtr() + end);
     }

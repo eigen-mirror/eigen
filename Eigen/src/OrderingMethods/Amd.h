@@ -100,9 +100,9 @@ void minimum_degree_ordering(SparseMatrix<Scalar, ColMajor, StorageIndex>& C,
 
   StorageIndex cnz = StorageIndex(C.nonZeros());
   if (cnz / 5 > max_index - cnz || n > (max_index - cnz - cnz / 5) / 2) internal::throw_std_bad_alloc();
-  perm.resize(n + 1);
+  perm.resize(Index(n) + 1);
   t = cnz + cnz / 5 + 2 * n; /* add elbow room to C */
-  C.resizeNonZeros(t);
+  C.resizeNonZeros(Index(t));
 
   // get workspace: 8 arrays of n + 1 entries, indexed by node. 8 * (n + 1) can exceed the range of StorageIndex.
   const Index stride = Index(n) + 1;
@@ -412,7 +412,7 @@ void minimum_degree_ordering(SparseMatrix<Scalar, ColMajor, StorageIndex>& C,
     if (Cp[i] == -1) k = internal::cs_tdfs<StorageIndex>(i, k, head, next, perm.indices().data(), w);
   }
 
-  perm.indices().conservativeResize(n);
+  perm.indices().conservativeResize(Index(n));
 }
 
 }  // namespace internal

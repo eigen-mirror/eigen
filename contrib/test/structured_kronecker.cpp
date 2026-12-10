@@ -1926,15 +1926,17 @@ void test_kron_dimension_overflow() {
 #ifdef EIGEN_EXCEPTIONS
   const Index n = Index((std::numeric_limits<std::make_unsigned_t<Index>>::max)() / 3) + 1;
   bool threw = false;
+  // Fixed-size factors let GCC fold the dimension check that throws; with a MatrixXd it keeps the evaluation loop of
+  // n rows and reports -Waggressive-loop-optimizations on it.
   try {
-    const MatrixXd K = makeKroneckerOperator(MatrixXd::Ones(3, 1), MatrixXd::Identity(n, 1));
+    const MatrixXd K = makeKroneckerOperator(Vector3d::Ones(), MatrixXd::Identity(n, 1));
   } catch (const std::bad_alloc&) {
     threw = true;
   }
   VERIFY(threw);
   threw = false;
   try {
-    const MatrixXd K = makeKroneckerOperator(MatrixXd::Identity(1, n), MatrixXd::Ones(1, 3));
+    const MatrixXd K = makeKroneckerOperator(MatrixXd::Identity(1, n), RowVector3d::Ones());
   } catch (const std::bad_alloc&) {
     threw = true;
   }

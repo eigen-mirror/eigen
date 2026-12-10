@@ -166,7 +166,7 @@ EIGEN_LAPACK_FUNC(gesvd)
 
   PlainMatrixType mat = matrix(a, *m, *n, *lda);
 
-  EIGEN_BLAS_INT option = 0;
+  unsigned int option = 0;
   if (*jobu == 'A')
     option |= Eigen::ComputeFullU;
   else if (*jobu == 'S' || *jobu == 'O')

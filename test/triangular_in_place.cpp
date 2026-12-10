@@ -17,8 +17,6 @@
 // 1.10 (n = 1, complex) and 0.35 for 2 <= n <= 65; the non-normal family reaches 0.62 at n = 128 and 0.40 at n = 256
 // (real), Kahan 0.06.
 static constexpr int kResidualFactor = 16;
-// Forward error against the reference solve, bounded by the residual bound times cond(T) <= |T|*|X|.
-static constexpr int kForwardFactor = 16;
 // Right residual ||X T - I||_F / ((n + 2) eps || |X||T| ||_F), X T formed in a wider type. The componentwise bound
 // gamma_{n+1} = (n+1) eps/2 of xTRTRI (Higham, ASNA 14.2-14.3) gives (n+1)/(2(n+2)) < 1/2 for real scalars; complex
 // arithmetic costs up to 3x (ASNA 3.6), hence 3/2. Over 2000 seeds the maxima are 0.062 (real) and 0.072 (complex).
@@ -26,14 +24,6 @@ template <typename Scalar>
 constexpr double right_residual_factor() {
   return NumTraits<Scalar>::IsComplex ? 1.5 : 0.5;
 }
-// On random draws the row recurrence that the upper kernel replaced scores 0.02..0.03, with a heavy tail of 0.5..0.7,
-// so the bounds above cannot tell it from the column recurrence. This fixed draw can: 0.2..0.3 (double) and 0.06..0.4
-// (float) under the row recurrence, at most 0.0022 under the column recurrence, with or without FMA contraction.
-// Float matters where long double is no wider than double, as only the float checks run there.
-static constexpr double kFixedRightResidualFactor = 0.03;
-static constexpr unsigned kFixedDrawSeed = 145;
-// The wide products are unvectorized O(n^3); 72 still crosses the blocking threshold, with two row panels.
-static constexpr Index kRightResidualMaxSize = 72;
 
 // The part of the storage that a triangularView<mode>() does not own, and that an in-place kernel must
 // therefore leave bit for bit unchanged: the opposite triangle, plus the diagonal under UnitDiag.
@@ -96,6 +86,8 @@ void check_triangular_inverse(const MatrixType& t, OperandType& x, bool well_con
   MatrixType reference = MatrixType::Identity(n, n);
   t.template triangularView<Mode>().solveInPlace(reference);
   const DenseType referenced = reference.template triangularView<Mode>().toDenseMatrix();
+  // Forward error against the reference solve, bounded by the residual bound times cond(T) <= |T|*|X|.
+  constexpr int kForwardFactor = 16;
   const RealScalar forward_bound = RealScalar(kForwardFactor * n) * eps * td.norm() * xd.norm() * xd.norm();
   VERIFY((numext::isfinite)(forward_bound));
   VERIFY((xd - referenced).norm() <= forward_bound);
@@ -105,6 +97,8 @@ template <unsigned int Mode, typename MatrixType>
 void check_right_residual(const MatrixType& t, MatrixType& x) {
   using Scalar = typename MatrixType::Scalar;
   const Index n = t.rows();
+  // The wide products are unvectorized O(n^3); 72 still crosses the blocking threshold, with two row panels.
+  constexpr Index kRightResidualMaxSize = 72;
   if (!wide_scalar<Scalar>::kIsWider || n == 0 || n > kRightResidualMaxSize) return;
   VERIFY(inverse_right_residual_ratio<Mode>(t, x) <= right_residual_factor<Scalar>());
 }
@@ -158,10 +152,11 @@ MatrixType kahan_triangular(Index n) {
 
 // An upper non-normal draw that does not depend on the test seed: raw std::mt19937 output, whose sequence the
 // standard specifies, mapped to [-2, 2) by hand since the standard's distributions are implementation-defined.
-// kFixedDrawSeed was picked from 1..300 as one that separates the two recurrences.
 template <typename MatrixType>
 MatrixType fixed_non_normal_upper(Index n) {
   using Scalar = typename MatrixType::Scalar;
+  // Picked from 1..300 as one that separates the two recurrences.
+  constexpr unsigned kFixedDrawSeed = 145;
   std::mt19937 gen(kFixedDrawSeed);
   MatrixType t = MatrixType::Identity(n, n);
   for (Index j = 0; j < n; ++j)
@@ -169,8 +164,13 @@ MatrixType fixed_non_normal_upper(Index n) {
   return t;
 }
 
+// On random draws the row recurrence that the upper kernel replaced scores 0.02..0.03, with a heavy tail of 0.5..0.7,
+// so the bounds above cannot tell it from the column recurrence. This fixed draw can: 0.2..0.3 (double) and 0.06..0.4
+// (float) under the row recurrence, at most 0.0022 under the column recurrence, with or without FMA contraction.
+// Float matters where long double is no wider than double, as only the float checks run there.
 template <typename MatrixType>
 void check_fixed_right_residual(Index n) {
+  constexpr double kFixedRightResidualFactor = 0.03;
   if (!wide_scalar<typename MatrixType::Scalar>::kIsWider) return;
   const MatrixType t = fixed_non_normal_upper<MatrixType>(n);
   const MatrixType tt = t.transpose();

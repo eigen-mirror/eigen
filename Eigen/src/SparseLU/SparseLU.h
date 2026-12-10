@@ -177,7 +177,7 @@ class SparseLU : public SparseSolverBase<SparseLU<MatrixType_, OrderingType_>>,
    * Construct a SparseLU. As no matrix is given as argument, compute() should be called afterward with a matrix.
    */
   SparseLU()
-      : m_lastError(""), m_Ustore(0, 0, 0, 0, 0, 0), m_symmetricmode(false), m_diagpivotthresh(1.0), m_detPermR(1) {
+      : m_lastError(""), m_Ustore(0, 0, 0, 0, 0, 0), m_symmetricmode(false), m_diagpivotthresh(1), m_detPermR(1) {
     initperfvalues();
   }
   /** \brief Constructor of the solver already based on a specific matrix.
@@ -185,7 +185,7 @@ class SparseLU : public SparseSolverBase<SparseLU<MatrixType_, OrderingType_>>,
    * Construct a SparseLU. compute() is already called with the given matrix.
    */
   explicit SparseLU(const MatrixType& matrix)
-      : m_lastError(""), m_Ustore(0, 0, 0, 0, 0, 0), m_symmetricmode(false), m_diagpivotthresh(1.0), m_detPermR(1) {
+      : m_lastError(""), m_Ustore(0, 0, 0, 0, 0, 0), m_symmetricmode(false), m_diagpivotthresh(1), m_detPermR(1) {
     initperfvalues();
     compute(matrix);
   }

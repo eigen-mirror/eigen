@@ -586,7 +586,7 @@ void check_complex_exp_overflow() {
   const double tolerance = 8 * static_cast<double>(NumTraits<Scalar>::epsilon());
   for (Index i = 0; i < n; ++i) {
     const double x = static_cast<double>(z[i].real()), y = static_cast<double>(z[i].imag());
-    const int exponent = static_cast<int>(std::floor(x / EIGEN_LN2 + 0.5));
+    const int exponent = static_cast<int>(std::floor(x / static_cast<double>(EIGEN_LN2) + 0.5));
     const volatile double reduced_hi = x - exponent * ln2_hi;
     const double r = reduced_hi - exponent * ln2_lo;
     const double m = std::exp(r);

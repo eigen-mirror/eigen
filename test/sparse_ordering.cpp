@@ -160,13 +160,13 @@ void test_amd_selfadjoint_unsorted() {
 template <typename Idx>
 PermutationMatrix<Dynamic, Dynamic, Idx> amd_of_star(Idx n, Idx degree) {
   std::vector<Triplet<double, Idx> > triplets;
-  triplets.reserve(n + 2 * degree);
+  triplets.reserve(std::size_t(n) + 2 * std::size_t(degree));
   for (Idx j = 0; j < n; ++j) triplets.emplace_back(j, j, 1.0);
   for (Idx j = n - degree; j < n; ++j) {
     triplets.emplace_back(0, j, 1.0);
     triplets.emplace_back(j, 0, 1.0);
   }
-  SparseMatrix<double, ColMajor, Idx> A(n, n);
+  SparseMatrix<double, ColMajor, Idx> A(static_cast<Index>(n), static_cast<Index>(n));
   A.setFromTriplets(triplets.begin(), triplets.end());
   PermutationMatrix<Dynamic, Dynamic, Idx> perm;
   AMDOrdering<Idx> ord;

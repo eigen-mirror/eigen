@@ -276,7 +276,7 @@ void materialize_at_plus_a_pattern(const SparsityPatternRef<StorageIndex>& A,
   for (Index j = 0; j < n; ++j) {
     const Index nz = A.nonZeros(j);
     const StorageIndex* col = A.inner + A.outer[j];
-    for (Index k = 0; k < nz; ++k) ++AT_p(col[k] + 1);
+    for (Index k = 0; k < nz; ++k) ++AT_p(Index(col[k]) + 1);
   }
   for (Index i = 0; i < n; ++i) AT_p(i + 1) += AT_p(i);
 
@@ -286,12 +286,12 @@ void materialize_at_plus_a_pattern(const SparsityPatternRef<StorageIndex>& A,
   //    of \c AT_p.head(n) — it is incremented as a per-column write cursor while
   //    \c AT_p remains the immutable column-start array used in passes 3 and 4.
   const StorageIndex a_nnz = AT_p(n);
-  Matrix<StorageIndex, Dynamic, 1> AT_i(a_nnz);
+  Matrix<StorageIndex, Dynamic, 1> AT_i(static_cast<Index>(a_nnz));
   Matrix<StorageIndex, Dynamic, 1> head = AT_p.head(n);
   for (Index j = 0; j < n; ++j) {
     const Index nz = A.nonZeros(j);
     const StorageIndex* col = A.inner + A.outer[j];
-    for (Index k = 0; k < nz; ++k) AT_i(head(col[k])++) = convert_index<StorageIndex>(j);
+    for (Index k = 0; k < nz; ++k) AT_i(Index(head(Index(col[k]))++)) = convert_index<StorageIndex>(j);
   }
 
   // 3. First merge pass: count column sizes of pattern(A + A^T) by two-way
@@ -304,7 +304,7 @@ void materialize_at_plus_a_pattern(const SparsityPatternRef<StorageIndex>& A,
     const StorageIndex* a_col = A.inner + A.outer[j];
     const Index a_nz = A.nonZeros(j);
     const StorageIndex* at_col = AT_i.data() + AT_p(j);
-    const Index at_nz = AT_p(j + 1) - AT_p(j);
+    const Index at_nz = Index(AT_p(j + 1) - AT_p(j));
     Index ia = 0, it = 0, count = 0;
     while (ia < a_nz && it < at_nz) {
       const StorageIndex va = a_col[ia], vt = at_col[it];
@@ -325,7 +325,7 @@ void materialize_at_plus_a_pattern(const SparsityPatternRef<StorageIndex>& A,
   }
 
   const StorageIndex total = out_p[n];
-  out.resizeNonZeros(total);
+  out.resizeNonZeros(Index(total));
 
   // 4. Second merge pass: write merged inner indices.
   StorageIndex* out_i = out.innerIndexPtr();
@@ -333,7 +333,7 @@ void materialize_at_plus_a_pattern(const SparsityPatternRef<StorageIndex>& A,
     const StorageIndex* a_col = A.inner + A.outer[j];
     const Index a_nz = A.nonZeros(j);
     const StorageIndex* at_col = AT_i.data() + AT_p(j);
-    const Index at_nz = AT_p(j + 1) - AT_p(j);
+    const Index at_nz = Index(AT_p(j + 1) - AT_p(j));
     StorageIndex* dst = out_i + out_p[j];
     Index ia = 0, it = 0;
     while (ia < a_nz && it < at_nz) {
@@ -414,7 +414,7 @@ void materialize_selfadjoint_pattern(const SparsityPatternRef<StorageIndex>& A,
   }
 
   const StorageIndex total = out_p[n];
-  out.resizeNonZeros(total);
+  out.resizeNonZeros(Index(total));
 
   // 2. Place the inner indices with the same by-value filter. Mirror images j < c (Lower) or j > c (Upper) reach
   //    column c before or after its own entries respectively, so a sorted \a A yields a sorted result.

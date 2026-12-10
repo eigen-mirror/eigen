@@ -258,7 +258,7 @@ void check_lscg_sparse_tall(const SparseMatrix<double>& A, const VectorXd& b) {
 template <typename = void>
 void test_lscg_sparse_tall() {
   const Index m = 5000, n = 50;
-  std::vector<Triplet<double>> triplets;
+  std::vector<Triplet<double, Index>> triplets;
   for (Index j = 0; j < n; ++j) {
     for (Index k = 0; k < 4; ++k)
       triplets.emplace_back((j * 997 + k * 1543 + 17) % m, j, 1.0 + double((7 * j + 3 * k) % 11) / 11.0);

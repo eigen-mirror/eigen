@@ -38,7 +38,7 @@ EIGEN_BLAS_INT solve_selfadjoint_ev(bool compute_vectors, char uplo, EIGEN_BLAS_
   }
 
   Eigen::SelfAdjointEigenSolver<PlainMatrixType> eig(n);
-  const EIGEN_BLAS_INT options = compute_vectors ? Eigen::ComputeEigenvectors : Eigen::EigenvaluesOnly;
+  const int options = compute_vectors ? Eigen::ComputeEigenvectors : Eigen::EigenvaluesOnly;
   if (UPLO(uplo) == UP)
     eig.compute(matrix(a, n, n, lda).adjoint(), options);
   else

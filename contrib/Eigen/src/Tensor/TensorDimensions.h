@@ -307,7 +307,7 @@ EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Index checked_extent_product(Ext
 template <typename Index, std::size_t NumDims>
 EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Index checked_array_prod(const array<Index, NumDims>& dimensions) {
   bool empty = false;
-  for (std::size_t i = 0; i < NumDims; ++i) {
+  for (int i = 0; i < int(NumDims); ++i) {
     if (dimensions[i] < 0) throw_std_bad_alloc();
     empty |= dimensions[i] == 0;
   }

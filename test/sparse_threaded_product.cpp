@@ -247,7 +247,9 @@ struct alignas(Align) OverAlignedScalarT {
     return a.value * b.value;
   }
 };
-using OverAlignedScalar = OverAlignedScalarT<EIGEN_DEFAULT_ALIGN_BYTES>;
+// EIGEN_DEFAULT_ALIGN_BYTES is 0 without vectorization, which alignas would reject.
+using OverAlignedScalar = OverAlignedScalarT<(
+    EIGEN_DEFAULT_ALIGN_BYTES > int(alignof(double)) ? EIGEN_DEFAULT_ALIGN_BYTES : int(alignof(double)))>;
 using WiderAlignedScalar = OverAlignedScalarT<128>;
 
 namespace Eigen {

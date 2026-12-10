@@ -75,7 +75,7 @@ Index SparseLUImpl<Scalar, StorageIndex>::pivotL(const Index jcol, const RealSca
 
   // Determine the largest abs numerical value for partial pivoting
   Index diagind = iperm_c(jcol);  // diagonal index
-  RealScalar pivmax(-1.0);
+  RealScalar pivmax(-1);
   Index pivptr = nsupc;
   Index diag = emptyIdxLU;
   RealScalar rtemp;

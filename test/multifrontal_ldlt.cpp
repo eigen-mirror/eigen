@@ -15,7 +15,7 @@
 #include <Eigen/Eigenvalues>
 #include <Eigen/SparseCholesky>
 
-namespace {
+namespace multifrontal_ldlt_test {
 
 // The residual checks allow n epsilon / u for the pivot threshold u, which is 0.01 unless a test sets it: a heuristic
 // calibrated on these tests. The pivot tests bound |L| by 1/u but not the growth in D, so this isn't a bound on the
@@ -77,7 +77,7 @@ typename NumTraits<typename Mat::Scalar>::Real relativeResidual(const Mat& A, co
 }
 
 template <typename Mat>
-Mat fromTriplets(Index size, const std::vector<Triplet<typename Mat::Scalar, typename Mat::StorageIndex>>& triplets) {
+Mat fromTriplets(Index size, const std::vector<Triplet<typename Mat::Scalar, Index>>& triplets) {
   Mat matrix(size, size);
   matrix.setFromTriplets(triplets.begin(), triplets.end());
   matrix.makeCompressed();
@@ -85,7 +85,7 @@ Mat fromTriplets(Index size, const std::vector<Triplet<typename Mat::Scalar, typ
 }
 
 template <typename Mat>
-using Triplets = std::vector<Triplet<typename Mat::Scalar, typename Mat::StorageIndex>>;
+using Triplets = std::vector<Triplet<typename Mat::Scalar, Index>>;
 
 template <typename Scalar>
 Scalar randomUnit() {
@@ -275,7 +275,9 @@ void checkIndefiniteFactorization(Solver& solver, const typename Solver::MatrixT
   }
 }
 
-}  // namespace
+}  // namespace multifrontal_ldlt_test
+
+using namespace multifrontal_ldlt_test;
 
 // The harness shared with the other sparse solvers, on the Hermitian positive definite matrices it generates.
 template <typename Scalar, typename StorageIndex, int Options>

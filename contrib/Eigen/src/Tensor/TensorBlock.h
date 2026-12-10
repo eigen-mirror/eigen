@@ -614,7 +614,7 @@ class TensorBlockView : public TensorBase<TensorBlockView<Scalar_, NumDims, Layo
 
   TensorBlockView(const Scalar* data, const Dimensions& dimensions, const Dimensions& strides)
       : m_data(data), m_dimensions(dimensions), m_strides(strides), m_contiguous(true) {
-    eigen_assert(NumDims == 0 || strides[Layout == ColMajor ? 0 : NumDims - 1] == 1);
+    eigen_assert(NumDims == 0 || strides[Layout == ColMajor || NumDims == 0 ? 0 : NumDims - 1] == 1);
     Index stride = 1;
     for (int i = 0; i < NumDims; ++i) {
       const int dim = Layout == ColMajor ? i : NumDims - 1 - i;

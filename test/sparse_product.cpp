@@ -1138,13 +1138,13 @@ void test_sparse_product_huge_inner_dimension() {
     for (Index q = 0; q < perVector; ++q) {
       // Spread over the whole range, shifted per vector except for every seventh index, which the vectors share.
       StorageIndex i = StorageIndex(rows - 1 - ((perVector - 1 - q) * (rows / 100) + (q % 7 == 0 ? 0 : k * 1000 + q)));
-      a.insertBackUncompressed(i, k) = double(1 + (q + k) % 5);
+      a.insertBackUncompressed(Index(i), k) = double(1 + (q + k) % 5);
     }
   for (Index j = 0; j < 2; ++j)
     for (Index t = 0; t < 3; ++t) b.insert(3 * j + t, j) = double(t + 2);
   for (Index j = 0; j < 2; ++j)
     for (SpMat::InnerIterator bi(b, j); bi; ++bi)
-      for (SpMat::InnerIterator ai(a, bi.index()); ai; ++ai) expected[j][ai.index()] += ai.value() * bi.value();
+      for (SpMat::InnerIterator ai(a, Index(bi.index())); ai; ++ai) expected[j][ai.index()] += ai.value() * bi.value();
   SpMat c = a * b;
   VERIFY_IS_EQUAL(c.innerIndicesAreSorted(), c.outerSize());
   VERIFY_IS_EQUAL(c.nonZeros(), Index(expected[0].size() + expected[1].size()));
@@ -1744,7 +1744,7 @@ void test_sparse_selfadjoint_narrow_coordinates() {
   using CharMat = SparseMatrix<double, Order, signed char>;
   using DenseMat = Matrix<double, Dynamic, Dynamic>;
   const Index size = 257;
-  const auto makeMatrix = [size](const std::vector<Triplet<double, int>>& triplets) {
+  const auto makeMatrix = [&](const std::vector<Triplet<double, int>>& triplets) {
     IntMat m(size, size);
     m.setFromTriplets(triplets.begin(), triplets.end());
     return m;
@@ -2363,7 +2363,7 @@ void test_selfadjoint_view_product_nesting() {
 // the pruned product must drop exactly those at or below its tolerance on each of the paths.
 template <int LhsOrder, int RhsOrder, int ResOrder>
 void sparse_product_large() {
-  using Triplets = std::vector<Triplet<double>>;
+  using Triplets = std::vector<Triplet<double, Index>>;
   enum Pattern { Scattered, Run, Window, Pooled };
   // perColumn entries per column: at random rows, in one contiguous run from a random row, at random rows among the
   // 3000 that follow a random row, or 100 of the 300 scattered rows of one of three pools, so that columns of a pool
@@ -2501,7 +2501,7 @@ void sparse_product_long_vectors(bool unsortedOperands) {
     matrix.setFromTriplets(triplets.begin(), triplets.end());
     if (unsortedOperands)
       for (Index j = 0; j < matrix.outerSize(); ++j) {
-        Index begin = matrix.outerIndexPtr()[j], end = matrix.outerIndexPtr()[j + 1];
+        auto begin = matrix.outerIndexPtr()[j], end = matrix.outerIndexPtr()[j + 1];
         std::reverse(matrix.innerIndexPtr() + begin, matrix.innerIndexPtr() + end);
         std::reverse(matrix.valuePtr() + begin, matrix.valuePtr() + end);
       }

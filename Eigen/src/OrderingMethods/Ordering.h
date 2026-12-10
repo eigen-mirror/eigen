@@ -135,9 +135,9 @@ class COLAMDOrdering {
     // Colamd writes into A[] in place and needs a contiguous CSC layout, so
     // always compact per column — handles both compressed and uncompressed
     // sources uniformly via SparsityPatternRef::nonZeros(j).
-    IndexVector p(n + 1), A(Alen);
+    IndexVector p(pat.outerSize + 1), A(static_cast<Index>(Alen));
     p(0) = 0;
-    for (StorageIndex j = 0; j < n; ++j) {
+    for (Index j = 0; j < pat.outerSize; ++j) {
       const Index nz = pat.nonZeros(j);
       const PatternIndex* src = pat.inner + pat.outer[j];
       copy_colamd_indices(src, nz, A.data() + p(j), std::is_same<PatternIndex, StorageIndex>());
@@ -148,12 +148,12 @@ class COLAMDOrdering {
     eigen_assert(info && "COLAMD failed");
     // Colamd fails only on a malformed pattern. p then holds no ordering to invert.
     if (!info) {
-      perm.setIdentity(n);
+      perm.setIdentity(pat.outerSize);
       return;
     }
 
-    perm.resize(n);
-    for (StorageIndex i = 0; i < n; i++) perm.indices()(p(i)) = i;
+    perm.resize(pat.outerSize);
+    for (Index i = 0; i < pat.outerSize; i++) perm.indices()(Index(p(i))) = StorageIndex(i);
   }
 
  private:

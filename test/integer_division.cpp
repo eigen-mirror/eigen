@@ -178,7 +178,9 @@ void test_packet_kernel() {
     }
   }
   if (sizeof(Scalar) < 4) {
-    verify_packet_kernel<Scalar, Packet>(static_cast<uint32_t>(uint32_t(1) << (CHAR_BIT * sizeof(Scalar))));
+    // Clamped so the shift stays in range where this branch is dead (sizeof(Scalar) >= 4).
+    const int bits = sizeof(Scalar) < 4 ? CHAR_BIT * int(sizeof(Scalar)) : 0;
+    verify_packet_kernel<Scalar, Packet>(uint32_t(1) << bits);
   }
 }
 

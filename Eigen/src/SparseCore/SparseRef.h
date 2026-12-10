@@ -96,7 +96,7 @@ class SparseRefBase : public SparseMapBase<Derived> {
   template <typename Expression>
   void construct(Expression& expr) {
     EIGEN_IF_CONSTEXPR (Expression::IsVectorAtCompileTime) {
-      const Index offset = expr.outerIndexPtr() ? expr.outerIndexPtr()[0] : 0;
+      const Index offset = expr.outerIndexPtr() ? internal::convert_index<Index>(expr.outerIndexPtr()[0]) : 0;
       auto inner_index_ptr = expr.innerIndexPtr();
       auto value_ptr = expr.valuePtr();
       if (inner_index_ptr) inner_index_ptr += offset;

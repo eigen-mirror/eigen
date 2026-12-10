@@ -8,9 +8,10 @@
 // with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-#include "main.h"
+// Tests the deprecated eulerAngles() too.
+#define EIGEN_NO_DEPRECATED_WARNING
 
-EIGEN_DISABLE_DEPRECATED_WARNING
+#include "main.h"
 
 #include <contrib/Eigen/EulerAngles>
 
@@ -29,9 +30,8 @@ bool verifyIsApprox(const Eigen::EulerAngles<Scalar, System>& a, const Eigen::Eu
     VERIFY_IS_APPROX_OR_LESS_THAN(x, b); \
   } while (0)
 
-const char X = EULER_X;
-const char Y = EULER_Y;
-const char Z = EULER_Z;
+// Enumerators, unlike const variables, are not reported as unreferenced in a test part that uses none of them.
+enum : signed char { X = EULER_X, Y = EULER_Y, Z = EULER_Z };
 
 template <typename Scalar, class EulerSystem>
 void verify_euler(const EulerAngles<Scalar, EulerSystem>& e) {

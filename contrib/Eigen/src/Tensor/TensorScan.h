@@ -434,29 +434,30 @@ struct TensorEvaluator<const TensorScanOp<Op, ArgType>, Device> {
       internal::ScanLauncher<Self, Op, Device> launcher;
       if (data) {
         launcher(*this, data);
-        return false;
-      }
-
-      const Index total_size = internal::array_prod(dimensions());
-      m_output =
-          static_cast<EvaluatorPointerType>(m_device.get((Scalar*)m_device.allocate_temp(total_size * sizeof(Scalar))));
-      // The launcher writes the temporary by assignment, so scalars that require initialization must be constructed
-      // first. cleanup() destructs them.
-      EIGEN_IF_CONSTEXPR (internal::temporaries_need_construction<Scalar, Device>::value) {
-        EIGEN_TRY { internal::default_construct_elements_of_array(m_output, total_size); }
-        EIGEN_CATCH(...) {
-          m_device.deallocate_temp(m_output);
-          m_output = nullptr;
-          EIGEN_THROW;
+      } else {
+        const Index total_size = internal::array_prod(dimensions());
+        m_output = static_cast<EvaluatorPointerType>(
+            m_device.get((Scalar*)m_device.allocate_temp(total_size * sizeof(Scalar))));
+        // The launcher writes the temporary by assignment, so scalars that require initialization must be constructed
+        // first. cleanup() destructs them.
+        EIGEN_IF_CONSTEXPR (internal::temporaries_need_construction<Scalar, Device>::value) {
+          EIGEN_TRY { internal::default_construct_elements_of_array(m_output, total_size); }
+          EIGEN_CATCH(...) {
+            m_device.deallocate_temp(m_output);
+            m_output = nullptr;
+            EIGEN_THROW;
+          }
         }
+        launcher(*this, m_output);
       }
-      launcher(*this, m_output);
-      return true;
     }
     EIGEN_CATCH(...) {
       cleanup();
       EIGEN_THROW;
     }
+    // Returned after the catch: where EIGEN_THROW doesn't end control flow (asm("trap;") in device code), the catch
+    // branch would otherwise fall off the end.
+    return data == nullptr;
   }
 
   template <int LoadMode>

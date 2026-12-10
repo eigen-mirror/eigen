@@ -694,13 +694,9 @@ void selfadjointeigensolver_isolated_tiny_block_all() {
   const RealScalar root = std::sqrt((std::numeric_limits<RealScalar>::min)());
   std::vector<RealScalar> values;
   for (int j : {0, 4, 8, 20}) values.push_back(std::ldexp(root, -j));
-  if (sizeof(RealScalar) == 8) {
-    values.push_back(RealScalar(1e-200));
-    values.push_back(RealScalar(1e-300));
-  } else {
-    values.push_back(RealScalar(1e-25));
-    values.push_back(RealScalar(1e-35));
-  }
+  // Chosen before the conversion, so that no instantiation converts 1e-200 to float.
+  values.push_back(RealScalar(sizeof(RealScalar) == 8 ? 1e-200 : 1e-25));
+  values.push_back(RealScalar(sizeof(RealScalar) == 8 ? 1e-300 : 1e-35));
   for (RealScalar e : values)
     for (int blockSize : {2, 3})
       for (Index size : {3, 10, 60})

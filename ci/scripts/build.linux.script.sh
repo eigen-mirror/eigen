@@ -247,6 +247,28 @@ fi
 # Fallback parallelism for retry builds after a failure (default: 2).
 fallback_jobs="-j${EIGEN_CI_FALLBACK_JOBS:-2}"
 
+# Last retry: rebuild without reading the compiler cache those of the given
+# targets (`all` when none is given) that both earlier attempts left
+# unbuilt.  The cache can hold a truncated object: the MSVC cross build under
+# Wine has linked a cache hit and failed with LNK1136 (invalid or corrupt
+# file).  The fallback retry cannot recover from that, because ninja finds the
+# object up to date and only links again.  Deleting the outputs forces a
+# compile, and RECACHE makes sccache and ccache store the fresh result over
+# the stored one, so the pool this job pushes no longer carries it.  A target
+# is unbuilt when a dry run still has a step for it; cleaning only those keeps
+# the rest of a batch, which can be ~100 targets, from compiling cold.
+recache_build() {
+  local t failed=()
+  (( $# )) || set -- all
+  for t in "$@"; do
+    ninja -n "$t" | grep "^\[" >/dev/null && failed+=("$t")
+  done
+  (( ${#failed[@]} )) || return 1
+  echo "Rebuilding without the compiler cache: ${failed[*]}"
+  ninja -t clean "${failed[@]}"
+  SCCACHE_RECACHE=1 CCACHE_RECACHE=1 ninja -k0 ${fallback_jobs} "${failed[@]}"
+}
+
 # For phony meta-targets (e.g. buildtests), shuffle the dependency list and
 # build in batches so that memory-hungry compilations (like bdcsvd with
 # nvc++) are spread out instead of all running at once.  Ninja ignores the
@@ -384,7 +406,8 @@ if [[ -n "${deps}" ]]; then
     while IFS= read -r batch; do
       batch_num=$((batch_num + 1))
       echo "=== Batch ${batch_num} ==="
-      ninja -k0 ${jobs} ${batch} || ninja -k0 ${fallback_jobs} ${batch} || build_failed=true
+      ninja -k0 ${jobs} ${batch} || ninja -k0 ${fallback_jobs} ${batch} \
+        || recache_build ${batch} || build_failed=true
     done < <(echo "$shuffled_deps" | xargs -n "${batch_size}")
     if [[ "$build_failed" == "true" ]]; then
       echo "Some batches failed."
@@ -400,7 +423,8 @@ fi
 
 if [[ "$shuffled" != "true" ]]; then
   build_failed=false
-  cmake --build . ${target} -- -k0 ${jobs} || cmake --build . ${target} -- -k0 ${fallback_jobs} || build_failed=true
+  cmake --build . ${target} -- -k0 ${jobs} || cmake --build . ${target} -- -k0 ${fallback_jobs} \
+    || recache_build ${EIGEN_CI_BUILD_TARGET} || build_failed=true
   if [[ "$build_failed" == "true" ]]; then
     show_ccache_stats
     cd ${rootdir}

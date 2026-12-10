@@ -22,7 +22,7 @@ struct Failure : std::exception {};
 // live >= max_live_on_copy, so at most max_live objects result from the former. Throwing needs EIGEN_EXCEPTIONS.
 // Construction checks that the object is aligned to Alignment.
 template <std::size_t Alignment = alignof(int)>
-struct alignas(Alignment) LifetimeScalar {
+struct LifetimeScalar {
   static constexpr Index kUnlimited = (std::numeric_limits<Index>::max)();
   static Index live;
   static Index copies;
@@ -30,7 +30,8 @@ struct alignas(Alignment) LifetimeScalar {
   static Index max_live;
   static Index max_live_on_copy;
 
-  int value;
+  // Aligned through the member: gcc-10 ignores a dependent alignas on the class where the type is a template argument.
+  alignas(Alignment) int value;
 
   explicit LifetimeScalar(int v = 0) : value(v) { construct(max_live); }
   LifetimeScalar(const LifetimeScalar& other) : value(other.value) {

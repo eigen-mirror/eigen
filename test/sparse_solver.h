@@ -889,7 +889,7 @@ void check_sparse_zero_tolerance(Solver& solver) {
 
   for (int kind = 0; kind < 4; ++kind) {
     const Index n = kind == 3 ? 8 : 12;
-    std::vector<Triplet<Scalar>> triplets;
+    std::vector<Triplet<Scalar, Index>> triplets;
     for (Index i = 0; i < n; ++i) {
       Scalar d(1);
       if (kind == 1) d = Scalar(1 + i % 3);
@@ -936,7 +936,7 @@ void check_sparse_default_tolerance(const Solver&) {
   using DenseVector = Matrix<Scalar, Dynamic, 1>;
 
   const Index m = 30, n = m * m;
-  std::vector<Triplet<Scalar>> triplets;
+  std::vector<Triplet<Scalar, Index>> triplets;
   for (Index i = 0; i < m; ++i) {
     for (Index j = 0; j < m; ++j) {
       const Index k = i * m + j;
@@ -1025,7 +1025,7 @@ void check_sparse_small_rhs(const Solver&) {
   using DenseVector = Matrix<Scalar, Dynamic, 1>;
 
   const Index n = 40;
-  std::vector<Triplet<Scalar>> triplets;
+  std::vector<Triplet<Scalar, Index>> triplets;
   for (Index i = 0; i < n; ++i) {
     triplets.emplace_back(i, i, Scalar(4));
     if (i + 1 < n) {
@@ -1074,7 +1074,7 @@ void check_sparse_tiny_rhs(const Solver&) {
   for (int c = 0; c < 2; ++c) {
     const Index n = c == 0 ? 400 : 200;
     const int diagonal = c == 0 ? 4 : 2;
-    std::vector<Triplet<Scalar>> triplets;
+    std::vector<Triplet<Scalar, Index>> triplets;
     for (Index i = 0; i < n; ++i) {
       triplets.emplace_back(i, i, Scalar(diagonal));
       if (i + 1 < n) {

@@ -98,15 +98,14 @@ struct lgamma_impl<double> {
   }
 };
 
+// Not in GPU device code, where long double is double (nvcc #20208-D), as for numext::mini.
+#ifndef EIGEN_GPU_COMPILE_PHASE
 template <>
 struct lgamma_impl<long double> {
   EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE long double run(long double x) {
-#if !defined(EIGEN_GPU_COMPILE_PHASE) && !defined(__SYCL_DEVICE_ONLY__) && defined(EIGEN_HAS_LGAMMA_R) && \
-    !defined(__APPLE__)
+#if !defined(__SYCL_DEVICE_ONLY__) && defined(EIGEN_HAS_LGAMMA_R) && !defined(__APPLE__)
     int dummy;
     return ::lgammal_r(x, &dummy);
-#elif defined(EIGEN_GPU_COMPILE_PHASE)
-    return static_cast<long double>(::lgamma(static_cast<double>(x)));
 #elif defined(EIGEN_SYCL_DEVICE_ONLY)
     return static_cast<long double>(cl::sycl::lgamma(static_cast<double>(x)));
 #else
@@ -114,6 +113,7 @@ struct lgamma_impl<long double> {
 #endif
   }
 };
+#endif
 
 #undef EIGEN_HAS_LGAMMA_R
 

@@ -308,7 +308,7 @@ struct TensorEvaluator<const TensorConvolutionOp<Indices, InputArgType, KernelAr
           m_inputStride[i] = m_inputStride[i - 1] * input_dims[i - 1];
         }
       } else {
-        m_inputStride[NumDims - 1] = 1;
+        m_inputStride[NumDims > 0 ? NumDims - 1 : 0] = 1;
         for (int i = NumDims - 2; i >= 0; --i) {
           m_inputStride[i] = m_inputStride[i + 1] * input_dims[i + 1];
         }
@@ -344,12 +344,12 @@ struct TensorEvaluator<const TensorConvolutionOp<Indices, InputArgType, KernelAr
           if (i < NumKernelDims - 1) {
             m_kernelStride[i] = m_kernelStride[i + 1] * kernel_dims[i + 1];
           } else {
-            m_kernelStride[NumKernelDims - 1] = 1;
+            m_kernelStride[NumKernelDims > 0 ? NumKernelDims - 1 : 0] = 1;
           }
           m_indexStride[i] = m_inputStride[index];
         }
 
-        m_outputStride[NumDims - 1] = 1;
+        m_outputStride[NumDims > 0 ? NumDims - 1 : 0] = 1;
         for (int i = NumDims - 2; i >= 0; --i) {
           m_outputStride[i] = m_outputStride[i + 1] * m_dimensions[i + 1];
         }
