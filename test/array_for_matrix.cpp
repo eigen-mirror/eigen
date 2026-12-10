@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "random_for_arithmetic.h"
 
 template <typename MatrixType>
 void array_for_matrix(const MatrixType& m) {
@@ -19,18 +20,12 @@ void array_for_matrix(const MatrixType& m) {
   Index rows = m.rows();
   Index cols = m.cols();
 
-  MatrixType m1 = MatrixType::Random(rows, cols), m2 = MatrixType::Random(rows, cols), m3(rows, cols);
-  ColVectorType cv1 = ColVectorType::Random(rows);
-  RowVectorType rv1 = RowVectorType::Random(cols);
+  MatrixType m1 = random_for_arithmetic<MatrixType>(rows, cols), m2 = random_for_arithmetic<MatrixType>(rows, cols),
+             m3(rows, cols);
+  ColVectorType cv1 = random_for_arithmetic<ColVectorType>(rows);
+  RowVectorType rv1 = random_for_arithmetic<RowVectorType>(cols);
 
-  Scalar s1 = internal::random<Scalar>(), s2 = internal::random<Scalar>();
-
-  // Prevent overflows for integer types.
-  if (Eigen::NumTraits<Scalar>::IsInteger) {
-    Scalar kMaxVal = Scalar(1000);
-    m1.array() = m1.array() - kMaxVal * (m1.array() / kMaxVal);
-    m2.array() = m2.array() - kMaxVal * (m2.array() / kMaxVal);
-  }
+  Scalar s1 = random_scalar_for_arithmetic<Scalar>(), s2 = random_scalar_for_arithmetic<Scalar>();
 
   // scalar addition
   VERIFY_IS_APPROX(m1.array() + s1, s1 + m1.array());
@@ -104,6 +99,13 @@ void comparisons(const MatrixType& m) {
   Index r = internal::random<Index>(0, rows - 1), c = internal::random<Index>(0, cols - 1);
 
   MatrixType m1 = MatrixType::Random(rows, cols), m2 = MatrixType::Random(rows, cols), m3(rows, cols);
+  // Exclude lowest() and highest() for integers so +/- 1 and abs() + 1 cannot overflow.
+  if (NumTraits<Scalar>::IsInteger) {
+    const Scalar hi = Scalar(NumTraits<Scalar>::highest() - Scalar(1));
+    const Scalar lo = NumTraits<Scalar>::IsSigned ? Scalar(-hi) : Scalar(0);
+    setRandomInRange(m1, lo, hi);
+    setRandomInRange(m2, lo, hi);
+  }
 
   VERIFY(((m1.array() + Scalar(1)) > m1.array()).all());
   VERIFY(((m1.array() - Scalar(1)) < m1.array()).all());
@@ -182,6 +184,10 @@ void cwise_min_max(const MatrixType& m) {
   Index cols = m.cols();
 
   MatrixType m1 = MatrixType::Random(rows, cols);
+  // Exclude lowest() for signed integers so negation cannot overflow.
+  if (NumTraits<Scalar>::IsInteger && NumTraits<Scalar>::IsSigned) {
+    setRandomInRange(m1, Scalar(-NumTraits<Scalar>::highest()), NumTraits<Scalar>::highest());
+  }
 
   // min/max with array
   Scalar maxM1 = m1.maxCoeff();
