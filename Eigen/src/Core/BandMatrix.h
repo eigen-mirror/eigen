@@ -46,34 +46,32 @@ struct band_diagonal_scale<OnTheLeft> {
 template <typename Derived>
 class BandMatrixBase : public EigenBase<Derived> {
  public:
-  enum {
-    Flags = internal::traits<Derived>::Flags,
-    CoeffReadCost = internal::traits<Derived>::CoeffReadCost,
-    RowsAtCompileTime = internal::traits<Derived>::RowsAtCompileTime,
-    ColsAtCompileTime = internal::traits<Derived>::ColsAtCompileTime,
-    MaxRowsAtCompileTime = internal::traits<Derived>::MaxRowsAtCompileTime,
-    MaxColsAtCompileTime = internal::traits<Derived>::MaxColsAtCompileTime,
-    Supers = internal::traits<Derived>::Supers,
-    Subs = internal::traits<Derived>::Subs,
-    Options = internal::traits<Derived>::Options
-  };
+  static constexpr unsigned int Flags = internal::traits<Derived>::Flags;
+  static constexpr int CoeffReadCost = internal::traits<Derived>::CoeffReadCost;
+  static constexpr int RowsAtCompileTime = internal::traits<Derived>::RowsAtCompileTime;
+  static constexpr int ColsAtCompileTime = internal::traits<Derived>::ColsAtCompileTime;
+  static constexpr int MaxRowsAtCompileTime = internal::traits<Derived>::MaxRowsAtCompileTime;
+  static constexpr int MaxColsAtCompileTime = internal::traits<Derived>::MaxColsAtCompileTime;
+  static constexpr int Supers = internal::traits<Derived>::Supers;
+  static constexpr int Subs = internal::traits<Derived>::Subs;
+  static constexpr int Options = internal::traits<Derived>::Options;
   using Scalar = typename internal::traits<Derived>::Scalar;
   using DenseMatrixType = Matrix<Scalar, RowsAtCompileTime, ColsAtCompileTime>;
   using StorageIndex = typename DenseMatrixType::StorageIndex;
   using CoefficientsType = typename internal::traits<Derived>::CoefficientsType;
   using Base = EigenBase<Derived>;
 
-  static constexpr bool IsSelfAdjoint = (int(Options) & int(SelfAdjoint)) != 0;
+  static constexpr bool IsSelfAdjoint = (Options & int(SelfAdjoint)) != 0;
   // Bandwidths of the matrix itself. A self-adjoint band matrix stores the diagonals of one side only; the other
   // side mirrors them, conjugated.
-  static constexpr int FullSupers = IsSelfAdjoint ? max_size_prefer_dynamic(Supers, Subs) : int(Supers);
-  static constexpr int FullSubs = IsSelfAdjoint ? max_size_prefer_dynamic(Supers, Subs) : int(Subs);
+  static constexpr int FullSupers = IsSelfAdjoint ? max_size_prefer_dynamic(Supers, Subs) : Supers;
+  static constexpr int FullSubs = IsSelfAdjoint ? max_size_prefer_dynamic(Supers, Subs) : Subs;
 
   // Plain band results. A product or a sum of self-adjoint matrices is not self-adjoint in general, so they store
   // both sides.
   template <typename OtherScalar, int ResCols, int ResSupers, int ResSubs>
   using PlainBandType = BandMatrix<typename ScalarBinaryOpTraits<Scalar, OtherScalar>::ReturnType, RowsAtCompileTime,
-                                   ResCols, ResSupers, ResSubs, int(Options) & ~int(SelfAdjoint)>;
+                                   ResCols, ResSupers, ResSubs, Options & ~int(SelfAdjoint)>;
   template <typename DiagonalDerived>
   using DiagonalProductType =
       PlainBandType<typename traits<DiagonalDerived>::Scalar, ColsAtCompileTime, FullSupers, FullSubs>;
@@ -81,7 +79,7 @@ class BandMatrixBase : public EigenBase<Derived> {
   template <typename DiagonalDerived>
   using LeftDiagonalProductType =
       BandMatrix<typename ScalarBinaryOpTraits<typename traits<DiagonalDerived>::Scalar, Scalar>::ReturnType,
-                 RowsAtCompileTime, ColsAtCompileTime, FullSupers, FullSubs, int(Options) & ~int(SelfAdjoint)>;
+                 RowsAtCompileTime, ColsAtCompileTime, FullSupers, FullSubs, Options & ~int(SelfAdjoint)>;
   template <typename OtherDerived>
   using BandSumType = PlainBandType<typename traits<OtherDerived>::Scalar, ColsAtCompileTime,
                                     max_size_prefer_dynamic(FullSupers, BandMatrixBase<OtherDerived>::FullSupers),
@@ -98,10 +96,8 @@ class BandMatrixBase : public EigenBase<Derived> {
       traits<OtherDerived>::MaxRowsAtCompileTime, traits<OtherDerived>::MaxColsAtCompileTime>::type;
 
  protected:
-  enum {
-    DataRowsAtCompileTime = ((Supers != Dynamic) && (Subs != Dynamic)) ? 1 + Supers + Subs : Dynamic,
-    SizeAtCompileTime = min_size_prefer_dynamic(RowsAtCompileTime, ColsAtCompileTime)
-  };
+  static constexpr int DataRowsAtCompileTime = ((Supers != Dynamic) && (Subs != Dynamic)) ? 1 + Supers + Subs : Dynamic;
+  static constexpr int SizeAtCompileTime = min_size_prefer_dynamic(RowsAtCompileTime, ColsAtCompileTime);
 
  public:
   using Base::cols;
@@ -164,17 +160,14 @@ class BandMatrixBase : public EigenBase<Derived> {
 
   template <int Index>
   struct DiagonalIntReturnType {
-    enum {
-      ReturnOpposite =
-          (int(Options) & int(SelfAdjoint)) && (((Index) > 0 && Supers == 0) || ((Index) < 0 && Subs == 0)),
-      Conjugate = ReturnOpposite && NumTraits<Scalar>::IsComplex,
-      ActualIndex = ReturnOpposite ? -Index : Index,
-      DiagonalSize =
-          (RowsAtCompileTime == Dynamic || ColsAtCompileTime == Dynamic)
-              ? Dynamic
-              : (ActualIndex < 0 ? min_size_prefer_dynamic(ColsAtCompileTime, RowsAtCompileTime + ActualIndex)
-                                 : min_size_prefer_dynamic(RowsAtCompileTime, ColsAtCompileTime - ActualIndex))
-    };
+    static constexpr bool ReturnOpposite = IsSelfAdjoint && ((Index > 0 && Supers == 0) || (Index < 0 && Subs == 0));
+    static constexpr bool Conjugate = ReturnOpposite && NumTraits<Scalar>::IsComplex;
+    static constexpr int ActualIndex = ReturnOpposite ? -Index : Index;
+    static constexpr int DiagonalSize =
+        (RowsAtCompileTime == Dynamic || ColsAtCompileTime == Dynamic)
+            ? Dynamic
+            : (ActualIndex < 0 ? min_size_prefer_dynamic(ColsAtCompileTime, RowsAtCompileTime + ActualIndex)
+                               : min_size_prefer_dynamic(RowsAtCompileTime, ColsAtCompileTime - ActualIndex));
     using BuildType = Block<CoefficientsType, 1, DiagonalSize>;
     using Type =
         std::conditional_t<Conjugate, CwiseUnaryOp<internal::scalar_conjugate_op<Scalar>, BuildType>, BuildType>;
@@ -420,6 +413,50 @@ class BandMatrixBase : public EigenBase<Derived> {
   }
 };
 
+// Redundant out-of-class definitions are required pre-C++17 but deprecated since.
+#if EIGEN_COMP_CXXVER < 17
+template <typename Derived>
+constexpr unsigned int BandMatrixBase<Derived>::Flags;
+template <typename Derived>
+constexpr int BandMatrixBase<Derived>::CoeffReadCost;
+template <typename Derived>
+constexpr int BandMatrixBase<Derived>::RowsAtCompileTime;
+template <typename Derived>
+constexpr int BandMatrixBase<Derived>::ColsAtCompileTime;
+template <typename Derived>
+constexpr int BandMatrixBase<Derived>::MaxRowsAtCompileTime;
+template <typename Derived>
+constexpr int BandMatrixBase<Derived>::MaxColsAtCompileTime;
+template <typename Derived>
+constexpr int BandMatrixBase<Derived>::Supers;
+template <typename Derived>
+constexpr int BandMatrixBase<Derived>::Subs;
+template <typename Derived>
+constexpr int BandMatrixBase<Derived>::Options;
+template <typename Derived>
+constexpr bool BandMatrixBase<Derived>::IsSelfAdjoint;
+template <typename Derived>
+constexpr int BandMatrixBase<Derived>::FullSupers;
+template <typename Derived>
+constexpr int BandMatrixBase<Derived>::FullSubs;
+template <typename Derived>
+constexpr int BandMatrixBase<Derived>::DataRowsAtCompileTime;
+template <typename Derived>
+constexpr int BandMatrixBase<Derived>::SizeAtCompileTime;
+template <typename Derived>
+template <int Index>
+constexpr bool BandMatrixBase<Derived>::DiagonalIntReturnType<Index>::ReturnOpposite;
+template <typename Derived>
+template <int Index>
+constexpr bool BandMatrixBase<Derived>::DiagonalIntReturnType<Index>::Conjugate;
+template <typename Derived>
+template <int Index>
+constexpr int BandMatrixBase<Derived>::DiagonalIntReturnType<Index>::ActualIndex;
+template <typename Derived>
+template <int Index>
+constexpr int BandMatrixBase<Derived>::DiagonalIntReturnType<Index>::DiagonalSize;
+#endif
+
 /**
  * \class BandMatrix
  * \ingroup Core_Module
@@ -440,28 +477,49 @@ class BandMatrixBase : public EigenBase<Derived> {
  */
 
 template <typename Scalar_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
-struct traits<BandMatrix<Scalar_, Rows_, Cols_, Supers_, Subs_, Options_> > {
+struct traits<BandMatrix<Scalar_, Rows_, Cols_, Supers_, Subs_, Options_>> {
   using Scalar = Scalar_;
   using StorageKind = Dense;
   using StorageIndex = Eigen::Index;
-  enum {
-    CoeffReadCost = NumTraits<Scalar>::ReadCost,
-    RowsAtCompileTime = Rows_,
-    ColsAtCompileTime = Cols_,
-    MaxRowsAtCompileTime = Rows_,
-    MaxColsAtCompileTime = Cols_,
-    // An expression holds the owning class by reference; BandMatrixWrapper is a view and is copied.
-    Flags = LvalueBit | NestByRefBit,
-    Supers = Supers_,
-    Subs = Subs_,
-    Options = Options_,
-    DataRowsAtCompileTime = ((Supers != Dynamic) && (Subs != Dynamic)) ? 1 + Supers + Subs : Dynamic
-  };
+  static constexpr int CoeffReadCost = NumTraits<Scalar>::ReadCost;
+  static constexpr int RowsAtCompileTime = Rows_;
+  static constexpr int ColsAtCompileTime = Cols_;
+  static constexpr int MaxRowsAtCompileTime = Rows_;
+  static constexpr int MaxColsAtCompileTime = Cols_;
+  // An expression holds the owning class by reference; BandMatrixWrapper is a view and is copied.
+  static constexpr unsigned int Flags = LvalueBit | NestByRefBit;
+  static constexpr int Supers = Supers_;
+  static constexpr int Subs = Subs_;
+  static constexpr int Options = Options_;
+  static constexpr int DataRowsAtCompileTime = ((Supers != Dynamic) && (Subs != Dynamic)) ? 1 + Supers + Subs : Dynamic;
   // A coefficient matrix of one row or one column takes the storage order that Matrix requires for its shape.
   using CoefficientsType = typename make_proper_matrix_type<Scalar, DataRowsAtCompileTime, ColsAtCompileTime,
-                                                            int(Options) & int(RowMajor) ? RowMajor : ColMajor,
+                                                            (Options & int(RowMajor)) ? RowMajor : ColMajor,
                                                             DataRowsAtCompileTime, ColsAtCompileTime>::type;
 };
+
+#if EIGEN_COMP_CXXVER < 17
+template <typename Scalar_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int traits<BandMatrix<Scalar_, Rows_, Cols_, Supers_, Subs_, Options_>>::CoeffReadCost;
+template <typename Scalar_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int traits<BandMatrix<Scalar_, Rows_, Cols_, Supers_, Subs_, Options_>>::RowsAtCompileTime;
+template <typename Scalar_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int traits<BandMatrix<Scalar_, Rows_, Cols_, Supers_, Subs_, Options_>>::ColsAtCompileTime;
+template <typename Scalar_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int traits<BandMatrix<Scalar_, Rows_, Cols_, Supers_, Subs_, Options_>>::MaxRowsAtCompileTime;
+template <typename Scalar_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int traits<BandMatrix<Scalar_, Rows_, Cols_, Supers_, Subs_, Options_>>::MaxColsAtCompileTime;
+template <typename Scalar_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr unsigned int traits<BandMatrix<Scalar_, Rows_, Cols_, Supers_, Subs_, Options_>>::Flags;
+template <typename Scalar_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int traits<BandMatrix<Scalar_, Rows_, Cols_, Supers_, Subs_, Options_>>::Supers;
+template <typename Scalar_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int traits<BandMatrix<Scalar_, Rows_, Cols_, Supers_, Subs_, Options_>>::Subs;
+template <typename Scalar_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int traits<BandMatrix<Scalar_, Rows_, Cols_, Supers_, Subs_, Options_>>::Options;
+template <typename Scalar_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int traits<BandMatrix<Scalar_, Rows_, Cols_, Supers_, Subs_, Options_>>::DataRowsAtCompileTime;
+#endif
 
 template <typename Scalar_, int Rows, int Cols, int Supers, int Subs, int Options>
 class BandMatrix : public BandMatrixBase<BandMatrix<Scalar_, Rows, Cols, Supers, Subs, Options> > {
@@ -499,24 +557,48 @@ template <typename CoefficientsType_, int Rows_, int Cols_, int Supers_, int Sub
 class BandMatrixWrapper;
 
 template <typename CoefficientsType_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
-struct traits<BandMatrixWrapper<CoefficientsType_, Rows_, Cols_, Supers_, Subs_, Options_> > {
+struct traits<BandMatrixWrapper<CoefficientsType_, Rows_, Cols_, Supers_, Subs_, Options_>> {
   using Scalar = typename CoefficientsType_::Scalar;
   using StorageKind = typename CoefficientsType_::StorageKind;
   using StorageIndex = typename CoefficientsType_::StorageIndex;
-  enum {
-    CoeffReadCost = NumTraits<Scalar>::ReadCost,
-    RowsAtCompileTime = Rows_,
-    ColsAtCompileTime = Cols_,
-    MaxRowsAtCompileTime = Rows_,
-    MaxColsAtCompileTime = Cols_,
-    Flags = LvalueBit,
-    Supers = Supers_,
-    Subs = Subs_,
-    Options = Options_,
-    DataRowsAtCompileTime = ((Supers != Dynamic) && (Subs != Dynamic)) ? 1 + Supers + Subs : Dynamic
-  };
+  static constexpr int CoeffReadCost = NumTraits<Scalar>::ReadCost;
+  static constexpr int RowsAtCompileTime = Rows_;
+  static constexpr int ColsAtCompileTime = Cols_;
+  static constexpr int MaxRowsAtCompileTime = Rows_;
+  static constexpr int MaxColsAtCompileTime = Cols_;
+  static constexpr unsigned int Flags = LvalueBit;
+  static constexpr int Supers = Supers_;
+  static constexpr int Subs = Subs_;
+  static constexpr int Options = Options_;
+  static constexpr int DataRowsAtCompileTime = ((Supers != Dynamic) && (Subs != Dynamic)) ? 1 + Supers + Subs : Dynamic;
   using CoefficientsType = CoefficientsType_;
 };
+
+#if EIGEN_COMP_CXXVER < 17
+template <typename CoefficientsType_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int traits<BandMatrixWrapper<CoefficientsType_, Rows_, Cols_, Supers_, Subs_, Options_>>::CoeffReadCost;
+template <typename CoefficientsType_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int traits<BandMatrixWrapper<CoefficientsType_, Rows_, Cols_, Supers_, Subs_, Options_>>::RowsAtCompileTime;
+template <typename CoefficientsType_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int traits<BandMatrixWrapper<CoefficientsType_, Rows_, Cols_, Supers_, Subs_, Options_>>::ColsAtCompileTime;
+template <typename CoefficientsType_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int
+    traits<BandMatrixWrapper<CoefficientsType_, Rows_, Cols_, Supers_, Subs_, Options_>>::MaxRowsAtCompileTime;
+template <typename CoefficientsType_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int
+    traits<BandMatrixWrapper<CoefficientsType_, Rows_, Cols_, Supers_, Subs_, Options_>>::MaxColsAtCompileTime;
+template <typename CoefficientsType_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr unsigned int traits<BandMatrixWrapper<CoefficientsType_, Rows_, Cols_, Supers_, Subs_, Options_>>::Flags;
+template <typename CoefficientsType_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int traits<BandMatrixWrapper<CoefficientsType_, Rows_, Cols_, Supers_, Subs_, Options_>>::Supers;
+template <typename CoefficientsType_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int traits<BandMatrixWrapper<CoefficientsType_, Rows_, Cols_, Supers_, Subs_, Options_>>::Subs;
+template <typename CoefficientsType_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int traits<BandMatrixWrapper<CoefficientsType_, Rows_, Cols_, Supers_, Subs_, Options_>>::Options;
+template <typename CoefficientsType_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
+constexpr int
+    traits<BandMatrixWrapper<CoefficientsType_, Rows_, Cols_, Supers_, Subs_, Options_>>::DataRowsAtCompileTime;
+#endif
 
 template <typename CoefficientsType_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
 class BandMatrixWrapper
