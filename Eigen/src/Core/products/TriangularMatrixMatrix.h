@@ -110,9 +110,9 @@ EIGEN_DONT_INLINE void product_triangular_matrix_matrix<
        HorizontalPanelWidth * HorizontalPanelWidth * sizeof(Scalar) <= EIGEN_STACK_ALLOCATION_LIMIT)
           ? int(HorizontalPanelWidth)
           : Dynamic;
-  Matrix<Scalar, PanelCapacity, PanelCapacity, LhsStorageOrder> triangularBuffer(HorizontalPanelWidth,
-                                                                                 HorizontalPanelWidth);
-  triangularBuffer.topLeftCorner(panelWidth, panelWidth).setZero();
+  Matrix<Scalar, Dynamic, Dynamic, LhsStorageOrder, PanelCapacity, PanelCapacity> triangularBuffer(panelWidth,
+                                                                                                   panelWidth);
+  triangularBuffer.setZero();
   EIGEN_IF_CONSTEXPR ((Mode & ZeroDiag) == ZeroDiag)
     triangularBuffer.diagonal().setZero();
   else
