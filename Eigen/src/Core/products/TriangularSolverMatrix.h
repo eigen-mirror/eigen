@@ -31,7 +31,7 @@ EIGEN_STRONG_INLINE bool has_safe_reciprocal(const Scalar& a) {
   const RealScalar smallest = (std::numeric_limits<RealScalar>::min)();
   const RealScalar re = numext::abs(numext::real(a));
   const RealScalar im = numext::abs(numext::imag(a));
-  return ((numext::maxi)(re, im) >= smallest) & (re <= RealScalar(1) / smallest - im);
+  return (int((numext::maxi)(re, im) >= smallest) & int(re <= RealScalar(1) / smallest - im)) != 0;
 }
 
 template <typename Scalar, typename Index, int Mode, bool Conjugate, int TriStorageOrder, int OtherInnerStride,

@@ -861,6 +861,58 @@ void trsolve_register_panel_scalars() {
   STATIC_CHECK((!internal::trsv_solves_in_registers<half, half>::value));
 }
 
+template <typename Real>
+void trsolve_is_finite_values() {
+  using Complex = std::complex<Real>;
+  const Real finite_vals[] = {Real(0), Real(1), -Real(1), (std::numeric_limits<Real>::min)(),
+                              (std::numeric_limits<Real>::max)()};
+  for (const Real v : finite_vals) {
+    VERIFY(internal::trsv_is_finite(v));
+    VERIFY(internal::trsv_is_finite(Complex(v, Real(1))));
+    VERIFY(internal::trsv_is_finite(Complex(Real(1), v)));
+  }
+#if !(defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) && !defined(_M_FP_FAST)
+  if (std::numeric_limits<Real>::has_infinity) {
+    const Real inf = (std::numeric_limits<Real>::infinity)();
+    VERIFY(!internal::trsv_is_finite(inf));
+    VERIFY(!internal::trsv_is_finite(-inf));
+    VERIFY(!internal::trsv_is_finite(Complex(inf, Real(0))));
+    VERIFY(!internal::trsv_is_finite(Complex(Real(0), inf)));
+    VERIFY(!internal::trsv_is_finite(Complex(inf, -inf)));
+  }
+  if (std::numeric_limits<Real>::has_quiet_NaN) {
+    const Real nan = (std::numeric_limits<Real>::quiet_NaN)();
+    VERIFY(!internal::trsv_is_finite(nan));
+    VERIFY(!internal::trsv_is_finite(Complex(nan, Real(1))));
+    VERIFY(!internal::trsv_is_finite(Complex(Real(1), nan)));
+    VERIFY(!internal::trsv_is_finite(Complex(nan, nan)));
+  }
+#endif
+}
+
+template <typename Real>
+void trsolve_safe_reciprocal_scalars() {
+  const Real smallest = (std::numeric_limits<Real>::min)();
+  const Real largest = (std::numeric_limits<Real>::max)();
+  VERIFY(internal::has_safe_reciprocal(Real(1)));
+  VERIFY(internal::has_safe_reciprocal(-Real(1)));
+  VERIFY(internal::has_safe_reciprocal(smallest));
+  VERIFY(internal::has_safe_reciprocal(Real(1) / smallest));
+  VERIFY(!internal::has_safe_reciprocal(Real(0)));
+  VERIFY(!internal::has_safe_reciprocal(largest));
+  if (std::numeric_limits<Real>::has_denorm != std::denorm_absent) {
+    VERIFY(!internal::has_safe_reciprocal((std::numeric_limits<Real>::denorm_min)()));
+  }
+#if !(defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__) && !defined(_M_FP_FAST)
+  if (std::numeric_limits<Real>::has_infinity) {
+    VERIFY(!internal::has_safe_reciprocal((std::numeric_limits<Real>::infinity)()));
+  }
+  if (std::numeric_limits<Real>::has_quiet_NaN) {
+    VERIFY(!internal::has_safe_reciprocal((std::numeric_limits<Real>::quiet_NaN)()));
+  }
+#endif
+}
+
 EIGEN_DECLARE_TEST(product_trsolve) {
   for (int i = 0; i < g_repeat; i++) {
     // matrices
@@ -929,6 +981,13 @@ EIGEN_DECLARE_TEST(product_trsolve) {
   CALL_SUBTEST_21((trsolve_subnormal_diagonal_flush_to_zero<double, ColMajor>()));
   CALL_SUBTEST_21((trsolve_subnormal_diagonal_flush_to_zero<double, RowMajor>()));
   CALL_SUBTEST_21(trsolve_register_panel_scalars());
+  CALL_SUBTEST_21(trsolve_is_finite_values<float>());
+  CALL_SUBTEST_21(trsolve_is_finite_values<double>());
+  CALL_SUBTEST_21(trsolve_is_finite_values<long double>());
+  CALL_SUBTEST_21(trsolve_safe_reciprocal_scalars<half>());
+  CALL_SUBTEST_21(trsolve_safe_reciprocal_scalars<bfloat16>());
+  CALL_SUBTEST_21(trsolve_safe_reciprocal_scalars<float>());
+  CALL_SUBTEST_21(trsolve_safe_reciprocal_scalars<double>());
   CALL_SUBTEST_21((trsolve_complex_division_range<float, ColMajor>()));
   CALL_SUBTEST_21((trsolve_complex_division_range<double, ColMajor>()));
   CALL_SUBTEST_21((trsolve_complex_division_range<double, RowMajor>()));

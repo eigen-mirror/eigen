@@ -115,8 +115,13 @@ EIGEN_ALWAYS_INLINE bool trsv_is_finite(const Real& value, false_type) {
 
 template <typename Scalar>
 EIGEN_ALWAYS_INLINE bool trsv_is_finite(const Scalar& x) {
-  using Classify = has_iec559_binary_encoding<typename NumTraits<Scalar>::Real>;
-  return trsv_is_finite(numext::real(x), Classify()) & trsv_is_finite(numext::imag(x), Classify());
+  return trsv_is_finite(x, has_iec559_binary_encoding<Scalar>());
+}
+
+template <typename T>
+EIGEN_ALWAYS_INLINE bool trsv_is_finite(const std::complex<T>& x) {
+  // Eagerly check both components so fast-math barriers do not force a branch between them.
+  return (int(trsv_is_finite(numext::real(x))) & int(trsv_is_finite(numext::imag(x)))) != 0;
 }
 
 // Solves the panel in registers and returns true, unless a diagonal coefficient lacks a safe reciprocal or a
