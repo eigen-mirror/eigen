@@ -52,27 +52,62 @@ EIGEN_DEVICE_FUNC RealScalar iterative_solver_scaling_factor(RealScalar norm) {
   return norm < sqrtMin / NumTraits<RealScalar>::epsilon() || norm > sqrtMax ? norm : RealScalar(1);
 }
 
-/** \internal Calls \a solve(b, x) on the problem scaled to a right-hand side of unit norm, \a solve(b / s, x / s), and
- * scales x back, when iterative_solver_scaling_factor() of |b| is not 1: for a small |b| the products and squares of
- * residual-sized quantities that a Krylov method forms (inner products, squared norms) are subnormal, which loses
- * precision, and are flushed to 0 by float NEON on ARMv7. A x = b is equivalent to A (x / s) = b / s, and the
- * tolerances of the solvers are relative. The problem is left unscaled when b is zero or not finite, or when the scaled
- * guess is not finite. \a solve must accept a dense vector for b and x, and returns the result of the solver. */
-template <typename Rhs, typename Dest, typename Solve>
-auto iterative_solver_on_scaled_problem(const Rhs& b, Dest& x, Solve solve) -> decltype(solve(b, x)) {
+/** \internal s = 2^floor(log2 v) for a finite v > 0, so that s <= v < 2 s: a binary search over the exponent with the
+ * exact squares 2^(+-2^k), in O(log log max(v, 1 / v)) products. A product that underflows to 0 or overflows fails its
+ * comparison with v and is rejected. Only comparison and multiplication of RealScalar are used. */
+template <typename RealScalar>
+RealScalar iterative_solver_power_of_two_at_most(const RealScalar& v) {
+  // 2^(+-2^k) for k < 32, which covers the exponents up to 2^32 - 1. For a scalar with a wider range the result is
+  // 2^-2^32 or 2^(2^32 - 1) if v is beyond it: still an exact scale, but not within a factor 2 of v.
+  RealScalar factors[32];
+  int count = 0;
+  if (v < RealScalar(1)) {
+    for (RealScalar f = RealScalar(0.5); count < 32 && f > v; f = RealScalar(f * f)) factors[count++] = f;
+    RealScalar s(1);  // 2^-e with s > v
+    for (int k = count - 1; k >= 0; --k) {
+      const RealScalar t = RealScalar(s * factors[k]);
+      if (t > v) s = t;
+    }
+    return RealScalar(s * RealScalar(0.5));
+  }
+  for (RealScalar f = RealScalar(2); count < 32 && f <= v; f = RealScalar(f * f)) factors[count++] = f;
+  RealScalar s(1);  // 2^e with s <= v
+  for (int k = count - 1; k >= 0; --k) {
+    const RealScalar t = RealScalar(s * factors[k]);
+    if (t <= v) s = t;
+  }
+  return s;
+}
+
+/** \internal Calls \a solve(b, x) on the scaled problem \a solve(b / s, x / s), and scales x back, when
+ * iterative_solver_scaling_factor() of |b| is not 1, with s the largest power of two at most |b|: for a small |b| the
+ * products and squares of residual-sized quantities that a Krylov method forms (inner products, squared norms) are
+ * subnormal, which loses precision, and are flushed to 0 by float NEON on ARMv7. A x = b is equivalent to
+ * A (x / s) = b / s, and the tolerances of the solvers are relative. The problem is left unscaled when b is zero or
+ * not finite, or when the scaled guess is not finite. \a solve must accept a dense vector for b and x, and returns the
+ * result of the solver.
+ *
+ * Scaling by s is exact, so the residual that \a solve computed is that of the returned x, unless an entry of
+ * s (x / s) underflows or overflows. Then \a relres is set to |b / s - A (x / s)| / |b / s| for the returned x and
+ * \a op = A: unscaled, b - A x can overflow for a large |b| and is subnormal for a small one. */
+template <typename Operator, typename Rhs, typename Dest, typename Solve>
+auto iterative_solver_on_scaled_problem(const Operator& op, const Rhs& b, Dest& x, typename Dest::RealScalar& relres,
+                                        Solve solve) -> decltype(solve(b, x)) {
   using RealScalar = typename Dest::RealScalar;
   using VectorType = Matrix<typename Dest::Scalar, Dynamic, 1>;
   const RealScalar normb = b.stableNorm();
-  if (normb > RealScalar(0) && (numext::isfinite)(normb)) {
-    const RealScalar scale = iterative_solver_scaling_factor(normb);
-    if (scale != RealScalar(1)) {
-      VectorType scaledGuess = x / scale;
-      if (scaledGuess.allFinite()) {
-        const VectorType scaledRhs = b / scale;
-        const auto ret = solve(scaledRhs, scaledGuess);
-        x = scaledGuess * scale;
-        return ret;
+  if (normb > RealScalar(0) && (numext::isfinite)(normb) && iterative_solver_scaling_factor(normb) != RealScalar(1)) {
+    const RealScalar scale = iterative_solver_power_of_two_at_most(normb);
+    VectorType scaledGuess = x / scale;
+    if (scaledGuess.allFinite()) {
+      const VectorType scaledRhs = b / scale;
+      const auto ret = solve(scaledRhs, scaledGuess);
+      x = scaledGuess * scale;
+      const VectorType returned = x / scale;
+      if (returned.cwiseNotEqual(scaledGuess).any()) {
+        relres = (scaledRhs - op * returned).stableNorm() / scaledRhs.stableNorm();
       }
+      return ret;
     }
   }
   return solve(b, x);
@@ -93,6 +128,59 @@ EIGEN_DEVICE_FUNC RealScalar iterative_solver_residual_floor() {
 template <typename RealScalar>
 EIGEN_DEVICE_FUNC RealScalar iterative_solver_threshold(RealScalar tol, RealScalar norm, RealScalar floor) {
   return numext::maxi(RealScalar(tol * norm), numext::mini(floor, RealScalar(NumTraits<RealScalar>::epsilon() * norm)));
+}
+
+// A lower bound on |A|_2: max_k |A v_k| over the unit vectors v_0 = start / |start|, v_{k+1} = A v_k / |A v_k|, k < 3.
+// Each |A v_k| is at most |A|_2. 0 if start is zero or not finite.
+template <typename Operator, typename Vector>
+typename Vector::RealScalar iterative_solver_operator_norm_lower_bound(const Operator& op, const Vector& start) {
+  using RealScalar = typename Vector::RealScalar;
+  using VectorType = Matrix<typename Vector::Scalar, Dynamic, 1>;
+  RealScalar bound(0);
+  const RealScalar startNorm = start.stableNorm();
+  if (!(startNorm > RealScalar(0)) || !(numext::isfinite)(startNorm)) return bound;
+  VectorType v = start / startNorm, w(start.size());
+  for (int k = 0; k < 3; ++k) {
+    w.noalias() = op * v;
+    const RealScalar wNorm = w.stableNorm();
+    if (!(wNorm > RealScalar(0)) || !(numext::isfinite)(wNorm)) break;
+    bound = numext::maxi(bound, wNorm);
+    v = w / wNorm;
+  }
+  return bound;
+}
+
+// relativeResidual = |b - A x| / |b| <= tol (|A| |x| / |b| + 1), i.e. the normwise backward error
+// |b - A x| / (|A| |x| + |b|) <= tol (Rigal and Gaches, J. ACM 14(3), 1967), with |A| replaced by the larger of the
+// lower bounds iterative_solver_operator_norm_lower_bound() from b and from r = b - A x, which makes the test stricter:
+// b alone can lie close to a few singular vectors of A, such as a smooth right-hand side of a discretized PDE, while r
+// near its rounding floor carries the rounding errors of b - A x and of x in all of them. A negative opNorm is replaced
+// by the bound, which later calls reuse; r is read only for that. Never holds for tol <= 0, or when one of the norms
+// is not finite.
+template <typename Operator, typename Rhs, typename Residual, typename Dest, typename RealScalar>
+bool iterative_solver_backward_error_met(RealScalar relativeResidual, RealScalar tol, const Operator& op, const Rhs& b,
+                                         const Residual& r, RealScalar normB, const Dest& x, RealScalar& opNorm) {
+  if (!(tol > RealScalar(0))) return false;
+  if (opNorm < RealScalar(0)) {
+    opNorm = numext::maxi(iterative_solver_operator_norm_lower_bound(op, b),
+                          iterative_solver_operator_norm_lower_bound(op, r));
+  }
+  const RealScalar xNorm = x.stableNorm();
+  if (!(numext::isfinite)(relativeResidual) || !(numext::isfinite)(opNorm) || !(numext::isfinite)(xNorm) ||
+      !(numext::isfinite)(normB)) {
+    return false;
+  }
+  // |r| / sigma <= tol (|A| (|x| / sigma) + |b| / sigma) with sigma = max(|x|, |b|): |A| |x| / |b| can overflow while
+  // the bound is finite, |A| (|x| / sigma) <= |A| cannot. |r| / sigma is formed from |b| / sigma unless that is
+  // subnormal, so that it underflows only when |r| / sigma does. For tol <= 1, a left-hand side that overflows exceeds
+  // the right-hand side. A right-hand side that underflows to 0 is met by r = 0 only.
+  const RealScalar sigma = numext::maxi(xNorm, normB);
+  const RealScalar bScaled = normB / sigma;
+  const RealScalar residualScaled = bScaled >= (std::numeric_limits<RealScalar>::min)()
+                                        ? RealScalar(relativeResidual * bScaled)
+                                        : RealScalar(relativeResidual * normB / sigma);
+  const RealScalar bound = tol * (opNorm * (xNorm / sigma) + bScaled);
+  return residualScaled <= bound && (bound > RealScalar(0) || relativeResidual == RealScalar(0));
 }
 
 template <typename MatrixType, bool MatrixFree = !internal::is_ref_compatible<MatrixType>::value>
@@ -284,8 +372,9 @@ class IterativeSolverBase : public SparseSolverBase<Derived> {
    * documents instead; LeastSquaresConjugateGradient bounds the normal-equation residual |A'(Ax-b)|/|A'b|, and
    * LSMR bounds |A'(Ax-b)|/(|A| |Ax-b|).
    * The default value is the machine precision given by NumTraits<Scalar>::epsilon(), unless the solver documents
-   * another; with this default, IDRS and MINRES also report Success up to \f$ 8 \sqrt{n}\, \epsilon \f$ for an n x n
-   * matrix, see MINRES::tolerance().
+   * another; with this default, BiCGSTAB, IDRS and MINRES also report Success when the normwise backward error
+   * \f$ \| b - A x \| / (\|A\| \|x\| + \|b\|) \f$ is at most \f$ 8 \sqrt{n}\, \epsilon \f$ for an n x n matrix, see
+   * MINRES::tolerance().
    * A tolerance of 0 asks for iterating until the residual vanishes or maxIterations() is reached. The solvers stop
    * earlier when it underflows or the Krylov space is exhausted, and return a finite solution.
    */
@@ -448,8 +537,8 @@ class IterativeSolverBase : public SparseSolverBase<Derived> {
   /** \internal The number of columns of the matrix, or 0 while a matrix-free operator is not attached yet. */
   Index attachedCols() const { return m_matrixWrapper.hasMatrix() ? matrix().cols() : Index(0); }
 
-  /** \internal 8 sqrt(max(n, 1)) eps with n = attachedCols(): the residual up to which IDRS and MINRES report Success
-   * at their default tolerance. */
+  /** \internal 8 sqrt(max(n, 1)) eps with n = attachedCols(): the normwise backward error up to which BiCGSTAB, IDRS
+   * and MINRES report Success at their default tolerance, see infoAtDefaultOrSetTolerance(). */
   RealScalar sizeScaledTolerance() const {
     return RealScalar(8) * numext::sqrt(RealScalar(numext::maxi(attachedCols(), Index(1)))) *
            NumTraits<RealScalar>::epsilon();
@@ -461,13 +550,32 @@ class IterativeSolverBase : public SparseSolverBase<Derived> {
     return m_tolerance >= RealScalar(0) ? m_tolerance : NumTraits<RealScalar>::epsilon();
   }
 
-  /** \internal The status of a solve that ended with the computed relative residual \a error for the tolerance \a tol
-   * of toleranceOrEps(). The residual of the computed x stagnates above eps by an amount that depends on the matrix,
-   * so at the default tolerance only, Success also covers sizeScaledTolerance(). A tolerance set by setTolerance() is
-   * never relaxed. \a error must be the computed |b - A x| / |b|. */
-  ComputationInfo infoAtDefaultOrSetTolerance(RealScalar error, RealScalar tol) const {
-    const bool confirmed = error <= tol || (m_tolerance < RealScalar(0) && error <= sizeScaledTolerance());
-    return confirmed ? Success : NoConvergence;
+  /** \internal The normwise backward error that ends the iteration at a failed confirmation of convergence with
+   * b - A x: sizeScaledTolerance() at the default tolerance, where infoAtDefaultOrSetTolerance() accepts it, and 0
+   * (never) for a tolerance set by setTolerance(). */
+  RealScalar backwardErrorStopTolerance() const {
+    return m_tolerance >= RealScalar(0) ? RealScalar(0) : sizeScaledTolerance();
+  }
+
+  /** \internal The status of a solve of A x = b that ended with the computed relative residual \a error =
+   * |b - A x| / |b|, for the tolerance toleranceOrEps(); \a op applies A. A tolerance set by setTolerance()
+   * is never relaxed. The rounding error of b - A x is of order eps (|A| |x| + |b|), which exceeds the default
+   * tolerance eps |b| by the factor 1 + |A| |x| / |b|, up to cond(A) for a generic b. So at the default tolerance
+   * only, Success also covers a normwise backward error of at most sizeScaledTolerance(), see
+   * internal::iterative_solver_backward_error_met(). \a opNorm is the solver's lower bound on |A| for that test, or
+   * negative to compute one here, in seven products with A. */
+  template <typename Operator, typename Rhs, typename Dest>
+  ComputationInfo infoAtDefaultOrSetTolerance(RealScalar error, const Operator& op, const Rhs& b, const Dest& x,
+                                              RealScalar opNorm = RealScalar(-1)) const {
+    if (error <= toleranceOrEps()) return Success;
+    if (m_tolerance >= RealScalar(0) || !(numext::isfinite)(error)) return NoConvergence;
+    const RealScalar bound = sizeScaledTolerance();
+    if (error <= bound) return Success;
+    Matrix<typename Rhs::Scalar, Dynamic, 1> r;
+    if (opNorm < RealScalar(0)) r = b - op * x;
+    return internal::iterative_solver_backward_error_met(error, bound, op, b, r, RealScalar(b.stableNorm()), x, opNorm)
+               ? Success
+               : NoConvergence;
   }
 
   template <typename InputType>

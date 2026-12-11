@@ -27,17 +27,24 @@ namespace internal {
  * \param precond A right preconditioner being able to efficiently solve for an
  *                approximation of Ax=b (regardless of b)
  * \param iters On input the max number of iteration, on output the number of performed iterations.
- * \param tol_error On input the tolerance error, on output an estimation of the relative error.
+ * \param tol_error On input the tolerance error, on output the computed relative residual |b - A x| / |b|.
+ * \param backward_error_tol If positive, a confirmation with b - A x that misses the tolerance still ends the
+ *                           iteration when |b - A x| / (|A| |x| + |b|) <= backward_error_tol.
+ * \param op_norm If given, set to the lower bound on |A| that the backward-error test computed, or to a negative
+ *                value if it computed none.
  */
 template <typename MatrixType, typename Rhs, typename Dest, typename Preconditioner>
 EIGEN_DONT_INLINE void minres(const MatrixType& mat, const Rhs& rhs, Dest& x, const Preconditioner& precond,
-                              Index& iters, typename Dest::RealScalar& tol_error) {
+                              Index& iters, typename Dest::RealScalar& tol_error,
+                              typename Dest::RealScalar backward_error_tol = typename Dest::RealScalar(0),
+                              typename Dest::RealScalar* op_norm = nullptr) {
   using RealScalar = typename Dest::RealScalar;
   using Scalar = typename Dest::Scalar;
   using VectorType = Matrix<Scalar, Dynamic, 1>;
 
   // Check for zero rhs
   const RealScalar rhsNorm(rhs.stableNorm());
+  if (op_norm) *op_norm = RealScalar(-1);
   if (rhsNorm == 0) {
     x.setZero();
     iters = 0;
@@ -92,8 +99,10 @@ EIGEN_DONT_INLINE void minres(const MatrixType& mat, const Rhs& rhs, Dest& x, co
   // value, without such a drop, ends the iteration. Otherwise a tolerance below the rounding error of b - A x would
   // fail confirmations until maxIterations().
   bool residualIsTrue = true;
-  RealScalar referenceResidualNorm = (std::numeric_limits<RealScalar>::max)();
+  RealScalar referenceResidualNorm = NumTraits<RealScalar>::highest();
   Index referenceIters = 0;
+  RealScalar opNorm(-1);
+  VectorType residual(N);
 
   iters = 0;  // reset iters
   while (iters < maxIters) {
@@ -144,9 +153,12 @@ EIGEN_DONT_INLINE void minres(const MatrixType& mat, const Rhs& rhs, Dest& x, co
     residualIsTrue = false;
     const bool krylovExhausted = beta_new == RealScalar(0);
     if (residualNorm < threshold || krylovExhausted) {
-      residualNorm = (rhs - mat * x).stableNorm();
+      residual.noalias() = rhs - mat * x;
+      residualNorm = residual.stableNorm();
       residualIsTrue = true;
-      if (residualNorm < threshold || krylovExhausted) {
+      if (residualNorm < threshold || krylovExhausted ||
+          internal::iterative_solver_backward_error_met(RealScalar(residualNorm / rhsNorm), backward_error_tol, mat,
+                                                        rhs, residual, rhsNorm, x, opNorm)) {
         break;
       }
       if (residualNorm <= RealScalar(0.5) * referenceResidualNorm) {
@@ -165,6 +177,7 @@ EIGEN_DONT_INLINE void minres(const MatrixType& mat, const Rhs& rhs, Dest& x, co
     residualNorm = (rhs - mat * x).stableNorm();
   }
   tol_error = residualNorm / rhsNorm;
+  if (op_norm) *op_norm = opNorm;
 }
 
 }  // namespace internal
@@ -199,8 +212,9 @@ struct traits<MINRES<MatrixType_, UpLo_, Preconditioner_> > {
  * number of iterations and NumTraits<Scalar>::epsilon() for the tolerance, see tolerance().
  *
  * The tolerance corresponds to the relative residual error: |Ax-b|/|b|. The solver reports Success only when
- * \f$ \| b - A x \| / \| b \| \f$, computed from the returned x, meets it, or, with the default tolerance, the
- * confirmable bound \f$ 8 \sqrt{n}\, \epsilon \f$, see tolerance().
+ * \f$ \| b - A x \| / \| b \| \f$, computed from the returned x, meets it, or, with the default tolerance, when the
+ * normwise backward error \f$ \| b - A x \| / (\|A\| \|x\| + \|b\|) \f$ is at most \f$ 8 \sqrt{n}\, \epsilon \f$, see
+ * tolerance().
  *
  * This class can be used as the direct solver classes. Here is a typical usage example:
  * \code
@@ -265,15 +279,21 @@ class MINRES : public IterativeSolverBase<MINRES<MatrixType_, UpLo_, Preconditio
   /** \returns the tolerance set by setTolerance(), or by default NumTraits<Scalar>::epsilon().
    *
    * MINRES reports Success only when \f$ \| b - A x \| / \| b \| \f$, computed from the returned x, meets the
-   * tolerance. The rounding error of b - A x is of order \f$ \sqrt{m+1}\, \epsilon\, (|b_i| + (|A| |x|)_i) \f$ per
-   * component for m nonzeros in a row of A (Higham and Mary, A new approach to probabilistic rounding error analysis,
-   * SIAM J. Sci. Comput. 41(5), 2019), and the recurrence for x adds to it, so the residual of the computed x
-   * stagnates at a level that depends on the matrix and often exceeds \f$ \epsilon \f$. With the default tolerance
-   * the iteration therefore aims at \f$ \epsilon \f$, and whichever way it ends (stagnation of the computed residual,
-   * maxIterations(), or an exhausted Krylov space) it reports Success if the computed \f$ \| b - A x \| / \| b \| \f$
-   * is at most \f$ 8 \sqrt{n}\, \epsilon \f$ for an n x n matrix, the default tolerance of IDRS. A tolerance set
-   * by setTolerance() is never relaxed, so a tolerance below what the arithmetic can confirm ends in NoConvergence
-   * with the best iterate and its residual in error().
+   * tolerance, or, with the default tolerance only, when the normwise backward error
+   * \f$ \| b - A x \| / (\|A\| \|x\| + \|b\|) \f$ is at most \f$ 8 \sqrt{n}\, \epsilon \f$ for an n x n matrix
+   * (Rigal and Gaches, J. ACM 14(3), 1967), with \f$ \|A\| \f$ bounded from below by products with A. Success then
+   * means that x solves a system \f$ (A + \delta A) x = b + \delta b \f$ with
+   * \f$ \|\delta A\| \le 8 \sqrt{n}\, \epsilon \|A\| \f$ and \f$ \|\delta b\| \le 8 \sqrt{n}\, \epsilon \|b\| \f$,
+   * not that \f$ \| b - A x \| / \| b \| \f$ is small. The rounding error of b - A x is of order
+   * \f$ \sqrt{m+1}\, \epsilon\, (|b_i| + (|A| |x|)_i) \f$ per component for m nonzeros in a row of A (Higham and
+   * Mary, A new approach to probabilistic rounding error analysis, SIAM J. Sci. Comput. 41(5), 2019), and the
+   * recurrence for x adds to it. Relative to \f$ \|b\| \f$, the residual of the computed x therefore stagnates at a
+   * level that grows with \f$ \|A\| \|x\| / \|b\| \f$, up to cond(A) for a generic b. With the default tolerance
+   * the iteration aims at \f$ \epsilon \f$ and stops at the first confirmation with b - A x that meets either bound,
+   * or else when the computed residual stagnates, at maxIterations(), or when the Krylov space is exhausted;
+   * whichever way it ends, Success means that b - A x meets one of the two bounds.
+   * A tolerance set by setTolerance() is never relaxed, so a tolerance below what the arithmetic can confirm ends in
+   * NoConvergence with the best iterate and its residual in error().
    *
    * The default is selected by a negative stored tolerance, which no residual can meet, so setTolerance() with a
    * negative value restores the default behavior instead of asking for the impossible.
@@ -301,8 +321,11 @@ class MINRES : public IterativeSolverBase<MINRES<MatrixType_, UpLo_, Preconditio
     const RealScalar tol = tolerance();
     m_error = tol;
     RowMajorWrapper row_mat(matrix());
-    internal::minres(SelfAdjointWrapper(row_mat), b, x, Base::m_preconditioner, m_iterations, m_error);
-    m_info = Base::infoAtDefaultOrSetTolerance(m_error, tol);
+    SelfAdjointWrapper selfadjoint_mat(row_mat);
+    RealScalar opNorm(-1);
+    internal::minres(selfadjoint_mat, b, x, Base::m_preconditioner, m_iterations, m_error,
+                     Base::backwardErrorStopTolerance(), &opNorm);
+    m_info = Base::infoAtDefaultOrSetTolerance(m_error, selfadjoint_mat, b, x, opNorm);
   }
 
  protected:

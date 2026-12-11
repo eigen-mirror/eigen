@@ -130,7 +130,7 @@ SpMat minres_poisson2d(Index m) {
 // keep iterating until maxIterations() = 2 n, 1800 iterations for m = 30 instead of the 136 that stop on the recurrence
 // residual. It now stops when a failed confirmation comes 5 iterations after |b - A x| last halved. The residual of the
 // computed x stagnates above eps (28 eps for m = 30), so with the default tolerance, eps, MINRES reports Success when
-// the stagnated residual is at most 8 sqrt(n) eps, and with a tolerance set by the caller only when it meets it.
+// the normwise backward error is at most 8 sqrt(n) eps, and with a tolerance set by the caller only when it meets it.
 template <typename Preconditioner>
 void test_minres_poisson() {
   using SpMat = SparseMatrix<double>;
@@ -141,15 +141,16 @@ void test_minres_poisson() {
     const VectorXd b = VectorXd::Random(n);
     MINRES<SpMat, Lower | Upper, Preconditioner> solver(A);
 
-    // The default tolerance is eps. The residual stagnates above it, and MINRES returns Success there as it is at most
-    // 8 sqrt(n) eps.
+    // The default tolerance is eps. The residual stagnates above it, and MINRES returns Success there as the normwise
+    // backward error is at most 8 sqrt(n) eps.
     const double confirmable = 8 * numext::sqrt(double(n)) * eps;
     VectorXd x = solver.solve(b);
     VERIFY_IS_EQUAL(solver.tolerance(), eps);
     VERIFY_IS_EQUAL(solver.info(), Success);
     VERIFY(solver.error() > eps);
     VERIFY_LE(solver.iterations(), 5 * m + 10);
-    VERIFY_LE((b - A * x).norm(), 2 * confirmable * b.norm());
+    // |A|_2 < 8.
+    VERIFY_LE((b - A * x).norm(), 2 * confirmable * (8 * x.norm() + b.norm()));
     const Index defaultIterations = solver.iterations();
 
     // A tolerance set by the caller is not relaxed, but 8 sqrt(n) eps can be confirmed after about 4.5 m iterations.
@@ -232,6 +233,66 @@ void test_minres_nonfinite_rhs() {
   }
 }
 
+// For a generic b, the rounding error of b - A x exceeds 8 sqrt(n) eps |b| by up to cond(A): on float tridiag(-1, 2,
+// -1), n = 200 (cond(A) = 1.6e4), MINRES reported Success for 0 of 500 random b at the default tolerance, and
+// 415 of them ran into maxIterations(). The default tolerance now accepts a normwise backward error
+// |b - A x| / (|A| |x| + |b|) of at most 8 sqrt(n) eps, and a failed confirmation with b - A x that meets it ends the
+// iteration: Success for 500 of 500, none at maxIterations().
+template <typename = void>
+void test_minres_generic_rhs() {
+  using SpMat = SparseMatrix<float>;
+  const Index n = 200;
+  std::vector<Triplet<float>> triplets;
+  for (Index i = 0; i < n; ++i) {
+    triplets.emplace_back(i, i, 2.0f);
+    if (i + 1 < n) {
+      triplets.emplace_back(i, i + 1, -1.0f);
+      triplets.emplace_back(i + 1, i, -1.0f);
+    }
+  }
+  SpMat A(n, n);
+  A.setFromTriplets(triplets.begin(), triplets.end());
+  const SparseMatrix<double> Ad = A.cast<double>();
+  // Twice the backward error accepted at the default tolerance, with |A|_2 < 4.
+  const double bound = 2 * 8 * numext::sqrt(double(n)) * double(NumTraits<float>::epsilon());
+  MINRES<SpMat, Lower | Upper> solver(A);
+  int successes = 0, atMaxIterations = 0;
+  for (int k = 0; k < 100; ++k) {
+    const VectorXf b = VectorXf::Random(n);
+    const VectorXf x = solver.solve(b);
+    atMaxIterations += solver.iterations() >= solver.maxIterations();
+    if (solver.info() != Success) continue;
+    ++successes;
+    const VectorXd bd = b.cast<double>(), xd = x.cast<double>();
+    VERIFY_LE((bd - Ad * xd).norm(), bound * (4 * xd.norm() + bd.norm()));
+  }
+  VERIFY_GE(successes, 95);
+  VERIFY_LE(atMaxIterations, 10);
+}
+
+// The default tolerance bounds |A| from below by products with A. Started from b alone, that bound stays near the
+// smallest eigenvalue of A for a smooth b, as here, and the test fell back to |b - A x| <= 8 sqrt(n) eps |b|: MINRES
+// reported NoConvergence after 543 iterations with a normwise backward error of 0.6 eps. The bound is now also started
+// from b - A x, whose rounding errors excite every eigenvector.
+template <typename = void>
+void test_minres_smooth_rhs() {
+  using SpMat = SparseMatrix<double>;
+  const Index m = 200;
+  const SpMat A = minres_poisson2d<SpMat>(m);
+  const Index n = A.rows();
+  const double pi = 3.14159265358979323846;
+  VectorXd b(n);
+  for (Index i = 0; i < m; ++i)
+    for (Index j = 0; j < m; ++j)
+      b(i * m + j) = std::sin(pi * double(i + 1) / double(m + 1)) * std::sin(pi * double(j + 1) / double(m + 1));
+  MINRES<SpMat, Lower | Upper> solver(A);
+  const VectorXd x = solver.solve(b);
+  VERIFY_IS_EQUAL(solver.info(), Success);
+  // Twice the backward error accepted at the default tolerance, with |A|_2 < 8.
+  const double bound = 2 * 8 * numext::sqrt(double(n)) * NumTraits<double>::epsilon();
+  VERIFY_LE((b - A * x).norm(), bound * (8 * x.norm() + b.norm()));
+}
+
 EIGEN_DECLARE_TEST(minres) {
   CALL_SUBTEST_1(test_minres_T<double>());
   CALL_SUBTEST_3(test_minres_extreme_rhs());
@@ -240,6 +301,8 @@ EIGEN_DECLARE_TEST(minres) {
   CALL_SUBTEST_4(test_minres_poisson<DiagonalPreconditioner<double>>());
   CALL_SUBTEST_4(test_minres_small_rhs<>());
   CALL_SUBTEST_4(test_minres_default_accuracy<>());
+  CALL_SUBTEST_4(test_minres_generic_rhs<>());
+  CALL_SUBTEST_4(test_minres_smooth_rhs<>());
   CALL_SUBTEST_4(test_minres_nonfinite_rhs());
   CALL_SUBTEST_4((check_matrix_free_accessors<MINRES<MatrixFreeOperator, Lower | Upper, IdentityPreconditioner>>()));
 }

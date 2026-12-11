@@ -115,14 +115,15 @@ void test_zero_diagonal_2626() {
 
   // BiCGSTAB + IncompleteLUT must converge to a reasonable residual.
   Vector b = Vector::Random(n);
+  // BiCGSTAB confirms convergence with the computed b - A x, whose rounding error reaches about 70 eps for some b here:
+  // the 16 eps that this test used to set cannot be confirmed, and a tolerance set by setTolerance() is never relaxed.
   Eigen::BiCGSTAB<SparseMatrixT, Eigen::IncompleteLUT<T>> solver;
-  solver.setTolerance(typename Eigen::NumTraits<T>::Real(16) * Eigen::NumTraits<T>::epsilon());
+  solver.setTolerance(typename Eigen::NumTraits<T>::Real(512) * Eigen::NumTraits<T>::epsilon());
   solver.compute(A);
   VERIFY(solver.preconditioner().info() == Eigen::Success);
   Vector x = solver.solve(b);
   VERIFY(solver.info() == Eigen::Success);
   Vector residual = b - A * x;
-  // Solver was set to tol = 16*eps; allow some slack for the residual check.
   typename Eigen::NumTraits<T>::Real residual_bound =
       typename Eigen::NumTraits<T>::Real(1024) * Eigen::NumTraits<T>::epsilon() * b.norm();
   VERIFY(residual.norm() < residual_bound);

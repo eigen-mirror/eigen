@@ -467,18 +467,18 @@ void test_lscg_underflowing_normal_rhs() {
   VERIFY(ok);
 }
 
-// The scale of the rescaling is the largest power of two at most |b|, for every exponent down to the least positive
-// number, and values around the powers of two.
+// The scale of the rescaling is the largest power of two at most |b|, for every exponent from the least positive
+// number to the largest finite one, and values around the powers of two.
 template <typename T>
-void test_lscg_power_of_two_scale() {
+void test_power_of_two_scale() {
   const int lo = std::numeric_limits<T>::min_exponent - std::numeric_limits<T>::digits;
   const auto check = [](T v) {
-    if (!(v > T(0) && v < T(1))) return;
+    if (!(v > T(0) && (numext::isfinite)(v))) return;
     int e;
     std::frexp(v, &e);
-    VERIFY_IS_EQUAL(internal::least_square_power_of_two_at_most(v), std::ldexp(T(1), e - 1));
+    VERIFY_IS_EQUAL(internal::iterative_solver_power_of_two_at_most(v), std::ldexp(T(1), e - 1));
   };
-  for (int k = lo; k <= 0; ++k) {
+  for (int k = lo; k < std::numeric_limits<T>::max_exponent; ++k) {
     const T p = std::ldexp(T(1), k);
     check(p);
     check(T(1.5) * p);
@@ -488,6 +488,7 @@ void test_lscg_power_of_two_scale() {
   check(std::numeric_limits<T>::denorm_min());
   check((std::numeric_limits<T>::min)());
   check(T(1) - std::numeric_limits<T>::epsilon() / 2);
+  check(NumTraits<T>::highest());
 }
 
 // The residual is scaled to unit norm when the squares of its eps multiple would be subnormal: float NEON on ARMv7
@@ -567,9 +568,9 @@ EIGEN_DECLARE_TEST(lscg) {
   CALL_SUBTEST_5(test_lscg_underflowing_normal_rhs<>());
   CALL_SUBTEST_5(test_iterative_scaling_factor<float>());
   CALL_SUBTEST_5(test_iterative_scaling_factor<double>());
-  CALL_SUBTEST_5(test_lscg_power_of_two_scale<float>());
-  CALL_SUBTEST_5(test_lscg_power_of_two_scale<double>());
-  CALL_SUBTEST_5(test_lscg_power_of_two_scale<long double>());
+  CALL_SUBTEST_5(test_power_of_two_scale<float>());
+  CALL_SUBTEST_5(test_power_of_two_scale<double>());
+  CALL_SUBTEST_5(test_power_of_two_scale<long double>());
   CALL_SUBTEST_5(
       (check_matrix_free_accessors<LeastSquaresConjugateGradient<MatrixFreeOperator, IdentityPreconditioner>>()));
   CALL_SUBTEST_1(test_lscg_sparse_rhs_aliases_destination<double>());

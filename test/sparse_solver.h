@@ -1060,8 +1060,11 @@ void check_sparse_small_rhs(const Solver&) {
 // are of the order of |b|^2 eps^2 there, far below the smallest normal number: CG and BiCGSTAB returned NaN, LSCG
 // NoConvergence and IDRS NumericalIssue (or NaN) in float before the problem was solved for b / s, or the residual
 // scaled, as the small-rhs tests do on ARMv7, where NEON flushes subnormals. When the solver succeeds for s = 1, it
-// must succeed with a finite x and a forward error within a factor 30 of that of the s = 1 solve (the scaled problem
-// rounds differently, and the errors of the second matrix are of order cond eps).
+// must succeed with a finite x and a forward error of at most 30 max(e, cond(A) eps), e that of the s = 1 solve: two
+// stable solves differ by a multiple of cond(A) eps, however small e is (CG reached 29 e in 5000 cases). s is a power
+// of two and both solves start from the same random state, so BiCGSTAB and IDRS, which solve for b / s, repeat the
+// s = 1 solve up to the scale; two independent float BiCGSTAB solves of the second matrix each fail in 0.2% of the
+// cases within 10 n iterations, and in 5% within the default 2 n.
 template <typename Solver>
 void check_sparse_tiny_rhs(const Solver&) {
   using Mat = typename Solver::MatrixType;
@@ -1070,7 +1073,8 @@ void check_sparse_tiny_rhs(const Solver&) {
   using DenseVector = Matrix<Scalar, Dynamic, 1>;
 
   const RealScalar eps = NumTraits<RealScalar>::epsilon();
-  const RealScalar tiny = RealScalar(10) * numext::sqrt((std::numeric_limits<RealScalar>::min)());
+  // 16 sqrt(min) for the binary formats.
+  const RealScalar tiny = std::ldexp(RealScalar(1), std::numeric_limits<RealScalar>::min_exponent / 2 + 3);
   for (int c = 0; c < 2; ++c) {
     const Index n = c == 0 ? 400 : 200;
     const int diagonal = c == 0 ? 4 : 2;
@@ -1086,17 +1090,68 @@ void check_sparse_tiny_rhs(const Solver&) {
     A.setFromTriplets(triplets.begin(), triplets.end());
     const DenseVector xt = DenseVector::Random(n);
     const DenseVector b0 = A * xt;
+    // The eigenvalues of tridiag(-1, d, -1) are d - 2 cos(k pi / (n + 1)), k = 1, ..., n.
+    const RealScalar extreme = RealScalar(2) * numext::cos(RealScalar(EIGEN_PI) / RealScalar(n + 1));
+    const RealScalar cond = (RealScalar(diagonal) + extreme) / (RealScalar(diagonal) - extreme);
 
+    const unsigned int seed = internal::random<unsigned int>();
+    std::srand(seed);
     Solver reference(A);
+    reference.setMaxIterations(10 * n);
     const DenseVector xr = reference.solve(b0);
-    if (reference.info() != Success) continue;  // LSCG squares the condition number of the second matrix
+    if (reference.info() != Success) continue;
     const RealScalar errorReference = (xr - xt).stableNorm() / xt.stableNorm();
 
+    std::srand(seed);
     Solver solver(A);
+    solver.setMaxIterations(10 * n);
     const DenseVector x = solver.solve(tiny * b0);
     VERIFY(x.allFinite());
     VERIFY_IS_EQUAL(solver.info(), Success);
-    VERIFY_LE((x / tiny - xt).stableNorm() / xt.stableNorm(), RealScalar(30) * numext::maxi(errorReference, eps));
+    VERIFY_LE((x / tiny - xt).stableNorm() / xt.stableNorm(),
+              RealScalar(30) * numext::maxi(errorReference, cond * eps));
+  }
+}
+
+// BiCGSTAB and IDRS solve A (x / s) = b / s for a small or large |b| and scale x back. They reported the residual of
+// the scaled solve, 0 with Success, when x is not representable:
+// - A = 2^100, b = min: x = b / A is below the least positive number, so x = 0 and b - A x = b.
+// - A = 2^-100, b = highest: x overflows.
+// A representable x of such a problem is as accurate as that of the problem with |b| = 1.
+template <typename Solver>
+void check_unrepresentable_solution() {
+  using Mat = typename Solver::MatrixType;
+  using RealScalar = typename Mat::RealScalar;
+  const RealScalar eps = NumTraits<RealScalar>::epsilon();
+  const RealScalar tiny = (std::numeric_limits<RealScalar>::min)(), huge = NumTraits<RealScalar>::highest();
+  for (bool setTolerance : {false, true}) {
+    Mat x;
+    const auto solve = [&](RealScalar a, RealScalar rhs) {
+      Mat A, b;
+      A << a;
+      b << rhs;
+      Solver solver(A);
+      if (setTolerance) solver.setTolerance(numext::sqrt(eps));
+      x = solver.solve(b);
+      return std::make_pair(solver.info(), solver.error());
+    };
+    auto result = solve(std::ldexp(RealScalar(1), 100), tiny);
+    VERIFY_IS_EQUAL(x(0), RealScalar(0));
+    VERIFY_IS_EQUAL(result.second, RealScalar(1));
+    VERIFY_IS_EQUAL(result.first, NoConvergence);
+
+    result = solve(std::ldexp(RealScalar(1), -100), huge);
+    VERIFY(!(numext::isfinite)(x(0)));
+    VERIFY_IS_EQUAL(result.first, NoConvergence);
+
+    // Success allows |b - A x| / |b| <= 8 eps (|A| |x| / |b| + 1) = 16 eps at the default tolerance.
+    const RealScalar accuracy = setTolerance ? numext::sqrt(eps) : RealScalar(16) * eps;
+    for (RealScalar rhs : {RealScalar(tiny / eps), RealScalar(1), RealScalar(huge / 4)}) {
+      result = solve(RealScalar(3), rhs);
+      VERIFY_IS_EQUAL(result.first, Success);
+      VERIFY_LE(result.second, accuracy);
+      VERIFY_LE(numext::abs(RealScalar(3) * (x(0) / rhs) - RealScalar(1)), accuracy);
+    }
   }
 }
 
