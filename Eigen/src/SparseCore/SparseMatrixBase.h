@@ -303,8 +303,9 @@ class SparseMatrixBase : public EigenBase<Derived> {
           s << Scalar(0) << std::endl;
         }
       } else {
-        SparseMatrix<Scalar, RowMajorBit, StorageIndex> trans = m;
-        s << static_cast<const SparseMatrixBase<SparseMatrix<Scalar, RowMajorBit, StorageIndex>>&>(trans);
+        // Its inner indices are column numbers, which need not fit StorageIndex.
+        SparseMatrix<Scalar, RowMajorBit, Index> trans = m;
+        s << static_cast<const SparseMatrixBase<SparseMatrix<Scalar, RowMajorBit, Index>>&>(trans);
       }
     }
     return s;

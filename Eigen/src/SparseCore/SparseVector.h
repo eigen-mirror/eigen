@@ -22,6 +22,9 @@ namespace Eigen {
  * \brief a sparse vector class
  *
  * \tparam Scalar_ the scalar type, i.e. the type of the coefficients
+ * \tparam StorageIndex_ the type of the indices, a \b signed type. Default is \c int. The size may exceed its range,
+ * but the number of stored entries and each stored index must fit: an operation that would store more throws
+ * std::bad_alloc.
  *
  * See http://www.netlib.org/linalg/html_templates/node91.html for details on the storage scheme.
  *
@@ -101,7 +104,7 @@ class SparseVector : public SparseCompressedBase<SparseVector<Scalar_, Options_,
   }
   inline Scalar coeff(Index i) const {
     eigen_assert(i >= 0 && i < m_size);
-    return m_data.at(StorageIndex(i));
+    return m_data.at(i);
   }
 
   inline Scalar& coeffRef(Index row, Index col) {
@@ -114,11 +117,14 @@ class SparseVector : public SparseCompressedBase<SparseVector<Scalar_, Options_,
    * exist yet, then a sorted insertion into a sequential buffer is performed.
    *
    * This insertion might be very costly if the number of nonzeros above \a i is large.
+   *
+   * \throws std::bad_alloc if the coefficient does not exist and \a i or the number of stored entries would exceed the
+   * range of \c StorageIndex; the vector is then left unchanged.
    */
   inline Scalar& coeffRef(Index i) {
     eigen_assert(i >= 0 && i < m_size);
 
-    return m_data.atWithInsertion(StorageIndex(i));
+    return m_data.atWithInsertion(i);
   }
 
  public:
@@ -166,6 +172,7 @@ class SparseVector : public SparseCompressedBase<SparseVector<Scalar_, Options_,
   }
   Scalar& insert(Index i) {
     eigen_assert(i >= 0 && i < m_size);
+    const StorageIndex inner = internal::sparse_stored_index<StorageIndex>(i);
 
     Index startId = 0;
     Index p = Index(m_data.size()) - 1;
@@ -177,7 +184,7 @@ class SparseVector : public SparseCompressedBase<SparseVector<Scalar_, Options_,
       m_data.value(p + 1) = internal::move_if_assignable(m_data.value(p));
       --p;
     }
-    m_data.index(p + 1) = convert_index(i);
+    m_data.index(p + 1) = inner;
     m_data.value(p + 1) = Scalar(0);
     return m_data.value(p + 1);
   }

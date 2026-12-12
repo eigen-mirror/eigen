@@ -85,10 +85,11 @@ class CompressedStorage {
   }
 
   void append(const Scalar& v, Index i) {
+    const StorageIndex index = sparse_stored_index<StorageIndex>(i);
     Index id = m_size;
     resize(m_size + 1, 1);
     m_values[id] = v;
-    m_indices[id] = internal::convert_index<StorageIndex>(i);
+    m_indices[id] = index;
   }
 
   inline Index size() const { return m_size; }
@@ -157,6 +158,7 @@ class CompressedStorage {
   inline Scalar& atWithInsertion(Index key, const Scalar& defaultValue = Scalar(0)) {
     Index id = searchLowerIndex(0, m_size, key);
     if (id >= m_size || m_indices[id] != key) {
+      const StorageIndex index = sparse_stored_index<StorageIndex>(key);
       const Index maxSize = sparse_max_stored_entries<StorageIndex>();
       if (EIGEN_PREDICT_FALSE(m_size >= maxSize)) internal::throw_std_bad_alloc();
       if (m_allocatedSize < m_size + 1) {
@@ -168,7 +170,7 @@ class CompressedStorage {
         std::move_backward(m_indices + id, m_indices + m_size, m_indices + m_size + 1);
       }
       m_size++;
-      m_indices[id] = internal::convert_index<StorageIndex>(key);
+      m_indices[id] = index;
       m_values[id] = defaultValue;
     }
     return m_values[id];

@@ -1019,11 +1019,12 @@ void sparse_permutation_narrow_destination() {
   Source far(rows, cols);
   insert_by_outer(far, 0, 256) = 2.0;
   far.makeCompressed();
-  if (Order == ColMajor) {
-    VERIFY_RAISES_ASSERT(Narrow r = far * identity1);
-  } else {
-    VERIFY_RAISES_ASSERT(Narrow r = identity1 * far);
-  }
+#ifdef EIGEN_EXCEPTIONS
+  if (Order == ColMajor)
+    verify_sparse_assignment<Narrow>(true, far * identity1, DenseMat(far));
+  else
+    verify_sparse_assignment<Narrow>(true, identity1 * far, DenseMat(far));
+#endif
 
   // Permuting the inner index maps them: 5 to 100 fits, 0 to 256 does not.
   Source near(rows, cols);
@@ -1035,11 +1036,24 @@ void sparse_permutation_narrow_destination() {
   Source low(rows, cols);
   insert_by_outer(low, 0, 0) = 5.0;
   low.makeCompressed();
-  if (Order == ColMajor) {
-    VERIFY_RAISES_ASSERT(Narrow r = swap * low);
-  } else {
-    VERIFY_RAISES_ASSERT(Narrow r = low * swap);
-  }
+#ifdef EIGEN_EXCEPTIONS
+  if (Order == ColMajor)
+    verify_sparse_assignment<Narrow>(true, swap * low, DenseMat(low));
+  else
+    verify_sparse_assignment<Narrow>(true, low * swap, DenseMat(low));
+
+  // A permutation can also move a coordinate of a Narrow matrix beyond the range: the row permutation stores row 250,
+  // the column permutation column 250, and only the inner one must fit.
+  Narrow a(innerSize, innerSize);
+  a.insert(5, 5) = 1.0;
+  a.makeCompressed();
+  Perm far5(innerSize);
+  far5.setIdentity();
+  std::swap(far5.indices()(5), far5.indices()(250));
+  const DenseMat Da(a), P5 = far5.toDenseMatrix().template cast<double>();
+  verify_sparse_assignment<Narrow>(Order == ColMajor, far5 * a, P5 * Da);
+  verify_sparse_assignment<Narrow>(Order == RowMajor, a * far5, Da * P5);
+#endif
 }
 
 // Products of a transposition sequence with a sparse matrix, for both storage orders of the matrix and of the

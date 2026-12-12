@@ -105,6 +105,31 @@ inline Index sparse_max_stored_entries() {
   return static_cast<Index>(numext::mini<WideIndex>(NumTraits<StorageIndex>::highest(), NumTraits<Index>::highest()));
 }
 
+// A stored inner index or entry count as StorageIndex. A dimension may exceed the range of StorageIndex, but a value
+// that is stored may not: it throws std::bad_alloc.
+template <typename StorageIndex>
+EIGEN_STRONG_INLINE StorageIndex sparse_stored_index(Index i) {
+  if (EIGEN_PREDICT_FALSE(i > sparse_max_stored_entries<StorageIndex>())) throw_std_bad_alloc();
+  return static_cast<StorageIndex>(i);
+}
+
+// The index type of a copy in the other storage order, which stores the outer positions of its source as inner
+// indices. StorageIndex bounds the stored indices of the source, not its outer dimension, so a type narrower than int
+// becomes Index. Wider types are kept: outgrowing them takes an outer index array of 8 GiB or more, and a stored
+// position beyond them throws.
+template <typename StorageIndex>
+using transposed_storage_index_t = std::conditional_t<(sizeof(StorageIndex) < sizeof(int)), Index, StorageIndex>;
+
+// The SparseMatrix that holds a copy of Source in storage order Order. A class template, not an alias template: an
+// alias template that names the internal-linkage RowMajorBit breaks Clang header-module builds.
+template <typename Source, int Order>
+struct sparse_product_with_storage_order {
+  using StorageIndex = typename Source::StorageIndex;
+  using type = SparseMatrix<typename Source::Scalar, Order,
+                            std::conditional_t<(((traits<Source>::Flags & RowMajorBit) ? RowMajor : ColMajor) != Order),
+                                               transposed_storage_index_t<StorageIndex>, StorageIndex>>;
+};
+
 // Defined in SparseApproxComparisons.h; BlockSparseMatrix.h uses it before that.
 template <typename Scalar, bool = use_scaled_comparison<Scalar>::value>
 struct sparse_approx_comparison;

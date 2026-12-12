@@ -233,6 +233,32 @@ void check_noncompressed_ref_inner_vectors() {
       [](auto &xpr, auto &matrix, int variant) { verify_noncompressed_inner_vector_binding(xpr, matrix, variant); });
 }
 
+void call_ref_int(const Ref<const SparseMatrix<double, ColMajor, int>> &a, const MatrixXd &expected) {
+  VERIFY_IS_EQUAL(MatrixXd(a), expected);
+}
+
+void call_ref_vector_int(const Ref<const SparseVector<double, ColMajor, int>> &a, const VectorXd &expected) {
+  VERIFY_IS_EQUAL(VectorXd(a), expected);
+}
+
+// A const Ref binds a matrix, block or column with another StorageIndex through a copy, and a block of one can be
+// assigned to a block of the other.
+void check_ref_other_index_type() {
+  SparseMatrix<double, ColMajor, long long> B(6, 4);
+  B.insert(1, 0) = 1.0;
+  B.insert(5, 1) = 2.0;
+  B.insert(3, 2) = 3.0;
+  B.insert(0, 3) = 4.0;
+  B.makeCompressed();
+  const MatrixXd D(B);
+  VERIFY_EVALUATION_COUNT(call_ref_int(B, D), 1);
+  VERIFY_EVALUATION_COUNT(call_ref_int(B.middleCols(1, 2), D.middleCols(1, 2)), 1);
+  VERIFY_EVALUATION_COUNT(call_ref_vector_int(B.col(2), D.col(2)), 1);
+  SparseMatrix<double, ColMajor, int> A(6, 4);
+  A.middleCols(0, 2) = B.middleCols(1, 2);
+  VERIFY_IS_EQUAL(MatrixXd(A.leftCols(2)), D.middleCols(1, 2));
+}
+
 // A copied vector Ref must not keep pointing into the outer index of its source.
 void check_vector_ref_copy() {
   using RefType = Ref<const SparseVector<double>>;
@@ -534,6 +560,7 @@ EIGEN_DECLARE_TEST(sparse_ref) {
 
     CALL_SUBTEST_3(check_const_correctness(SparseVector<float>()));
     CALL_SUBTEST_3(check_vector_ref_copy());
+    CALL_SUBTEST_3(check_ref_other_index_type());
     CALL_SUBTEST_3(check_const_correctness(SparseVector<double, RowMajor>()));
   }
 }

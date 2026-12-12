@@ -437,6 +437,30 @@ void run_grid() {
   }
 }
 
+// A mirror in the other storage order stores the outer indices of the matrix as inner indices: columns 200 and 250 of
+// a column-major matrix with signed char indices, or rows of a row-major one.
+template <int Options>
+void verify_threaded_narrow_index_mirror() {
+  using Narrow = SparseMatrix<double, Options, signed char>;
+  const Index rows = Narrow::IsRowMajor ? 300 : 4, cols = Narrow::IsRowMajor ? 4 : 300;
+  Narrow a(rows, cols);
+  const auto entry = [&](Index outer, Index inner) -> double& {
+    return Narrow::IsRowMajor ? a.coeffRef(outer, inner) : a.coeffRef(inner, outer);
+  };
+  entry(200, 1) = 2.0;
+  entry(250, 2) = 3.0;
+  entry(5, 0) = 1.0;
+  a.makeCompressed();
+  const MatrixXd dense(a);
+  ThreadedSparseProduct<Narrow> op(a);
+  VectorXd x = VectorXd::LinSpaced(cols, 1, double(cols)), y(rows);
+  op.apply(x, y);
+  VERIFY_IS_APPROX(y, VectorXd(dense * x));
+  VectorXd xa = VectorXd::LinSpaced(rows, 1, double(rows)), ya(cols);
+  op.applyAdjoint(xa, ya);
+  VERIFY_IS_APPROX(ya, VectorXd(dense.adjoint() * xa));
+}
+
 // The partition targets are floor(t * nnz / chunks), computed without forming the product t * nnz, which can overflow
 // Index. Compare with the product formed in long long, on an outer index array with one entry per outer vector.
 void verify_nnz_balanced_partition() {
@@ -470,6 +494,8 @@ EIGEN_DECLARE_TEST(sparse_threaded_product) {
     CALL_SUBTEST_4(verify_threaded_scatter_overaligned<OverAlignedScalar>());
     CALL_SUBTEST_4(verify_threaded_scatter_overaligned<WiderAlignedScalar>());
     CALL_SUBTEST_5(verify_nnz_balanced_partition());
+    CALL_SUBTEST_5(verify_threaded_narrow_index_mirror<ColMajor>());
+    CALL_SUBTEST_5(verify_threaded_narrow_index_mirror<RowMajor>());
     CALL_SUBTEST_4(verify_threaded_scatter_lazy_rhs<double>());
     CALL_SUBTEST_4(verify_threaded_scatter_lazy_rhs<std::complex<float>>());
     CALL_SUBTEST_4(verify_threaded_scatter_wide_scalar());

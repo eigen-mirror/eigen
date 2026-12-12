@@ -51,31 +51,33 @@ namespace internal {
 // `innerNonZeroPtr` is the per-column nonzero count: pass it for an uncompressed matrix
 // so column j ends at outerIndexPtr[j]+innerNonZeroPtr[j]; pass nullptr (compressed) to
 // end at outerIndexPtr[j+1].
-template <bool Upper, typename StorageIndex>
+// WorkIndex, the type of the roots and of the workspace, is at least as wide as StorageIndex: a root comes from the
+// rhs, and a dimension beyond the range of the lhs's StorageIndex leaves a root beyond it too.
+template <bool Upper, typename StorageIndex, typename WorkIndex>
 Index triangular_reach(const StorageIndex* outerIndexPtr, const StorageIndex* innerIndexPtr,
-                       const StorageIndex* innerNonZeroPtr, const StorageIndex* bIdx, Index bCount, StorageIndex* xi,
-                       StorageIndex* pstack, uint8_t* mark, Index n) {
+                       const StorageIndex* innerNonZeroPtr, const WorkIndex* bIdx, Index bCount, WorkIndex* xi,
+                       WorkIndex* pstack, uint8_t* mark, Index n) {
   Index top = n;
   for (Index r = 0; r < bCount; ++r) {
-    StorageIndex root = bIdx[r];
+    WorkIndex root = bIdx[r];
     if (mark[root]) continue;
 
     Index head = 0;
     xi[0] = root;
     while (head >= 0) {
-      StorageIndex j = xi[head];
+      WorkIndex j = xi[head];
       Index colBeg = outerIndexPtr[j];
       Index colEnd = innerNonZeroPtr ? outerIndexPtr[j] + innerNonZeroPtr[j] : outerIndexPtr[j + 1];
       if (!mark[j]) {
         mark[j] = 1;
-        pstack[head] = StorageIndex(colBeg);
+        pstack[head] = WorkIndex(colBeg);
       }
       bool done = true;
       for (Index p = pstack[head]; p < colEnd; ++p) {
         StorageIndex i = innerIndexPtr[p];
         if (Upper ? (i >= j) : (i <= j)) continue;  // out of triangle, or the diagonal
         if (mark[i]) continue;                      // already visited
-        pstack[head] = StorageIndex(p + 1);
+        pstack[head] = WorkIndex(p + 1);
         xi[++head] = i;  // descend
         done = false;
         break;
@@ -107,12 +109,12 @@ Index triangular_reach(const StorageIndex* outerIndexPtr, const StorageIndex* in
 // (RhsScalar, held in x) are separate: a real factor applied to a complex rhs must
 // accumulate in the complex type. The arithmetic runs in RhsScalar; LhsScalar values
 // promote to it (e.g. double -> complex<double>).
-template <bool Upper, bool UnitDiag, typename StorageIndex, typename LhsScalar, typename RhsScalar>
+template <bool Upper, bool UnitDiag, typename StorageIndex, typename WorkIndex, typename LhsScalar, typename RhsScalar>
 void triangular_solve_over_reach(const StorageIndex* outerIndexPtr, const StorageIndex* innerIndexPtr,
-                                 const LhsScalar* valuePtr, const StorageIndex* innerNonZeroPtr, const StorageIndex* xi,
+                                 const LhsScalar* valuePtr, const StorageIndex* innerNonZeroPtr, const WorkIndex* xi,
                                  Index top, Index n, RhsScalar* x) {
   for (Index k = top; k < n; ++k) {
-    StorageIndex j = xi[k];
+    WorkIndex j = xi[k];
     Index colBeg = outerIndexPtr[j];
     Index colEnd = innerNonZeroPtr ? outerIndexPtr[j] + innerNonZeroPtr[j] : outerIndexPtr[j + 1];
     RhsScalar xj;
@@ -173,10 +175,10 @@ void triangular_solve_over_reach(const StorageIndex* outerIndexPtr, const Storag
 //   - xwork: >= n Scalar, the dense accumulator, zero except b scattered on bIdx.
 // `innerNonZeroPtr` is nullptr for a compressed T, or the per-column nonzero count for
 // an uncompressed T (columns then end at outerIndexPtr[j]+innerNonZeroPtr[j]).
-template <bool Upper, bool UnitDiag, typename StorageIndex, typename LhsScalar, typename RhsScalar>
+template <bool Upper, bool UnitDiag, typename StorageIndex, typename WorkIndex, typename LhsScalar, typename RhsScalar>
 Index reach_solve_dense(const StorageIndex* outerIndexPtr, const StorageIndex* innerIndexPtr, const LhsScalar* valuePtr,
-                        const StorageIndex* innerNonZeroPtr, Index n, const StorageIndex* bIdx, Index bCount,
-                        StorageIndex* iwork, uint8_t* mark, RhsScalar* xwork) {
+                        const StorageIndex* innerNonZeroPtr, Index n, const WorkIndex* bIdx, Index bCount,
+                        WorkIndex* iwork, uint8_t* mark, RhsScalar* xwork) {
   Index top =
       triangular_reach<Upper>(outerIndexPtr, innerIndexPtr, innerNonZeroPtr, bIdx, bCount, iwork, iwork + n, mark, n);
   triangular_solve_over_reach<Upper, UnitDiag>(outerIndexPtr, innerIndexPtr, valuePtr, innerNonZeroPtr, iwork, top, n,

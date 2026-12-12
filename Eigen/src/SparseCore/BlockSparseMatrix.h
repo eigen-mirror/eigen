@@ -133,7 +133,10 @@ class BlockTriplet {
  * \tparam BlockRows_    Rows per block; must be a fixed positive integer.
  * \tparam BlockCols_    Columns per block; must be a fixed positive integer.
  * \tparam StorageIndex_ Signed integer type for internal index arrays
- *                       (default: int).
+ *                       (default: int).  The block dimensions may exceed
+ *                       its range, but the number of stored blocks and each
+ *                       stored inner block index must fit: an operation that
+ *                       would store more throws std::bad_alloc.
  *
  * ### Assembly
  * Populate the matrix via setFromTriplets(), passing an iterator range of
@@ -360,16 +363,19 @@ class BlockSparseMatrix
   /** Fill the matrix with the block identity: the min(blockRows,blockCols) diagonal blocks
    *  are set to the B×B identity; all other blocks are absent.
    *
+   *  Throws std::bad_alloc, leaving the matrix unchanged, if that many blocks exceed the range of StorageIndex.
+   *
    *  \pre BlockRows == BlockCols (square blocks).
    */
   void setIdentity() {
     EIGEN_STATIC_ASSERT(BlockRows_ == BlockCols_, THIS_METHOD_IS_ONLY_FOR_SQUARE_BLOCK_MATRICES)
     Index n = (std::min)(m_blockOuterSize, m_blockInnerSize);
+    if (n > internal::sparse_max_stored_entries<StorageIndex>()) internal::throw_std_bad_alloc();
     m_outerIndex.resize(m_blockOuterSize + 1);
     resizeBlockStorage_(n);
     for (Index i = 0; i <= m_blockOuterSize; ++i) m_outerIndex(i) = StorageIndex((std::min)(i, n));
-    for (StorageIndex i = 0; i < n; ++i) {
-      m_innerIndex(i) = i;
+    for (Index i = 0; i < n; ++i) {
+      m_innerIndex(i) = StorageIndex(i);
       blockRef(i).setIdentity();
     }
   }
@@ -448,7 +454,8 @@ class BlockSparseMatrix
     Index localCol = col % BlockCols_;
     const StorageIndex* beg = m_innerIndex.data() + m_outerIndex(bOuter);
     const StorageIndex* fin = m_innerIndex.data() + m_outerIndex(bOuter + 1);
-    const StorageIndex* it = std::lower_bound(beg, fin, StorageIndex(bInner));
+    // Searched in Index: a block index beyond the range of StorageIndex matches no stored block.
+    const StorageIndex* it = std::lower_bound(beg, fin, bInner);
     if (it == fin || *it != bInner) return Scalar(0);
     return blockRef(static_cast<Index>(it - m_innerIndex.data()))(localRow, localCol);
   }
@@ -481,8 +488,8 @@ class BlockSparseMatrix
 
         const StorageIndex* beg = m_innerIndex.data() + m_outerIndex(out);
         const StorageIndex* fin = m_innerIndex.data() + m_outerIndex(out + 1);
-        const StorageIndex* it = std::lower_bound(beg, fin, StorageIndex(bInner));
-        if (it != fin && *it == StorageIndex(bInner)) {
+        const StorageIndex* it = std::lower_bound(beg, fin, bInner);
+        if (it != fin && *it == bInner) {
           const ConstBlockMap blk = blockRef(static_cast<Index>(it - m_innerIndex.data()));
           for (Index j = i; j < groupEnd; ++j) {
             const Index localRow = IsRowMajor ? (j % OuterB) : (j % InnerB);
@@ -824,7 +831,9 @@ class BlockSparseMatrix
         ++nnz;
       }
     }
-    result.m_outerIndex(m_blockOuterSize) = StorageIndex_(nnz);
+    // The union of two patterns can hold more blocks than StorageIndex_ counts. nnz only grows, so the final count
+    // bounds the offsets cast above; if it throws, result is discarded with them.
+    result.m_outerIndex(m_blockOuterSize) = internal::sparse_stored_index<StorageIndex_>(nnz);
     result.conservativeResizeBlockStorage_(nnz);
     return result;
   }
@@ -981,8 +990,12 @@ void BlockSparseMatrix<Scalar_, Options_, BlockRows_, BlockCols_, StorageIndex_>
   constexpr bool IsMultiPass = std::is_base_of<std::forward_iterator_tag, Category>::value;
   Index capacity = IsMultiPass ? static_cast<Index>(std::distance(begin, end)) : 0;
 
-  // Copy triplet coordinates and block values into Eigen arrays.
-  Array<StorageIndex, Dynamic, 1> tOuter(capacity), tInner(capacity);
+  // Copy triplet coordinates and block values into Eigen arrays. An outer coordinate is never stored and may exceed
+  // the range of StorageIndex, so it is held as a transposed copy holds one; an inner one beyond that range throws
+  // before the matrix changes.
+  using OuterIndex = internal::transposed_storage_index_t<StorageIndex>;
+  Array<OuterIndex, Dynamic, 1> tOuter(capacity);
+  Array<StorageIndex, Dynamic, 1> tInner(capacity);
   Array<Scalar, Dynamic, 1> tValues(capacity * BlockSize);
 
   Index k = 0;
@@ -995,8 +1008,8 @@ void BlockSparseMatrix<Scalar_, Options_, BlockRows_, BlockCols_, StorageIndex_>
     }
     eigen_assert(it->row() >= 0 && it->row() < blockRows() && "setFromTriplets: block row out of range");
     eigen_assert(it->col() >= 0 && it->col() < blockCols() && "setFromTriplets: block col out of range");
-    tOuter(k) = IsRowMajor ? StorageIndex(it->row()) : StorageIndex(it->col());
-    tInner(k) = IsRowMajor ? StorageIndex(it->col()) : StorageIndex(it->row());
+    tOuter(k) = internal::sparse_stored_index<OuterIndex>(IsRowMajor ? Index(it->row()) : Index(it->col()));
+    tInner(k) = internal::sparse_stored_index<StorageIndex>(IsRowMajor ? Index(it->col()) : Index(it->row()));
     BlockMap(tValues.data() + k * BlockSize) = it->value();
   }
   // The arrays can be longer than the n triplets read: only their first n entries are set.
@@ -1024,6 +1037,15 @@ void BlockSparseMatrix<Scalar_, Options_, BlockRows_, BlockCols_, StorageIndex_>
     order.swap(scratch);
   }
 
+  // The distinct blocks are counted in StorageIndex. There are at most n of them, so they need counting, before the
+  // matrix changes, only when n exceeds its range.
+  if (n > internal::sparse_max_stored_entries<StorageIndex>()) {
+    Index distinct = 0;
+    for (Index i = 0; i < n; ++i)
+      if (i == 0 || tOuter(order(i)) != tOuter(order(i - 1)) || tInner(order(i)) != tInner(order(i - 1))) ++distinct;
+    if (distinct > internal::sparse_max_stored_entries<StorageIndex>()) internal::throw_std_bad_alloc();
+  }
+
   // Reset and pre-allocate (worst case: all n triplets are distinct blocks).
   m_outerIndex.resize(m_blockOuterSize + 1);
   m_outerIndex.setZero();
@@ -1033,7 +1055,7 @@ void BlockSparseMatrix<Scalar_, Options_, BlockRows_, BlockCols_, StorageIndex_>
   k = 0;
   while (k < n) {
     Index pi = order(k);
-    StorageIndex outer = tOuter(pi);
+    Index outer = tOuter(pi);
     StorageIndex inner = tInner(pi);
 
     BlockType block = ConstBlockMap(tValues.data() + pi * BlockSize);
@@ -1129,7 +1151,9 @@ BlockSparseMatrix<Scalar_, Options_, BlockRows_, BlockCols_, StorageIndex_>::fro
   // BlockInnerSize: the inner dimension of each block.
   constexpr Index BlockOuterSize = IsRowMajor ? BlockRows_ : BlockCols_;
   constexpr Index BlockInnerSize = IsRowMajor ? BlockCols_ : BlockRows_;
-  constexpr StorageIndex_ kEmptyIndex = -1;
+  // Block coordinates are computed in Index, since BlockInnerSize itself may exceed the range of StorageIndex_. An
+  // inner block index is at most the inner index it comes from, so it fits.
+  constexpr Index kEmptyIndex = -1;
 
   using SpMat = SparseMatrix<Scalar_, Options_, StorageIndex_>;
 
@@ -1138,9 +1162,9 @@ BlockSparseMatrix<Scalar_, Options_, BlockRows_, BlockCols_, StorageIndex_>::fro
   // Pass 1: count the number of unique block-inner indices per block-outer,
   // by scanning each group of BlockOuterSize consecutive outer vectors together.
   for (Index outerBlock = 0; outerBlock < result.m_blockOuterSize; ++outerBlock) {
-    StorageIndex_ prevInnerBlock = kEmptyIndex;
+    Index prevInnerBlock = kEmptyIndex;
     for (MultiInnerIterator<SpMat> it(sp, outerBlock * BlockOuterSize); it; ++it) {
-      StorageIndex_ innerBlock = it.index() / StorageIndex_(BlockInnerSize);
+      const Index innerBlock = Index(it.index()) / BlockInnerSize;
       if (innerBlock != prevInnerBlock) {
         result.m_outerIndex(outerBlock + 1)++;
         prevInnerBlock = innerBlock;
@@ -1159,16 +1183,16 @@ BlockSparseMatrix<Scalar_, Options_, BlockRows_, BlockCols_, StorageIndex_>::fro
   // pre-zeroed block value array.
   for (Index outerBlock = 0; outerBlock < result.m_blockOuterSize; ++outerBlock) {
     Index blockId = result.m_outerIndex(outerBlock) - 1;  // incremented on first new block
-    StorageIndex_ prevInnerBlock = kEmptyIndex;
+    Index prevInnerBlock = kEmptyIndex;
 
     for (MultiInnerIterator<SpMat> it(sp, outerBlock * BlockOuterSize); it; ++it) {
-      Index absOuter = it.outer();          // absolute outer index in sp
-      StorageIndex_ innerIdx = it.index();  // inner index in sp
-      StorageIndex_ innerBlock = innerIdx / StorageIndex_(BlockInnerSize);
+      Index absOuter = it.outer();        // absolute outer index in sp
+      const Index innerIdx = it.index();  // inner index in sp
+      const Index innerBlock = innerIdx / BlockInnerSize;
 
       if (innerBlock != prevInnerBlock) {
         ++blockId;
-        result.m_innerIndex(blockId) = innerBlock;
+        result.m_innerIndex(blockId) = StorageIndex_(innerBlock);
         prevInnerBlock = innerBlock;
       }
 
@@ -1272,6 +1296,8 @@ BlockSparseMatrix<Scalar_, Options_, BlockRows_, BlockCols_, StorageIndex_>::ope
 
     // Sort the accumulated indices so the result's inner index array is sorted.
     std::sort(indices.data(), indices.data() + nIndices);
+    // Every index comes from an operand, but the product can hold more blocks than StorageIndex_ counts.
+    if (nIndices > internal::sparse_max_stored_entries<StorageIndex_>() - nnz) internal::throw_std_bad_alloc();
     if (nnz + nIndices > capacity) {
       capacity = numext::mini(maxResultNnz, numext::maxi(2 * capacity, nnz + nIndices));
       result.conservativeResizeBlockStorage_(capacity);
@@ -1637,6 +1663,7 @@ class BlockSparseSelfAdjointView {
    *  when true the block is already fully populated and is copied as-is. */
   BSM eval() const {
     const BSM& m = m_matrix;
+    const Index maxStored = internal::sparse_max_stored_entries<StorageIndex>();
 
     Index nDiag = 0, nOff = 0;
     for (Index out = 0; out < m.m_blockOuterSize; ++out)
@@ -1645,14 +1672,20 @@ class BlockSparseSelfAdjointView {
         Index bi = IsRowMajor ? out : inner;
         Index bj = IsRowMajor ? inner : out;
         if (IsUpper ? (bj < bi) : (bj > bi)) continue;
-        if (bi == bj)
+        if (bi == bj) {
           ++nDiag;
-        else
+        } else {
+          // The mirror of an off-diagonal block is stored at inner index out.
+          if (out > maxStored) internal::throw_std_bad_alloc();
           ++nOff;
+        }
       }
 
     Index nTotal = nDiag + 2 * nOff;
+    if (nTotal > maxStored) internal::throw_std_bad_alloc();
 
+    // Every block coordinate below fits StorageIndex: an inner one is stored, and an outer one was checked above or
+    // equals the inner one.
     Array<StorageIndex, Dynamic, 1> brows(nTotal), bcols(nTotal);
     Array<Scalar, Dynamic, 1> bvals(nTotal * BlockSize);
 
@@ -1796,6 +1829,11 @@ template <bool Conjugate>
 BlockSparseMatrix<Scalar_, Options_, BlockCols_, BlockRows_, StorageIndex_>
 BlockSparseMatrix<Scalar_, Options_, BlockRows_, BlockCols_, StorageIndex_>::transposeImpl() const {
   using ResultType = BlockSparseMatrix<Scalar_, Options_, BlockCols_, BlockRows_, StorageIndex_>;
+  // Each old outer index is stored as a new inner index, so the outer vectors beyond the range of StorageIndex_ must
+  // be empty.
+  const Index maxStored = internal::sparse_max_stored_entries<StorageIndex_>();
+  if (m_blockOuterSize - 1 > maxStored && m_outerIndex(m_blockOuterSize) != m_outerIndex(maxStored + 1))
+    internal::throw_std_bad_alloc();
   ResultType result(blockCols(), blockRows());
 
   // Count entries per new outer (= old inner).

@@ -168,8 +168,10 @@ class ThreadedSparseProduct {
   enum { IsRowMajor = static_cast<int>(SparseMatrixType::IsRowMajor) };
 
   // Opposite-storage-order mirror used by the conflict-free path for whichever
-  // direction doesn't match A's native order.
-  using MirrorType = SparseMatrix<Scalar, IsRowMajor ? ColMajor : RowMajor, StorageIndex>;
+  // direction doesn't match A's native order. Its inner indices are A's outer
+  // indices, which need not fit StorageIndex (see sparse_product_with_storage_order).
+  using MirrorType =
+      typename internal::sparse_product_with_storage_order<SparseMatrixType, IsRowMajor ? ColMajor : RowMajor>::type;
 
   // The dot-product kernel walks x/y via raw `Scalar*` with unit inner
   // stride; constraining the public API to `Ref` forces compatible layout
@@ -276,10 +278,9 @@ class ThreadedSparseProduct {
   // Serial-fallback threshold; matches the same constant in SparseDenseProduct.h.
   static constexpr Index kThreadingThreshold = 20000;
 
-  template <bool Conjugate, bool Overwrite>
-  void run(const Scalar* vals, const StorageIndex* inner, const StorageIndex* outer, const StorageIndex* innerNnz,
-           Index outerSize, const std::vector<Index>& part, const ConstVectorRef& x, MutableVectorRef& y,
-           const Scalar& alpha) const {
+  template <bool Conjugate, bool Overwrite, typename RunIndex>
+  void run(const Scalar* vals, const RunIndex* inner, const RunIndex* outer, const RunIndex* innerNnz, Index outerSize,
+           const std::vector<Index>& part, const ConstVectorRef& x, MutableVectorRef& y, const Scalar& alpha) const {
     // OpenMP path doesn't use the cached partition (dynamic scheduling balances
     // itself), so derive T fresh from the current Eigen::nbThreads() /
     // OMP_NUM_THREADS at apply time -- otherwise `setNbThreads()` after
@@ -295,8 +296,8 @@ class ThreadedSparseProduct {
     const Scalar* xp = x.data();
     Scalar* yp = y.data();
     if (T <= 1 || total_nnz < kThreadingThreshold) {
-      internal::run_dot_chunk<Conjugate, Overwrite, Scalar, StorageIndex>(vals, inner, outer, innerNnz, xp, yp, 0,
-                                                                          outerSize, alpha);
+      internal::run_dot_chunk<Conjugate, Overwrite, Scalar, RunIndex>(vals, inner, outer, innerNnz, xp, yp, 0,
+                                                                      outerSize, alpha);
       return;
     }
 
@@ -308,7 +309,7 @@ class ThreadedSparseProduct {
     const Index chunk = numext::maxi<Index>(Index(1), (outerSize + Index(T) * 4 - 1) / (Index(T) * 4));
 #pragma omp parallel for schedule(dynamic, chunk) num_threads(T)
     for (Index i = 0; i < outerSize; ++i) {
-      internal::run_dot_row<Conjugate, Overwrite, Scalar, StorageIndex>(vals, inner, outer, innerNnz, xp, yp, i, alpha);
+      internal::run_dot_row<Conjugate, Overwrite, Scalar, RunIndex>(vals, inner, outer, innerNnz, xp, yp, i, alpha);
     }
 #else
     // ThreadPool path: enqueue T-1 worker tasks, run partition 0 on this
@@ -323,13 +324,13 @@ class ThreadedSparseProduct {
         continue;
       }
       p->Schedule([=, &barrier]() {
-        internal::run_dot_chunk<Conjugate, Overwrite, Scalar, StorageIndex>(vals, inner, outer, innerNnz, xp, yp, lo,
-                                                                            hi, alpha);
+        internal::run_dot_chunk<Conjugate, Overwrite, Scalar, RunIndex>(vals, inner, outer, innerNnz, xp, yp, lo, hi,
+                                                                        alpha);
         barrier.Notify();
       });
     }
-    internal::run_dot_chunk<Conjugate, Overwrite, Scalar, StorageIndex>(vals, inner, outer, innerNnz, xp, yp, part[0],
-                                                                        part[1], alpha);
+    internal::run_dot_chunk<Conjugate, Overwrite, Scalar, RunIndex>(vals, inner, outer, innerNnz, xp, yp, part[0],
+                                                                    part[1], alpha);
     barrier.Notify();
     barrier.Wait();
 #endif
@@ -378,7 +379,8 @@ class ThreadedSparseProduct {
   // up empty (one hub outer holding most of the nnz), fall back to a single
   // serial chunk so the inner kernel doesn't pay parallel dispatch for no
   // parallel work.
-  void build_partition(const StorageIndex* outer, Index outerSize, Index nnz, std::vector<Index>& part) const {
+  template <typename PartitionIndex>
+  void build_partition(const PartitionIndex* outer, Index outerSize, Index nnz, std::vector<Index>& part) const {
     const int T = target_thread_count();
     internal::compute_nnz_balanced_partition(outer, outerSize, nnz, T, part);
     int non_empty = 0;

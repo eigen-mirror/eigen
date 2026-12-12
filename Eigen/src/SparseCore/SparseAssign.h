@@ -201,7 +201,15 @@ void assign_sparse_to_sparse(DstXprType &dst, const SrcXprType &src) {
   const Index reserveSize = sparse_assignment_reserve_size(src, srcEvaluator, outerEvaluationSize,
                                                            use_exact_sparse_assignment_reserve<SrcXprType>());
 
-  if ((!transpose) && src.isRValue()) {
+  // insertBackByOuterInner throws for an entry count or an inner index beyond the range of the destination's
+  // StorageIndex. The in-place fill has already cleared dst by then, so it is taken only when neither can occur;
+  // otherwise a throw from the temporary leaves dst as it was.
+  const Index innerEvaluationSize = (SrcEvaluatorType::Flags & RowMajorBit) ? src.cols() : src.rows();
+  const Index maxStored = sparse_max_stored_entries<typename DstXprType::StorageIndex>();
+  const bool entriesFit = use_exact_sparse_assignment_reserve<SrcXprType>::value && reserveSize <= maxStored &&
+                          innerEvaluationSize - 1 <= maxStored;
+
+  if ((!transpose) && src.isRValue() && entriesFit) {
     // eval without temporary
     dst.resize(src.rows(), src.cols());
     dst.setZero();

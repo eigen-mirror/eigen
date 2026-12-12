@@ -34,10 +34,9 @@ struct traits<Ref<SparseMatrix<MatScalar, MatOptions, MatIndex>, Options_, Strid
 
   template <typename Derived>
   struct match {
-    enum {
-      StorageOrderMatch = (PlainObjectType::Flags & RowMajorBit) == (Derived::Flags & RowMajorBit),
-      MatchAtCompileTime = (Derived::Flags & CompressedAccessBit) && StorageOrderMatch
-    };
+    static constexpr bool StorageOrderMatch = (PlainObjectType::Flags & RowMajorBit) == (Derived::Flags & RowMajorBit);
+    static constexpr bool MatchAtCompileTime = (Derived::Flags & CompressedAccessBit) && StorageOrderMatch &&
+                                               std::is_same<typename Derived::StorageIndex, MatIndex>::value;
     using type = bool_constant<MatchAtCompileTime>;
   };
 };
@@ -59,7 +58,9 @@ struct traits<Ref<SparseVector<MatScalar, MatOptions, MatIndex>, Options_, Strid
 
   template <typename Derived>
   struct match {
-    enum { MatchAtCompileTime = (Derived::Flags & CompressedAccessBit) && Derived::IsVectorAtCompileTime };
+    static constexpr bool MatchAtCompileTime = (Derived::Flags & CompressedAccessBit) &&
+                                               Derived::IsVectorAtCompileTime &&
+                                               std::is_same<typename Derived::StorageIndex, MatIndex>::value;
     using type = bool_constant<MatchAtCompileTime>;
   };
 };

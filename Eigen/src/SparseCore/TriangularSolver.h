@@ -262,7 +262,9 @@ void reach_solve_columns(const Lhs& lhs, const Rhs& other, Res& res, uint8_t* ma
 template <bool Upper, bool UnitDiag, typename Lhs, typename Rhs, typename Res, typename Scalar,
           std::enable_if_t<!rhs_matching_slice<Lhs, Rhs>::value, int> = 0>
 void reach_solve_columns(const Lhs& lhs, const Rhs& other, Res& res, uint8_t* mark, Scalar* xwork, Index n) {
-  using StorageIndex = typename traits<Lhs>::StorageIndex;
+  // The roots are rhs indices, which need not fit the lhs's StorageIndex when the dimension exceeds its range.
+  using StorageIndex =
+      typename promote_index_type<typename traits<Lhs>::StorageIndex, typename traits<Rhs>::StorageIndex>::type;
   // 3 * n must not overflow Index: it can wrap to a small size that the allocation accepts, while xi, pstack and
   // bIdx still take n entries each.
   if (n > NumTraits<Index>::highest() / 3) throw_std_bad_alloc();
@@ -313,7 +315,8 @@ struct sparse_solve_triangular_sparse_selector<Lhs, Rhs, Mode, UpLo, ColMajor> {
   }
 };
 
-// The solvers above walk the rhs by columns. A row-major rhs is solved through a column-major copy.
+// The solvers above walk the rhs by columns. A row-major rhs is solved through a column-major copy, whose inner indices
+// are the rows of the rhs: they need not fit its StorageIndex.
 template <typename Lhs, typename Rhs, int Mode, bool RowMajorRhs = bool(int(traits<Rhs>::Flags) & RowMajorBit)>
 struct sparse_solve_triangular_sparse_rhs {
   static void run(const Lhs& lhs, Rhs& other) {
@@ -324,7 +327,7 @@ struct sparse_solve_triangular_sparse_rhs {
 template <typename Lhs, typename Rhs, int Mode>
 struct sparse_solve_triangular_sparse_rhs<Lhs, Rhs, Mode, true> {
   static void run(const Lhs& lhs, Rhs& other) {
-    using ColMajorRhs = SparseMatrix<typename Rhs::Scalar, ColMajor, typename Rhs::StorageIndex>;
+    using ColMajorRhs = typename sparse_product_with_storage_order<Rhs, ColMajor>::type;
     ColMajorRhs copy(other);
     sparse_solve_triangular_sparse_selector<Lhs, ColMajorRhs, Mode>::run(lhs, copy);
     other = copy;

@@ -802,6 +802,150 @@ void test_block_sparse_resize_bad_alloc() {
 #endif
 }
 
+#ifdef EIGEN_EXCEPTIONS
+// The block dimensions of a BlockSparseMatrix may exceed the range of its StorageIndex, but the number of stored blocks
+// and each stored inner block index must fit, else std::bad_alloc. With signed char and 1x1 blocks, at most 127 blocks
+// can be stored, at inner indices up to 127. BlockTriplet holds its coordinates in its own StorageIndex, so a triplet
+// type with Index coordinates reaches outer coordinates beyond that range.
+struct WideBlockTriplet {
+  Index r, c;
+  double v;
+  Index row() const { return r; }
+  Index col() const { return c; }
+  Matrix<double, 1, 1> value() const { return Matrix<double, 1, 1>::Constant(v); }
+};
+
+template <typename BSM>
+WideBlockTriplet narrow_block_at(Index outer, Index inner, double v) {
+  return BSM::IsRowMajor ? WideBlockTriplet{outer, inner, v} : WideBlockTriplet{inner, outer, v};
+}
+
+template <typename BSM>
+double narrow_block_coeff(const BSM& m, Index outer, Index inner) {
+  return BSM::IsRowMajor ? m.coeff(outer, inner) : m.coeff(inner, outer);
+}
+
+template <typename BSM>
+BSM narrow_block_matrix(Index outerSize, Index innerSize, const std::vector<WideBlockTriplet>& triplets) {
+  BSM m(BSM::IsRowMajor ? outerSize : innerSize, BSM::IsRowMajor ? innerSize : outerSize);
+  m.setFromTriplets(triplets.begin(), triplets.end());
+  return m;
+}
+
+// Assembly: a triplet's outer coordinate is not stored, and duplicates count once; an inner coordinate, a distinct
+// block count or a block identity beyond the range throws before the matrix changes.
+template <int Options>
+void test_block_sparse_narrow_assembly() {
+  using BSM = BlockSparseMatrix<double, Options, 1, 1, signed char>;
+  std::vector<WideBlockTriplet> triplets(200, narrow_block_at<BSM>(3, 4, 1.0));
+  triplets.push_back(narrow_block_at<BSM>(250, 3, 2.0));
+  const BSM a = narrow_block_matrix<BSM>(300, 300, triplets);
+  VERIFY_IS_EQUAL(a.nonZeroBlocks(), 2);
+  VERIFY_IS_EQUAL(narrow_block_coeff(a, 3, 4), 200.0);
+  VERIFY_IS_EQUAL(narrow_block_coeff(a, 250, 3), 2.0);
+
+  BSM m = narrow_block_matrix<BSM>(300, 300, {narrow_block_at<BSM>(1, 1, -1.0)});
+  const auto unchanged = [&m]() { return m.nonZeroBlocks() == 1 && narrow_block_coeff(m, 1, 1) == -1.0; };
+  std::vector<WideBlockTriplet> beyond = {narrow_block_at<BSM>(5, 200, 1.0)};
+  VERIFY(throws_bad_alloc([&]() { m.setFromTriplets(beyond.begin(), beyond.end()); }));
+  VERIFY(unchanged());
+  std::vector<WideBlockTriplet> distinct;
+  for (Index j = 0; j < 20; ++j)
+    for (Index i = 0; i < 20; ++i) distinct.push_back(narrow_block_at<BSM>(j, i, 1.0));
+  VERIFY(throws_bad_alloc([&]() { m.setFromTriplets(distinct.begin(), distinct.end()); }));
+  VERIFY(unchanged());
+  VERIFY(throws_bad_alloc([&]() { m.setIdentity(); }));
+  VERIFY(unchanged());
+
+  BSM identity(127, 300);
+  identity.setIdentity();
+  VERIFY_IS_EQUAL(identity.nonZeroBlocks(), 127);
+  VERIFY_IS_EQUAL(identity.coeff(126, 126), 1.0);
+}
+
+// diagonal() looked up the diagonal block of an outer vector beyond the range with a wrapped inner index, and found
+// another block.
+template <int Options>
+void test_block_sparse_narrow_diagonal() {
+  using BSM = BlockSparseMatrix<double, Options, 1, 1, signed char>;
+  // One block at outer 258, inner 2; 258 wraps to 2 in signed char.
+  std::vector<signed char> outer(301, 0), inner(1, 2);
+  for (Index j = 259; j <= 300; ++j) outer[j] = 1;
+  BSM m;
+  m.setFromOuterInner(300, 300, 1, outer.data(), inner.data());
+  m.valuePtr()[0] = 1.0;
+  VERIFY_IS_EQUAL(narrow_block_coeff(m, 258, 2), 1.0);
+  VERIFY_IS_EQUAL(m.diagonal(), VectorXd(VectorXd::Zero(300)));
+}
+
+// Results that would hold more blocks than the range, or store an outer index beyond it as an inner one, throw.
+template <int Options>
+void test_block_sparse_narrow_results() {
+  using BSM = BlockSparseMatrix<double, Options, 1, 1, signed char>;
+  std::vector<WideBlockTriplet> left, right, column, row;
+  for (Index i = 0; i < 100; ++i) {
+    left.push_back({i, 0, 1.0});
+    right.push_back({i, 1, 1.0});
+    column.push_back({i, 0, 1.0});
+    row.push_back({0, i, 1.0});
+  }
+  BSM a(100, 2), b(100, 2), c(100, 1), r(1, 100);
+  a.setFromTriplets(left.begin(), left.end());
+  b.setFromTriplets(right.begin(), right.end());
+  c.setFromTriplets(column.begin(), column.end());
+  r.setFromTriplets(row.begin(), row.end());
+  VERIFY(throws_bad_alloc([&]() { BSM s = a + b; }));
+  VERIFY(throws_bad_alloc([&]() { BSM p = c * r; }));
+
+  const BSM far = narrow_block_matrix<BSM>(300, 300, {narrow_block_at<BSM>(200, 5, 1.0)});
+  VERIFY(throws_bad_alloc([&]() { BSM t = far.transpose(); }));
+  // Mirroring the off-diagonal block stores its outer index 200 as an inner index.
+  constexpr int FarTriangle = BSM::IsRowMajor ? Lower : Upper;
+  const auto farFull = far.template selfadjointView<FarTriangle>();
+  VERIFY(throws_bad_alloc([&]() { BSM f = farFull.eval(); }));
+  const BSM near = narrow_block_matrix<BSM>(300, 300, {narrow_block_at<BSM>(100, 5, 1.0)});
+  const BSM t = near.transpose();
+  VERIFY_IS_EQUAL(narrow_block_coeff(t, 5, 100), 1.0);
+
+  // 101 stored blocks of a triangle make 201 in the full matrix.
+  std::vector<WideBlockTriplet> lower;
+  for (Index i = 0; i <= 100; ++i) lower.push_back({i, 0, 1.0});
+  BSM l(101, 101);
+  l.setFromTriplets(lower.begin(), lower.end());
+  VERIFY(throws_bad_alloc([&]() { BSM f = l.template selfadjointView<Lower>().eval(); }));
+
+  // toSparse() stores scalar inner indices: block 35 of 4-wide blocks covers 140 to 143.
+  constexpr int R = BSM::IsRowMajor ? 1 : 4, C = BSM::IsRowMajor ? 4 : 1;
+  using Wide = BlockSparseMatrix<double, Options, R, C, signed char>;
+  Wide w(BSM::IsRowMajor ? 1 : 40, BSM::IsRowMajor ? 40 : 1);
+  std::vector<BlockTriplet<double, R, C, Options, int>> wt = {
+      {BSM::IsRowMajor ? 0 : 35, BSM::IsRowMajor ? 35 : 0, Matrix<double, R, C, Options>::Ones()}};
+  w.setFromTriplets(wt.begin(), wt.end());
+  VERIFY(throws_bad_alloc([&]() { SparseMatrix<double, Options, signed char> s = w.toSparse(); }));
+}
+
+// fromSparse() divided inner indices by the inner block size cast to StorageIndex, which wraps to a negative size,
+// or to zero, when the block is wider than the range.
+template <int Options, int InnerBlock>
+void test_block_sparse_narrow_from_sparse() {
+  constexpr bool IsRowMajor = (Options & RowMajorBit) != 0;
+  constexpr int R = IsRowMajor ? 1 : InnerBlock, C = IsRowMajor ? InnerBlock : 1;
+  using BSM = BlockSparseMatrix<double, Options, R, C, signed char>;
+  SparseMatrix<double, Options, signed char> sp(IsRowMajor ? 1 : 2 * InnerBlock, IsRowMajor ? 2 * InnerBlock : 1);
+  sp.insert(IsRowMajor ? 0 : 5, IsRowMajor ? 5 : 0) = 1.0;
+  sp.insert(IsRowMajor ? 0 : 120, IsRowMajor ? 120 : 0) = 2.0;
+  sp.makeCompressed();
+  const BSM m = BSM::fromSparse(sp);
+  VERIFY_IS_EQUAL(m.nonZeroBlocks(), 1);
+  VERIFY_IS_EQUAL(int(m.innerIndexPtr()[0]), 0);
+  // toSparse() would store the zeros of the block at inner indices beyond the range, so read coefficients instead.
+  const auto at = [&m](Index inner) { return BSM::IsRowMajor ? m.coeff(0, inner) : m.coeff(inner, 0); };
+  VERIFY_IS_EQUAL(at(5), 1.0);
+  VERIFY_IS_EQUAL(at(120), 2.0);
+  VERIFY_IS_EQUAL(at(InnerBlock + 5), 0.0);
+}
+#endif
+
 // setFromTriplets() takes input iterators, so it must not count a single-pass range before reading it. The sizes
 // cover an empty range, the first growth of the temporaries, that capacity filled exactly, and later growths.
 template <int Options>
@@ -942,6 +1086,18 @@ EIGEN_DECLARE_TEST(block_sparse_matrix) {
   // Allocation failures
   CALL_SUBTEST_17(test_block_sparse_resize_bad_alloc<ColMajor>());
   CALL_SUBTEST_17(test_block_sparse_resize_bad_alloc<RowMajor>());
+#ifdef EIGEN_EXCEPTIONS
+  CALL_SUBTEST_20(test_block_sparse_narrow_assembly<ColMajor>());
+  CALL_SUBTEST_20(test_block_sparse_narrow_assembly<RowMajor>());
+  CALL_SUBTEST_20(test_block_sparse_narrow_diagonal<ColMajor>());
+  CALL_SUBTEST_20(test_block_sparse_narrow_diagonal<RowMajor>());
+  CALL_SUBTEST_20(test_block_sparse_narrow_results<ColMajor>());
+  CALL_SUBTEST_20(test_block_sparse_narrow_results<RowMajor>());
+  CALL_SUBTEST_20((test_block_sparse_narrow_from_sparse<ColMajor, 200>()));
+  CALL_SUBTEST_20((test_block_sparse_narrow_from_sparse<RowMajor, 200>()));
+  CALL_SUBTEST_20((test_block_sparse_narrow_from_sparse<ColMajor, 256>()));
+  CALL_SUBTEST_20((test_block_sparse_narrow_from_sparse<RowMajor, 256>()));
+#endif
 
   // Complex scalar coverage: conjugation paths in adjoint, selfadjoint, triangular products
   CALL_SUBTEST_18((test_block_sparse<2, 2, ColMajor, std::complex<double>>(4, 6)));
