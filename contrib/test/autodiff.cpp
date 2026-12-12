@@ -22,7 +22,6 @@ template <typename Scalar>
 EIGEN_DONT_INLINE Scalar foo(const Scalar& x, const Scalar& y) {
   using namespace std;
   //   return x+std::sin(y);
-  EIGEN_ASM_COMMENT("mybegin");
   // pow(float, int) promotes to pow(double, double)
   Scalar result = x * 2 - 1 + static_cast<Scalar>(pow(1 + x, 2)) + 2 * sqrt(y * y + 0) - 4 * sin(0 + x) +
                   2 * cos(y + 0) - exp(Scalar(-0.5) * x * x + 0);

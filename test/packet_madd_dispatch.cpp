@@ -146,6 +146,7 @@ void generic_pnmsub_minimal_operations() {
 
 template <typename Op>
 void verify_directed_roundings(const Op& op, float expected_upward, float expected_downward) {
+#ifdef EIGEN_TEST_HAS_ROUNDING_MATH
   std::fenv_t environment;
   if (std::fegetenv(&environment) != 0) return;
   for (int mode : {FE_UPWARD, FE_DOWNWARD}) {
@@ -154,6 +155,11 @@ void verify_directed_roundings(const Op& op, float expected_upward, float expect
     std::fesetenv(&environment);
     VERIFY_IS_EQUAL(result, mode == FE_UPWARD ? expected_upward : expected_downward);
   }
+#else
+  EIGEN_UNUSED_VARIABLE(op);
+  EIGEN_UNUSED_VARIABLE(expected_upward);
+  EIGEN_UNUSED_VARIABLE(expected_downward);
+#endif
 }
 
 // Without fusion, pnmsub is pmadd(-a, b, -c) in every rounding mode: -a * b rounds the negated product, which is not

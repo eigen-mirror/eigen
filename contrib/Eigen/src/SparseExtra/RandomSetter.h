@@ -256,8 +256,8 @@ class RandomSetter {
           // Note that we have to deal with at most 2^OuterPacketBits unsorted coefficients,
           // moreover those 2^OuterPacketBits coeffs are likely to be sparse, and so only a
           // small fraction of them have to be sorted, whence the following simple procedure:
-          Index posStart = m_target->outerIndexPtr()[outer];
-          Index i = (positions[outer]++) - 1;
+          const StorageIndex posStart = m_target->outerIndexPtr()[outer];
+          StorageIndex i = (positions[outer]++) - 1;
           while ((i >= posStart) && (m_target->innerIndexPtr()[i] > inner)) {
             m_target->valuePtr()[i + 1] = m_target->valuePtr()[i];
             m_target->innerIndexPtr()[i + 1] = m_target->innerIndexPtr()[i];

@@ -394,7 +394,9 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
     m_data.clear();
     using std::fill_n;
     fill_n(m_outerIndex, m_outerSize + 1, StorageIndex(0));
-    if (m_innerNonZeros) {
+    // GCC can infer an oversized memset in fill_n unless it sees that the signed count is positive
+    // (-Wstringop-overflow).
+    if (m_innerNonZeros && m_outerSize > 0) {
       fill_n(m_innerNonZeros, m_outerSize, StorageIndex(0));
     }
   }
@@ -2013,11 +2015,11 @@ SparseMatrix<Scalar_, Options_, StorageIndex_>::insertUncompressed(Index row, In
   eigen_assert(!isCompressed());
   Index outer = IsRowMajor ? row : col;
   Index inner = IsRowMajor ? col : row;
-  Index start = m_outerIndex[outer];
-  Index end = start + m_innerNonZeros[outer];
+  Index start = internal::convert_index<Index>(m_outerIndex[outer]);
+  Index end = internal::convert_index<Index>(start + m_innerNonZeros[outer]);
   Index dst = start == end ? end : m_data.searchLowerIndex(start, end, inner);
   if (dst == end) {
-    Index capacity = m_outerIndex[outer + 1] - end;
+    Index capacity = internal::convert_index<Index>(m_outerIndex[outer + 1] - end);
     if (capacity > 0) {
       // implies uncompressed: push to back of vector
       m_innerNonZeros[outer]++;
@@ -2037,8 +2039,8 @@ SparseMatrix<Scalar_, Options_, StorageIndex_>::insertCompressed(Index row, Inde
   eigen_assert(isCompressed());
   Index outer = IsRowMajor ? row : col;
   Index inner = IsRowMajor ? col : row;
-  Index start = m_outerIndex[outer];
-  Index end = m_outerIndex[outer + 1];
+  Index start = internal::convert_index<Index>(m_outerIndex[outer]);
+  Index end = internal::convert_index<Index>(m_outerIndex[outer + 1]);
   Index dst = start == end ? end : m_data.searchLowerIndex(start, end, inner);
   eigen_assert((dst == end || m_data.index(dst) != inner) &&
                "you cannot insert an element that already exists, you must call coeffRef to this end");
@@ -2059,7 +2061,7 @@ SparseMatrix<Scalar_, Options_, StorageIndex_>::insertCompressedAtByOuterInner(I
     m_data.reserve(reserveSize);
   }
   m_data.resize(m_data.size() + 1);
-  Index end = m_outerIndex[m_outerSize];
+  Index end = internal::convert_index<Index>(m_outerIndex[m_outerSize]);
   // shift the existing data to the right if necessary
   internal::move_or_copy_backward(valuePtr() + dst, valuePtr() + end, valuePtr() + end + 1);
   std::move_backward(innerIndexPtr() + dst, innerIndexPtr() + end, innerIndexPtr() + end + 1);

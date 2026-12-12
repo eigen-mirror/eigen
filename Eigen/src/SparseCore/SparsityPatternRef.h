@@ -176,7 +176,7 @@ void materialize_col_major_pattern(const SparsityPatternRef<StorageIndex>& pat, 
 
   Index total = 0;
   if (pat.isCompressed()) {
-    total = pat.outer[n_outer];
+    total = convert_index<Index>(pat.outer[n_outer]);
   } else {
     for (Index j = 0; j < n_outer; ++j) total += pat.nonZeros(j);
   }
@@ -200,7 +200,7 @@ void materialize_col_major_pattern(const SparsityPatternRef<StorageIndex>& pat, 
       for (Index j = 0; j < n_outer; ++j) {
         const StorageIndex* src = pat.inner + o_outer[j];
         StorageIndex* dst = o_inner + o_outer[j];
-        const Index nz = o_outer[j + 1] - o_outer[j];
+        const Index nz = convert_index<Index>(o_outer[j + 1] - o_outer[j]);
         for (Index k = 0; k < nz; ++k) dst[k] = row_perm[src[k]];
         std::sort(dst, dst + nz);
       }
