@@ -1052,6 +1052,14 @@ void singleton_diagonal_cast_products() {
   check_singleton_diagonal_product(tall.cast<double>() * two.asDiagonal(), scaledTall);
 }
 
+void boolean_diagonal_products() {
+  const Vector<bool, 4> d(true, true, false, false);
+  const Vector<bool, 4> x(true, false, true, false);
+  const Vector<bool, 4> expected(true, false, false, false);
+  VERIFY_IS_EQUAL((d.asDiagonal() * x).eval(), expected);
+  VERIFY_IS_EQUAL((x.transpose() * d.asDiagonal()).eval(), expected.transpose());
+}
+
 EIGEN_DECLARE_TEST(diagonalmatrices) {
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(diagonalmatrices(Matrix<float, 1, 1>()));
@@ -1103,4 +1111,5 @@ EIGEN_DECLARE_TEST(diagonalmatrices) {
   CALL_SUBTEST_13((singleton_diagonal_products<double, Matrix<double, 1, 1>>()));
   CALL_SUBTEST_13((singleton_diagonal_products<float, Matrix<float, Dynamic, 1, 0, 1, 1>>()));
   CALL_SUBTEST_13(singleton_diagonal_cast_products());
+  CALL_SUBTEST_13(boolean_diagonal_products());
 }

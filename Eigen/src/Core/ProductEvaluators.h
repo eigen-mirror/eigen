@@ -2186,16 +2186,16 @@ struct diagonal_product_evaluator_base : evaluator_base<Derived> {
  protected:
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Scalar coeff_impl(Index idx, std::true_type) const {
     EIGEN_IF_CONSTEXPR (AsScalarProduct)
-      return m_diagImpl.coeff(0) * m_matImpl.coeff(idx);
+      return internal::mul(m_diagImpl.coeff(0), m_matImpl.coeff(idx));
     else
-      return m_diagImpl.coeff(idx) * m_matImpl.coeff(idx);
+      return internal::mul(m_diagImpl.coeff(idx), m_matImpl.coeff(idx));
   }
 
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Scalar coeff_impl(Index idx, std::false_type) const {
     EIGEN_IF_CONSTEXPR (AsScalarProduct)
-      return m_matImpl.coeff(idx) * m_diagImpl.coeff(0);
+      return internal::mul(m_matImpl.coeff(idx), m_diagImpl.coeff(0));
     else
-      return m_matImpl.coeff(idx) * m_diagImpl.coeff(idx);
+      return internal::mul(m_matImpl.coeff(idx), m_diagImpl.coeff(idx));
   }
 
   // The matrix packets run along the product's order. Where that is not the order of the matrix (Vectorizable_ then
@@ -2279,7 +2279,7 @@ struct product_evaluator<Product<Lhs, Rhs, ProductKind>, ProductTag, DiagonalSha
   EIGEN_DEVICE_FUNC constexpr explicit product_evaluator(const XprType& xpr) : Base(xpr.rhs(), xpr.lhs().diagonal()) {}
 
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE const Scalar coeff(Index row, Index col) const {
-    return m_diagImpl.coeff(row) * m_matImpl.coeff(row, col);
+    return internal::mul(m_diagImpl.coeff(row), m_matImpl.coeff(row, col));
   }
 
 #ifndef EIGEN_GPUCC
@@ -2332,7 +2332,7 @@ struct product_evaluator<Product<Lhs, Rhs, ProductKind>, ProductTag, DenseShape,
   EIGEN_DEVICE_FUNC constexpr explicit product_evaluator(const XprType& xpr) : Base(xpr.lhs(), xpr.rhs().diagonal()) {}
 
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE const Scalar coeff(Index row, Index col) const {
-    return m_matImpl.coeff(row, col) * m_diagImpl.coeff(col);
+    return internal::mul(m_matImpl.coeff(row, col), m_diagImpl.coeff(col));
   }
 
 #ifndef EIGEN_GPUCC
