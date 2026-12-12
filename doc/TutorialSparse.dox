@@ -305,6 +305,13 @@ sm3 = (sm1 * sm2).pruned();                  // removes numerical zeros
 sm3 = (sm1 * sm2).pruned(ref);               // removes elements much smaller than ref
 sm3 = (sm1 * sm2).pruned(ref,epsilon);       // removes elements smaller than ref*epsilon
     \endcode
+    A product can also be added to or subtracted from a \c SparseMatrix or \c SparseVector of either storage order, with an optional scalar factor, or pruned. The product kernel then reads the destination along with each row or column of the product, so neither the product nor the sum is held in a temporary matrix:
+    \code
+sm3 += sm1 * sm2;
+sm3 -= 2 * (sm1 * sm2);
+sm3 += (sm1 * sm2).pruned();  // prunes the product, then adds it: every entry of sm3 stays
+    \endcode
+    As for <tt>sm3 + 2 * sm4</tt>, the scaled and pruned forms, <tt>-=</tt> with integer scalars, and both <tt>+=</tt> and <tt>-=</tt> with custom scalars need sorted inner indices in \c sm3. A compressed \c SparseMatrix destination with sorted inner indices, at least as many nonzeros as its inner size, and a pattern that already holds that of the product takes an unpruned product in its own storage, unless an operand reads its values (as in <tt>sm3 += sm3 * sm3</tt>). Such a destination is updated one row or column at a time, so if the operation throws (\c std::bad_alloc, for instance when the sum outgrows the \c StorageIndex, or the addition of a custom scalar type), \c sm3 remains a valid matrix, but the rows or columns already updated keep their sums. Write <tt>sm3 = sm3 + sm1 * sm2</tt> when a failure must leave \c sm3 unchanged.
 
   - \b permutations. Finally, permutations can be applied to sparse matrices too:
     \code

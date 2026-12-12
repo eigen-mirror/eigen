@@ -74,6 +74,8 @@ ei_add_failtest("sparse_ref_assign_vector")
 
 ei_add_failtest("sparse_storage_mismatch")
 ei_add_failtest("sparse_pruned_product_mixed_scalars")
+ei_add_failtest("sparse_ref_add_product")
+ei_add_failtest("sparse_bool_sub_product")
 
 ei_add_failtest("partialpivlu_int")
 ei_add_failtest("fullpivlu_int")

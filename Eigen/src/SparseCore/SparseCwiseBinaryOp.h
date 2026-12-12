@@ -860,16 +860,28 @@ Derived& SparseMatrixBase<Derived>::operator-=(const EigenBase<OtherDerived>& ot
   return derived();
 }
 
+namespace internal {
+// dst += src and dst -= src for sparse dst and src, through a temporary sum. SparseProduct.h specializes it for sparse
+// products, which take dst as an addend.
+template <typename Dst, typename Src, typename = void>
+struct sparse_compound_assign {
+  static void add(Dst& dst, const Src& src) { dst = dst + src; }
+  static void sub(Dst& dst, const Src& src) { dst = dst - src; }
+};
+}  // namespace internal
+
 template <typename Derived>
 template <typename OtherDerived>
 EIGEN_STRONG_INLINE Derived& SparseMatrixBase<Derived>::operator-=(const SparseMatrixBase<OtherDerived>& other) {
-  return derived() = derived() - other.derived();
+  internal::sparse_compound_assign<Derived, OtherDerived>::sub(derived(), other.derived());
+  return derived();
 }
 
 template <typename Derived>
 template <typename OtherDerived>
 EIGEN_STRONG_INLINE Derived& SparseMatrixBase<Derived>::operator+=(const SparseMatrixBase<OtherDerived>& other) {
-  return derived() = derived() + other.derived();
+  internal::sparse_compound_assign<Derived, OtherDerived>::add(derived(), other.derived());
+  return derived();
 }
 
 template <typename Derived>

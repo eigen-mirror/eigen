@@ -592,6 +592,54 @@ Index prune_inner_vector(StorageIndex* indices, Scalar* values, Index n, const K
   return kept;
 }
 
+// A term without entries.
+template <typename StorageIndex>
+struct sparse_empty_term {
+  constexpr explicit operator bool() const { return false; }
+  sparse_empty_term& operator++() { return *this; }
+  constexpr StorageIndex index() const { return 0; }
+  template <typename Scalar>
+  void assignTo(Scalar&) const {}
+  template <typename Scalar>
+  void addTo(Scalar&) const {}
+};
+
+// No terms, for a sum that is its addend alone.
+template <typename StorageIndex>
+struct sparse_no_terms {
+  constexpr Index count() const { return 0; }
+  constexpr Index maxEntries() const { return 0; }
+  template <typename ResStorageIndex>
+  void range(ResStorageIndex&, ResStorageIndex&) const {}
+  template <typename ResStorageIndex>
+  void termRanges(ResStorageIndex*, ResStorageIndex*) const {}
+  sparse_empty_term<StorageIndex> term(Index) const { return sparse_empty_term<StorageIndex>(); }
+  template <typename Func>
+  void forEachTerm(const Func&) const {}
+};
+
+// The terms of a sum followed by an addend, for the paths of sparse_accumulator that visit each term once in order.
+template <typename Terms, typename Addend>
+class sparse_terms_with_addend {
+ public:
+  sparse_terms_with_addend(const Terms& terms, const Addend& addend) : m_terms(terms), m_addend(addend) {}
+  Index maxEntries() const { return m_terms.maxEntries() + m_addend.entries(); }
+  template <typename StorageIndex>
+  void range(StorageIndex& lo, StorageIndex& hi) const {
+    m_terms.range(lo, hi);
+    m_addend.range(lo, hi);
+  }
+  template <typename Func>
+  EIGEN_ALWAYS_INLINE void forEachTerm(const Func& func) const {
+    m_terms.forEachTerm(func);
+    func(m_addend.term());
+  }
+
+ private:
+  const Terms& m_terms;
+  const Addend& m_addend;
+};
+
 // Builds the inner vectors of a compressed sparse matrix one after the other in its storage, each as a sum of terms
 // with sorted indices (but see sortMarked) and without the entries a predicate rejects. A term is a sparse vector. The
 // storage grows by doubling and finish() trims it to the entries.
@@ -602,6 +650,8 @@ Index prune_inner_vector(StorageIndex* indices, Scalar* values, Index n, const K
 //          of term t, or lo[t] = highest() and hi[t] = 0 if it is empty, Term term(Index t) for t < count(), void
 //          forEachTerm(const F& f) calling f(Term) in order
 //   Term:  explicit operator bool(), operator++(), StorageIndex index(), void assignTo(Scalar&), void addTo(Scalar&)
+// An addend, summed after the terms, has Index entries(), range() as Terms has, and a Term term() of its own type,
+// which for appendThenAdd also has Scalar value().
 //
 // A sum of two or more terms with at most bucket_sorter::kCapacity entries goes through its branch-free network; a
 // merge or an insertion sort mispredicts at most entries of so short a vector. Any other sum of one or two terms with
@@ -661,9 +711,18 @@ class sparse_accumulator {
   // The number of entries written, which is where the next vector begins.
   Index size() const { return m_size; }
 
-  // Appends the vector that is the sum of terms, without the entries that keep rejects.
+  // Appends the vector that is the sum of terms, without the entries that keep rejects. Out of line, so that the
+  // callers with an addend stay small enough for GCC 14 to inline sumMarked into them.
   template <typename Terms, typename Keep>
-  void append(const Terms& terms, const Keep& keep) {
+  EIGEN_DONT_INLINE void append(const Terms& terms, const Keep& keep) {
+    appendInline<1>(terms, keep);
+  }
+
+  // append, always inlined, for the product kernel without an addend, which calls it once per vector: a call there
+  // costs on many short vectors. Copy makes append's sumMarked a function of its own: shared with the kernel, it had
+  // two callers, and GCC 14 inlined it into neither, which slowed the plain product in a unit that also adds to one.
+  template <int Copy = 0, typename Terms, typename Keep>
+  EIGEN_ALWAYS_INLINE void appendInline(const Terms& terms, const Keep& keep) {
     Index maxKeys = terms.maxEntries();
     if (maxKeys == 0) return;
     Index keys = -1;
@@ -673,31 +732,68 @@ class sparse_accumulator {
       keys = merge(terms, maxKeys, keep);
     else if (terms.count() <= kRunMaxTerms && maxKeys / kRunMinLength >= terms.count())
       keys = concatenate(terms, maxKeys, keep);
-    if (keys < 0) {
-      // The marker holds positions as StorageIndex, so a vector that could reach past highest() before pruning is
-      // not marked; the others count positions in Index.
-      bool marked = m_marked && maxKeys <= NumTraits<StorageIndex>::highest() - m_size;
-      // A vector has at most maxKeys distinct indices, however many the previous one had.
-      Index expectedKeys = marked ? numext::mini(m_prevKeys, maxKeys) : maxKeys;
-      StorageIndex lo = NumTraits<StorageIndex>::highest(), hi = 0;
-      bool direct = false;
-      if (!marked || expectedKeys >= kUnmarkedMin) {
-        terms.range(lo, hi);
-        // s <= kEntriesRatio * maxKeys, written so that the product cannot overflow.
-        direct = m_workspace.acc.direct(lo, hi, expectedKeys) &&
-                 (direct_accumulator<Scalar, StorageIndex>::size(lo, hi) - 1) / kEntriesRatio < maxKeys;
+    if (keys < 0) keys = sumUnmerged<Copy>(terms, maxKeys, keep);
+    closeVector(keys, maxKeys);
+  }
+
+  // Appends the vector that is the sum of terms plus addend, without the entries that keep rejects. The addend comes
+  // after the terms, so an index sums to (sum of the terms) + addend.
+  template <typename Terms, typename Addend, typename Keep>
+  void append(const Terms& terms, const Addend& addend, const Keep& keep) {
+    if (addend.entries() == 0) return append(terms, keep);
+    sparse_terms_with_addend<Terms, Addend> sum(terms, addend);
+    Index maxKeys = sum.maxEntries();
+    Index keys = -1;
+    if (terms.count() >= 1 && maxKeys <= Sorter::kCapacity)
+      keys = sumSmall(sum, maxKeys, keep);
+    else if (terms.count() == 0)
+      keys = merge(addend.term(), sparse_empty_term<StorageIndex>(), maxKeys, keep);
+    else if (terms.count() == 1)
+      keys = merge(terms.term(0), addend.term(), maxKeys, keep);
+    if (keys < 0) keys = sumUnmerged(sum, maxKeys, keep);
+    closeVector(keys, maxKeys);
+  }
+
+  // Appends the vector that is the sum of terms without the entries that keep rejects, combined with addend as a
+  // sparse sum combines two vectors. With p = merge.post(sum of the terms) and c the entry of addend, an index of both
+  // is merge.combine(c, p), one of addend alone merge.combine(c, 0), and one of the terms alone merge.combine(0, p).
+  // The indices of addend must increase.
+  template <typename Terms, typename Addend, typename Keep, typename Merge>
+  void appendThenAdd(const Terms& terms, const Addend& addend, const Keep& keep, const Merge& merge) {
+    Index start = m_size;
+    append(terms, keep);
+    Index n = addend.entries();
+    Index kept = m_size - start;
+    reserve(n);
+    StorageIndex* indices = m_data.indexPtr() + start;
+    Scalar* values = m_data.valuePtr() + start;
+    // The kept entries move up by n, so that the merge, which writes at most n entries more than it has read of them,
+    // writes none it has yet to read.
+    if (n > 0) std::copy_backward(indices, indices + kept, indices + kept + n);
+    for (Index k = kept; k-- > 0;) values[k + n] = merge.post(move_if_assignable(values[k]));
+    Index r = n, w = 0, end = n + kept;
+    auto take = [&]() {
+      indices[w] = indices[r];
+      values[w] = merge.combine(Scalar(0), values[r]);
+    };
+    EIGEN_STATIC_ASSERT(NumTraits<StorageIndex>::IsSigned, THE_INDEX_TYPE_MUST_BE_A_SIGNED_TYPE)
+    StorageIndex last = -1;  // Below every index, which is nonnegative.
+    for (auto c = addend.term(); c; ++c, ++w) {
+      StorageIndex i = c.index();
+      eigen_assert(last < i && "the inner indices of the addend must increase");
+      last = i;
+      for (; r < end && indices[r] < i; ++r, ++w) take();
+      indices[w] = i;
+      if (r < end && indices[r] == i) {
+        values[w] = merge.combine(c.value(), values[r]);
+        ++r;
+      } else {
+        values[w] = merge.combine(c.value(), Scalar(0));
       }
-      if (direct)
-        keys = sumDirect(terms, lo, hi, expectedKeys, keep);
-      else if (!marked)
-        keys = sumAppended(terms, lo, hi, maxKeys, keep);
-      else
-        keys = sumMarked(terms, maxKeys, keep);
     }
-    // The outer index holds m_size as StorageIndex, as does CompressedStorage, which throws for more entries.
+    for (; r < end; ++r, ++w) take();
+    m_size = start + w;
     if (m_size > NumTraits<StorageIndex>::highest()) throw_std_bad_alloc();
-    m_marked = keys < kUnmarkedMin || 2 * keys < maxKeys;
-    m_prevKeys = keys;
   }
 
   // Makes the entries written the content of the storage, with no spare capacity.
@@ -712,6 +808,35 @@ class sparse_accumulator {
     if (m_data.allocatedSize() >= m_size + extra) return;
     m_data.resize(m_size);
     m_data.reserve(numext::maxi(extra, m_size));
+  }
+
+  // Sums a vector that no merge or concatenation took: marked, direct or appended.
+  template <int Copy = 0, typename Terms, typename Keep>
+  EIGEN_ALWAYS_INLINE Index sumUnmerged(const Terms& terms, Index maxKeys, const Keep& keep) {
+    // The marker holds positions as StorageIndex, so a vector that could reach past highest() before pruning is
+    // not marked; the others count positions in Index.
+    bool marked = m_marked && maxKeys <= NumTraits<StorageIndex>::highest() - m_size;
+    // A vector has at most maxKeys distinct indices, however many the previous one had.
+    Index expectedKeys = marked ? numext::mini(m_prevKeys, maxKeys) : maxKeys;
+    StorageIndex lo = NumTraits<StorageIndex>::highest(), hi = 0;
+    bool direct = false;
+    if (!marked || expectedKeys >= kUnmarkedMin) {
+      terms.range(lo, hi);
+      // s <= kEntriesRatio * maxKeys, written so that the product cannot overflow.
+      direct = m_workspace.acc.direct(lo, hi, expectedKeys) &&
+               (direct_accumulator<Scalar, StorageIndex>::size(lo, hi) - 1) / kEntriesRatio < maxKeys;
+    }
+    if (direct) return sumDirect(terms, lo, hi, expectedKeys, keep);
+    if (!marked) return sumAppended(terms, lo, hi, maxKeys, keep);
+    return sumMarked<Copy>(terms, maxKeys, keep);
+  }
+
+  // Records the vector just written, which had keys distinct indices and at most maxKeys entries.
+  EIGEN_ALWAYS_INLINE void closeVector(Index keys, Index maxKeys) {
+    // The outer index holds m_size as StorageIndex, as does CompressedStorage, which throws for more entries.
+    if (m_size > NumTraits<StorageIndex>::highest()) throw_std_bad_alloc();
+    m_marked = keys < kUnmarkedMin || 2 * keys < maxKeys;
+    m_prevKeys = keys;
   }
 
   // Prunes the keys entries written after the vectors and makes them the next vector.
@@ -730,7 +855,7 @@ class sparse_accumulator {
     Scalar srcValues[Sorter::kCapacity];
     Sorter sorter;
     StorageIndex hi = 0;
-    terms.forEachTerm([&](typename Terms::Term term) {
+    terms.forEachTerm([&](auto term) {
       for (; term; ++term) {
         eigen_internal_assert(sorter.size() < Sorter::kCapacity && "maxEntries() is below the entries of the terms");
         StorageIndex i = term.index();
@@ -747,9 +872,15 @@ class sparse_accumulator {
     return keys;
   }
 
-  // merge() returns -1 if the output is not strictly increasing: a term is unsorted or repeats an index.
+  // merge() returns -1 if the output is not strictly increasing: a term is unsorted or repeats an index. Where both
+  // terms hold an index, a's entry comes first in the sum.
   template <typename Terms, typename Keep>
-  Index merge(const Terms& terms, Index maxKeys, const Keep& keep) {
+  EIGEN_ALWAYS_INLINE Index merge(const Terms& terms, Index maxKeys, const Keep& keep) {
+    if (terms.count() == 2) return merge(terms.term(0), terms.term(1), maxKeys, keep);
+    return merge(terms.term(0), sparse_empty_term<StorageIndex>(), maxKeys, keep);
+  }
+  template <typename TermA, typename TermB, typename Keep>
+  Index merge(TermA a, TermB b, Index maxKeys, const Keep& keep) {
     reserve(maxKeys);
     StorageIndex* indices = m_data.indexPtr() + m_size;
     Scalar* values = m_data.valuePtr() + m_size;
@@ -762,29 +893,25 @@ class sparse_accumulator {
       last = i;
       indices[n++] = i;
     };
-    auto a = terms.term(0);
-    if (terms.count() == 2) {
-      auto b = terms.term(1);
-      while (a && b) {
-        StorageIndex ia = a.index(), ib = b.index();
-        if (ia <= ib) {
-          a.assignTo(values[n]);
-          if (ia == ib) {
-            b.addTo(values[n]);
-            ++b;
-          }
-          ++a;
-          push(ia);
-        } else {
-          b.assignTo(values[n]);
+    while (a && b) {
+      StorageIndex ia = a.index(), ib = b.index();
+      if (ia <= ib) {
+        a.assignTo(values[n]);
+        if (ia == ib) {
+          b.addTo(values[n]);
           ++b;
-          push(ib);
         }
-      }
-      for (; b; ++b) {
+        ++a;
+        push(ia);
+      } else {
         b.assignTo(values[n]);
-        push(b.index());
+        ++b;
+        push(ib);
       }
+    }
+    for (; b; ++b) {
+      b.assignTo(values[n]);
+      push(b.index());
     }
     for (; a; ++a) {
       a.assignTo(values[n]);
@@ -843,8 +970,8 @@ class sparse_accumulator {
     direct_accumulator<Scalar, StorageIndex>& acc = m_workspace.acc;
     reserve(acc.size(lo, hi));
     acc.init(m_data.indexPtr() + m_size, m_data.valuePtr() + m_size, lo, hi);
-    terms.forEachTerm([&acc](const typename Terms::Term& term) {
-      acc.accumulate(term, [](Scalar& value, bool inserted, const typename Terms::Term& entry) {
+    terms.forEachTerm([&acc](const auto& term) {
+      acc.accumulate(term, [](Scalar& value, bool inserted, const auto& entry) {
         if (inserted)
           entry.assignTo(value);
         else
@@ -889,7 +1016,7 @@ class sparse_accumulator {
     if (keep(Scalar(0))) {
       // Indices are nonnegative, so -1 marks a slot that no term reached.
       std::fill_n(indices, span, StorageIndex(-1));
-      terms.forEachTerm([&](typename Terms::Term term) {
+      terms.forEachTerm([&](auto term) {
         for (; term; ++term) {
           Index s = Index(term.index()) - base;
           term.addTo(values[s]);
@@ -905,7 +1032,7 @@ class sparse_accumulator {
         kept += Index(reached && keep(value));
       }
     } else {
-      terms.forEachTerm([&](typename Terms::Term term) {
+      terms.forEachTerm([&](auto term) {
         for (; term; ++term) term.addTo(values[Index(term.index()) - base]);
       });
       for (Index s = 0; s < span; ++s) {
@@ -929,7 +1056,7 @@ class sparse_accumulator {
     Workspace::reserveCursor(cursor, buckets + 1);
     cursor.head(buckets + 1).setZero();
     Index* ends = cursor.data();
-    terms.forEachTerm([&](typename Terms::Term term) {
+    terms.forEachTerm([&](auto term) {
       for (; term; ++term) ++ends[bucketOf(term.index()) + 1];
     });
     for (Index b = 1; b < buckets; ++b) ends[b + 1] += ends[b];
@@ -937,7 +1064,7 @@ class sparse_accumulator {
     Workspace::reserve(m_workspace.split, maxKeys);
     StorageIndex* bucketIndices = m_workspace.buckets.indexPtr();
     Scalar* bucketValues = m_workspace.buckets.valuePtr();
-    terms.forEachTerm([&](typename Terms::Term term) {
+    terms.forEachTerm([&](auto term) {
       for (; term; ++term) {
         StorageIndex i = term.index();
         Index position = ends[bucketOf(i)]++;
@@ -954,7 +1081,7 @@ class sparse_accumulator {
     return keys;
   }
 
-  template <typename Terms, typename Keep>
+  template <int Copy, typename Terms, typename Keep>
   Index sumMarked(const Terms& terms, Index maxKeys, const Keep& keep) {
     if (m_marker.size() == 0) m_marker.setConstant(m_innerSize, StorageIndex(-1));
     reserve(numext::mini(maxKeys, m_innerSize));
@@ -965,7 +1092,7 @@ class sparse_accumulator {
     Index start = m_size, nnz = m_size;
     Index descents = 0;
     StorageIndex prev = 0, lo = NumTraits<StorageIndex>::highest(), hi = 0;
-    terms.forEachTerm([&](typename Terms::Term term) {
+    terms.forEachTerm([&](auto term) {
       for (; term; ++term) {
         StorageIndex i = term.index();
         Index position = Index(marker[i]);
