@@ -62,6 +62,8 @@ class qr_preconditioner_impl<MatrixType, Options, QRPreconditioner, Case, false>
   bool run(JacobiSVD<MatrixType, Options>&, const Xpr&) {
     return false;
   }
+  template <typename UnitaryType>
+  void applyThinQ(UnitaryType&) {}
 };
 
 // Replaces qr in place by a decomposition preallocated for rows x cols matrices. If that allocation throws, qr is left
@@ -107,6 +109,10 @@ class qr_preconditioner_impl<MatrixType, Options, FullPivHouseholderQRPreconditi
     return false;
   }
 
+  // This preconditioner computes no thin unitary.
+  template <typename UnitaryType>
+  void applyThinQ(UnitaryType&) {}
+
  private:
   using QRType = FullPivHouseholderQR<MatrixType>;
   QRType m_qr;
@@ -151,6 +157,10 @@ class qr_preconditioner_impl<MatrixType, Options, FullPivHouseholderQRPreconditi
       return false;
   }
 
+  // This preconditioner computes no thin unitary.
+  template <typename UnitaryType>
+  void applyThinQ(UnitaryType&) {}
+
  private:
   using QRType = FullPivHouseholderQR<TransposeTypeWithSameStorageOrder>;
   QRType m_qr;
@@ -189,14 +199,17 @@ class qr_preconditioner_impl<MatrixType, Options, ColPivHouseholderQRPreconditio
       svd.m_workMatrix = m_qr.matrixQR().block(0, 0, matrix.cols(), matrix.cols()).template triangularView<Upper>();
       if (svd.m_computeFullU)
         m_qr.householderQ().evalTo(svd.m_matrixU, m_workspace);
-      else if (svd.m_computeThinU) {
+      else if (svd.m_computeThinU)
         svd.m_matrixU.setIdentity(matrix.rows(), matrix.cols());
-        m_qr.householderQ().applyThisOnTheLeft(svd.m_matrixU, m_workspace);
-      }
       if (svd.computeV()) svd.m_matrixV = m_qr.colsPermutation();
       return true;
     }
     return false;
+  }
+
+  // U <- Q U, for the thin U that run() set to [I; 0].
+  void applyThinQ(typename SVDType::MatrixUType& matrixU) {
+    m_qr.householderQ().applyThisOnTheLeft(matrixU, m_workspace);
   }
 
  private:
@@ -246,14 +259,17 @@ class qr_preconditioner_impl<MatrixType, Options, ColPivHouseholderQRPreconditio
           m_qr.matrixQR().block(0, 0, matrix.rows(), matrix.rows()).template triangularView<Upper>().adjoint();
       if (svd.m_computeFullV)
         m_qr.householderQ().evalTo(svd.m_matrixV, m_workspace);
-      else if (svd.m_computeThinV) {
+      else if (svd.m_computeThinV)
         svd.m_matrixV.setIdentity(matrix.cols(), matrix.rows());
-        m_qr.householderQ().applyThisOnTheLeft(svd.m_matrixV, m_workspace);
-      }
       if (svd.computeU()) svd.m_matrixU = m_qr.colsPermutation();
       return true;
     } else
       return false;
+  }
+
+  // V <- Q V, for the thin V that run() set to [I; 0].
+  void applyThinQ(typename SVDType::MatrixVType& matrixV) {
+    m_qr.householderQ().applyThisOnTheLeft(matrixV, m_workspace);
   }
 
  private:
@@ -293,14 +309,17 @@ class qr_preconditioner_impl<MatrixType, Options, HouseholderQRPreconditioner, P
       svd.m_workMatrix = m_qr.matrixQR().block(0, 0, matrix.cols(), matrix.cols()).template triangularView<Upper>();
       if (svd.m_computeFullU)
         m_qr.householderQ().evalTo(svd.m_matrixU, m_workspace);
-      else if (svd.m_computeThinU) {
+      else if (svd.m_computeThinU)
         svd.m_matrixU.setIdentity(matrix.rows(), matrix.cols());
-        m_qr.householderQ().applyThisOnTheLeft(svd.m_matrixU, m_workspace);
-      }
       if (svd.computeV()) svd.m_matrixV.setIdentity(matrix.cols(), matrix.cols());
       return true;
     }
     return false;
+  }
+
+  // U <- Q U, for the thin U that run() set to [I; 0].
+  void applyThinQ(typename SVDType::MatrixUType& matrixU) {
+    m_qr.householderQ().applyThisOnTheLeft(matrixU, m_workspace);
   }
 
  private:
@@ -350,14 +369,17 @@ class qr_preconditioner_impl<MatrixType, Options, HouseholderQRPreconditioner, P
           m_qr.matrixQR().block(0, 0, matrix.rows(), matrix.rows()).template triangularView<Upper>().adjoint();
       if (svd.m_computeFullV)
         m_qr.householderQ().evalTo(svd.m_matrixV, m_workspace);
-      else if (svd.m_computeThinV) {
+      else if (svd.m_computeThinV)
         svd.m_matrixV.setIdentity(matrix.cols(), matrix.rows());
-        m_qr.householderQ().applyThisOnTheLeft(svd.m_matrixV, m_workspace);
-      }
       if (svd.computeU()) svd.m_matrixU.setIdentity(matrix.rows(), matrix.rows());
       return true;
     } else
       return false;
+  }
+
+  // V <- Q V, for the thin V that run() set to [I; 0].
+  void applyThinQ(typename SVDType::MatrixVType& matrixV) {
+    m_qr.householderQ().applyThisOnTheLeft(matrixV, m_workspace);
   }
 
  private:
@@ -452,28 +474,28 @@ struct svd_precondition_2x2_block_to_be_real<MatrixType, Options, true> {
         // n is zero only if both entries are zero, or are subnormal and flushed by FTZ/DAZ.
         z = jacobi_unit_phase(work_matrix.coeff(p, q));
         work_matrix.row(p) *= z;
-        if (svd.computeU()) svd.m_matrixU.col(p) *= numext::conj(z);
+        if (svd.computeU()) svd.rotatedRowsOfU().col(p) *= numext::conj(z);
       }
       if (numext::abs(numext::imag(work_matrix.coeff(q, q))) > considerAsZero) {
         z = jacobi_unit_phase(work_matrix.coeff(q, q));
         work_matrix.row(q) *= z;
-        if (svd.computeU()) svd.m_matrixU.col(q) *= numext::conj(z);
+        if (svd.computeU()) svd.rotatedRowsOfU().col(q) *= numext::conj(z);
       }
       // otherwise the second row is already zero, so we have nothing to do.
     } else {
       rot.c() = numext::conj(w_pp) / n;
       rot.s() = w_qp / n;
       work_matrix.applyOnTheLeft(p, q, rot);
-      if (svd.computeU()) svd.m_matrixU.applyOnTheRight(p, q, rot.adjoint());
+      if (svd.computeU()) svd.rotatedRowsOfU().applyOnTheRight(p, q, rot.adjoint());
       if (numext::abs(numext::imag(work_matrix.coeff(p, q))) > considerAsZero) {
         z = jacobi_unit_phase(work_matrix.coeff(p, q));
         work_matrix.col(q) *= z;
-        if (svd.computeV()) svd.m_matrixV.col(q) *= z;
+        if (svd.computeV()) svd.rotatedRowsOfV().col(q) *= z;
       }
       if (numext::abs(numext::imag(work_matrix.coeff(q, q))) > considerAsZero) {
         z = jacobi_unit_phase(work_matrix.coeff(q, q));
         work_matrix.row(q) *= z;
-        if (svd.computeU()) svd.m_matrixU.col(q) *= numext::conj(z);
+        if (svd.computeU()) svd.rotatedRowsOfU().col(q) *= numext::conj(z);
       }
     }
 
@@ -859,6 +881,29 @@ class JacobiSVD : public SVDBase<JacobiSVD<MatrixType_, Options_>> {
   friend struct internal::svd_precondition_2x2_block_to_be_real;
   template <typename MatrixType__, int Options__, int QRPreconditioner_, int Case_, bool DoAnything_>
   friend struct internal::qr_preconditioner_impl;
+  // BDCSVD lends the JacobiSVD that takes its small inputs the storage of a full unitary.
+  template <typename, int>
+  friend class BDCSVD;
+
+  // The rows of a unitary that the rotations act on. A QR preconditioner leaves a thin unitary of the long dimension as
+  // [I; 0], and compute_impl() applies Q once the iteration is over: U = Q [W; 0] for the product W of the rotations.
+  // Until then only the leading diagSize() rows are nonzero, so a rotation costs O(diagSize()) and not O(rows()).
+  template <typename UnitaryType>
+  static UnitaryType& leadingRows(UnitaryType& unitary, Index, std::false_type) {
+    return unitary;
+  }
+  template <typename UnitaryType>
+  static auto leadingRows(UnitaryType& unitary, Index rows, std::true_type) {
+    return unitary.topRows(rows);
+  }
+  decltype(auto) rotatedRowsOfU() {
+    return leadingRows(m_matrixU, m_computeThinU ? diagSize() : m_matrixU.rows(),
+                       internal::bool_constant<int(MatrixUType::RowsAtCompileTime) == Dynamic>());
+  }
+  decltype(auto) rotatedRowsOfV() {
+    return leadingRows(m_matrixV, m_computeThinV ? diagSize() : m_matrixV.rows(),
+                       internal::bool_constant<int(MatrixVType::RowsAtCompileTime) == Dynamic>());
+  }
 
   internal::qr_preconditioner_impl<MatrixType, Options, QRPreconditioner, internal::PreconditionIfMoreColsThanRows>
       m_qr_precond_morecols;
@@ -915,11 +960,12 @@ JacobiSVD<MatrixType, Options>& JacobiSVD<MatrixType, Options>::compute_impl(con
 
   /*** step 1. The R-SVD step: we use a QR decomposition to reduce to the case of a square matrix */
 
+  bool moreCols = false, moreRows = false;
   if (rows() != cols() || internal::should_svd_precondition_square_matrix(Options)) {
     factors =
         internal::safe_scaling<RealScalar>::with_scaled(matrix.derived(), maxCoeff, [&](const auto& scaledMatrix) {
-          m_qr_precond_morecols.run(*this, scaledMatrix);
-          m_qr_precond_morerows.run(*this, scaledMatrix);
+          moreCols = m_qr_precond_morecols.run(*this, scaledMatrix);
+          moreRows = m_qr_precond_morerows.run(*this, scaledMatrix);
         });
   } else {
     factors = internal::safe_scaling<RealScalar>::scale_to(
@@ -932,6 +978,8 @@ JacobiSVD<MatrixType, Options>& JacobiSVD<MatrixType, Options>::compute_impl(con
   }
 
   /*** step 2. The main Jacobi SVD iteration. ***/
+  decltype(auto) matrixU = rotatedRowsOfU();
+  decltype(auto) matrixV = rotatedRowsOfV();
   RealScalar maxDiagEntry = diagSize() == 0 ? RealScalar(0) : m_workMatrix.cwiseAbs().diagonal().maxCoeff();
 
   bool finished = false;
@@ -963,7 +1011,7 @@ JacobiSVD<MatrixType, Options>& JacobiSVD<MatrixType, Options>::compute_impl(con
         continue;
       }
     }
-    finished = !internal::jacobi_svd_nonblocking_sweep(m_workMatrix, m_matrixU, m_matrixV, computeU(), computeV(),
+    finished = !internal::jacobi_svd_nonblocking_sweep(m_workMatrix, matrixU, matrixV, computeU(), computeV(),
                                                        considerAsZero, precision, maxDiagEntry);
   }
 
@@ -981,13 +1029,13 @@ JacobiSVD<MatrixType, Options>& JacobiSVD<MatrixType, Options>::compute_impl(con
     if (diagonal_has_imaginary_part) {
       RealScalar a = numext::abs(m_workMatrix.coeff(i, i));
       m_singularValues.coeffRef(i) = numext::abs(a);
-      if (computeU()) m_matrixU.col(i) *= numext::conj(internal::jacobi_unit_phase(m_workMatrix.coeff(i, i)));
+      if (computeU()) matrixU.col(i) *= numext::conj(internal::jacobi_unit_phase(m_workMatrix.coeff(i, i)));
     } else {
       // m_workMatrix.coeff(i,i) is already real. Its magnitude and sign are read from the representation for float
       // and double: a subnormal entry compares as zero under DAZ, and an abs() that widens flushes it under FTZ.
       RealScalar a = numext::real(m_workMatrix.coeff(i, i));
       m_singularValues.coeffRef(i) = internal::abs_preserving_subnormals(a);
-      if (computeU() && internal::is_negative_preserving_subnormals(a)) m_matrixU.col(i) = -m_matrixU.col(i);
+      if (computeU() && internal::is_negative_preserving_subnormals(a)) matrixU.col(i) = -matrixU.col(i);
     }
   }
 
@@ -1006,10 +1054,12 @@ JacobiSVD<MatrixType, Options>& JacobiSVD<MatrixType, Options>::compute_impl(con
     if (pos) {
       pos += i;
       std::swap(m_singularValues.coeffRef(i), m_singularValues.coeffRef(pos));
-      if (computeU()) m_matrixU.col(pos).swap(m_matrixU.col(i));
-      if (computeV()) m_matrixV.col(pos).swap(m_matrixV.col(i));
+      if (computeU()) matrixU.col(pos).swap(matrixU.col(i));
+      if (computeV()) matrixV.col(pos).swap(matrixV.col(i));
     }
   }
+  if (moreRows && m_computeThinU) m_qr_precond_morerows.applyThinQ(m_matrixU);
+  if (moreCols && m_computeThinV) m_qr_precond_morecols.applyThinQ(m_matrixV);
   // Unscaling with maxCoeff keeps singular values that land in the subnormal range under FTZ; the count then reads
   // them from the representation.
   internal::safe_scaling<RealScalar>::unscale_in_place(m_singularValues, maxCoeff, factors);
@@ -1046,6 +1096,8 @@ template <typename MatrixType, int Options>
 EIGEN_DONT_INLINE bool JacobiSVD<MatrixType, Options>::blocked_sweep(RealScalar considerAsZero, RealScalar precision,
                                                                      RealScalar& maxDiagEntry) {
   const Index n = diagSize();
+  decltype(auto) matrixU = rotatedRowsOfU();
+  decltype(auto) matrixV = rotatedRowsOfV();
   RealScalar threshold = numext::maxi<RealScalar>(considerAsZero, precision * maxDiagEntry);
   bool notFinished = false;
   static constexpr Index kBlockBufferSize = (kBlockSize + 1) * (kBlockSize + 1);
@@ -1115,13 +1167,13 @@ EIGEN_DONT_INLINE bool JacobiSVD<MatrixType, Options>::blocked_sweep(RealScalar 
                 z = internal::jacobi_unit_phase(blockBuffer.coeff(kBlockSize, qq));
                 blockBuffer.row(kBlockSize) *= z;
                 accum.row(kBlockSize) *= z;  // accumulate left op
-                if (computeU()) m_matrixU.col(p) *= numext::conj(z);
+                if (computeU()) matrixU.col(p) *= numext::conj(z);
               }
               if (numext::abs(numext::imag(blockBuffer.coeff(qq, qq))) > considerAsZero) {
                 z = internal::jacobi_unit_phase(blockBuffer.coeff(qq, qq));
                 blockBuffer.row(qq) *= z;
                 accum.row(qq) *= z;  // accumulate left op
-                if (computeU()) m_matrixU.col(q + qq) *= numext::conj(z);
+                if (computeU()) matrixU.col(q + qq) *= numext::conj(z);
               }
             } else {
               // Apply complex Givens rotation to zero out w_qp:
@@ -1133,21 +1185,21 @@ EIGEN_DONT_INLINE bool JacobiSVD<MatrixType, Options>::blocked_sweep(RealScalar 
               rot.s() = w_qp / nn;
               blockBuffer.applyOnTheLeft(kBlockSize, qq, rot);
               accum.applyOnTheLeft(kBlockSize, qq, rot);  // accumulate left op
-              if (computeU()) m_matrixU.applyOnTheRight(p, q + qq, rot.adjoint());
+              if (computeU()) matrixU.applyOnTheRight(p, q + qq, rot.adjoint());
 
               // Scale column qq by z = e^{-i*arg(w_pq)} to make w_pq real.
               if (numext::abs(numext::imag(blockBuffer.coeff(kBlockSize, qq))) > considerAsZero) {
                 z = internal::jacobi_unit_phase(blockBuffer.coeff(kBlockSize, qq));
                 blockBuffer.col(qq) *= z;
                 m_workMatrix.col(q + qq) *= z;  // right op: apply directly
-                if (computeV()) m_matrixV.col(q + qq) *= z;
+                if (computeV()) matrixV.col(q + qq) *= z;
               }
               // Scale row qq by z = e^{-i*arg(w_qq)} to make w_qq real.
               if (numext::abs(numext::imag(blockBuffer.coeff(qq, qq))) > considerAsZero) {
                 z = internal::jacobi_unit_phase(blockBuffer.coeff(qq, qq));
                 blockBuffer.row(qq) *= z;
                 accum.row(qq) *= z;  // accumulate left op
-                if (computeU()) m_matrixU.col(q + qq) *= numext::conj(z);
+                if (computeU()) matrixU.col(q + qq) *= numext::conj(z);
               }
             }
             // Update maxDiagEntry from preconditioning.
@@ -1172,8 +1224,8 @@ EIGEN_DONT_INLINE bool JacobiSVD<MatrixType, Options>::blocked_sweep(RealScalar 
 
             // Right rotation is a column op (contiguous): apply directly.
             m_workMatrix.applyOnTheRight(p, q + qq, j_right);
-            if (computeU()) m_matrixU.applyOnTheRight(p, q + qq, j_left.transpose());
-            if (computeV()) m_matrixV.applyOnTheRight(p, q + qq, j_right);
+            if (computeU()) matrixU.applyOnTheRight(p, q + qq, j_left.transpose());
+            if (computeV()) matrixV.applyOnTheRight(p, q + qq, j_right);
 
             maxDiagEntry = numext::maxi<RealScalar>(
                 maxDiagEntry, numext::maxi<RealScalar>(numext::abs(blockBuffer.coeff(kBlockSize, kBlockSize)),
@@ -1222,9 +1274,9 @@ EIGEN_DONT_INLINE bool JacobiSVD<MatrixType, Options>::blocked_sweep(RealScalar 
           JacobiRotation<RealScalar> j_left, j_right;
           internal::real_2x2_jacobi_svd(m_workMatrix, p, q, &j_left, &j_right);
           m_workMatrix.applyOnTheLeft(p, q, j_left);
-          if (computeU()) m_matrixU.applyOnTheRight(p, q, j_left.transpose());
+          if (computeU()) matrixU.applyOnTheRight(p, q, j_left.transpose());
           m_workMatrix.applyOnTheRight(p, q, j_right);
-          if (computeV()) m_matrixV.applyOnTheRight(p, q, j_right);
+          if (computeV()) matrixV.applyOnTheRight(p, q, j_right);
           maxDiagEntry = numext::maxi<RealScalar>(
               maxDiagEntry,
               numext::maxi<RealScalar>(numext::abs(m_workMatrix.coeff(p, p)), numext::abs(m_workMatrix.coeff(q, q))));

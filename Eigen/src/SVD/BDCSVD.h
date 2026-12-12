@@ -56,14 +56,31 @@ struct traits<BDCSVD<MatrixType_, Options> > : svd_traits<MatrixType_, Options> 
  *                  \a V. By default, unitaries are not computed. BDCSVD uses R-Bidiagonalization to improve
  *                  performance on tall and wide matrices. For backwards compatibility, the option
  *                  #DisableQRDecomposition can be used to disable this optimization. #PreconditionSquareMatrix is
- *                  forwarded to the JacobiSVD that BDCSVD uses for inputs with fewer columns than the switch size,
- *                  and does not affect larger inputs.
+ *                  forwarded to the JacobiSVD that BDCSVD uses for inputs whose smaller dimension is below the
+ *                  switch size, and does not affect larger inputs.
  *
  * This class first reduces the input matrix to bi-diagonal form using class UpperBidiagonalization,
- * and then performs a divide-and-conquer diagonalization. Small blocks are diagonalized using class JacobiSVD.
- * You can control the switching size with the setSwitchSize() method, default is 16.
- * For small matrices (<16), it is thus preferable to directly use JacobiSVD. For larger ones, BDCSVD is highly
- * recommended and can be several orders of magnitude faster.
+ * and then performs a divide-and-conquer diagonalization. Blocks of the bidiagonal matrix with fewer columns than
+ * the switch size are diagonalized using class JacobiSVD. An input whose smaller dimension is below the switch size
+ * goes to JacobiSVD directly, without bidiagonalization. Both switch sizes default to 9, with three exceptions. A
+ * complex input goes to JacobiSVD directly only below 5, and below 4 in double precision: JacobiSVD works in complex
+ * arithmetic throughout, while the divide-and-conquer is real once the input is bidiagonal. A \c float input goes to
+ * JacobiSVD directly below 13, or below 11 when neither U nor V is computed, when a SIMD packet holds 8 or more
+ * coefficients, as with AVX: the rotations of JacobiSVD vectorize, and the solver of the secular equation in the
+ * divide-and-conquer does not. With #PreconditionSquareMatrix an input goes to JacobiSVD directly below 16, since
+ * that option asks for the relative accuracy of JacobiSVD on small singular values, which the bidiagonalization does
+ * not preserve. setSwitchSize() sets both switch sizes.
+ * For matrices below the switch size, it is thus preferable to directly use JacobiSVD. For larger ones, BDCSVD is
+ * highly recommended and can be several orders of magnitude faster.
+ *
+ * \note An input that goes through the divide-and-conquer gets its singular values to within a small multiple of
+ * \f$ \epsilon \sigma_1 \f$, where JacobiSVD can resolve the small singular values of a graded matrix relative to
+ * their own size. A merge of the divide-and-conquer returns a zero singular value as a value of up to
+ * \f$ 8 \epsilon \sigma_1 \f$, where JacobiSVD typically returns one of about \f$ \epsilon \sigma_1 \f$, so
+ * nonzeroSingularValues() can count it. For either class, the rounding errors of the QR factorization that reduces
+ * a very tall or wide input come on top. The default threshold() of rank() and solve() is
+ * \f$ \min(rows, cols) \, \epsilon \f$: a switch size below 9, or a threshold of at most \f$ 8 \epsilon \f$, lets
+ * them count such a value as nonzero too.
  *
  * \warning this algorithm is unlikely to provide accurate result when compiled with unsafe math optimizations.
  * For instance, this concerns Intel's compiler (ICC), which performs such optimization by default unless
@@ -233,10 +250,17 @@ class BDCSVD : public SVDBase<BDCSVD<MatrixType_, Options_> > {
     return compute_bidiagonal_impl(diagonal, superdiagonal, m_computationOptions);
   }
 
+  /** \brief Sets the size below which JacobiSVD takes over.
+   *
+   * An input whose smaller dimension is below \a s goes to JacobiSVD directly, and so does each block of the
+   * bidiagonal matrix with fewer than \a s columns. \a s must be at least 3. With \a s below 9, rank() and solve()
+   * need a threshold above the default one; see the class documentation.
+   */
   void setSwitchSize(int s) {
     eigen_assert(s >= 3 && "BDCSVD the size of the algo switch has to be at least 3.");
-    if (s == m_impl.algoSwap()) return;
+    if (s == m_impl.algoSwap() && s == m_directJacobiSize) return;
     m_impl.setAlgoSwap(s);
+    m_directJacobiSize = s;
     // smallSvd is only allocated for sizes below the switch, so the next compute must reallocate.
     m_isAllocated = false;
   }
@@ -254,16 +278,66 @@ class BDCSVD : public SVDBase<BDCSVD<MatrixType_, Options_> > {
   template <typename HouseholderU, typename HouseholderV, typename NaiveU, typename NaiveV>
   void copyUV(const HouseholderU& householderU, const HouseholderV& householderV, const NaiveU& naiveU,
               const NaiveV& naivev);
+  template <typename Derived>
+  BDCSVD& compute_with_small_svd(const MatrixBase<Derived>& matrix);
+
+  // smallSvd stores its own U and V, which this object then copies. A full unitary of the longer dimension dwarfs the
+  // input, 3500 x 3500 for a 4 x 3500 one with ComputeFullV, so smallSvd computes that one in this object's storage,
+  // lent to it for the call. Two matrices of one dynamic type swap buffers; any other pair cannot share storage.
+  template <typename T>
+  static void swapStorage(T& a, T& b) {
+    a.swap(b);
+  }
+  template <typename T, typename Other>
+  static void swapStorage(T&, Other&) {}
+  using SmallSvdType = JacobiSVD<MatrixX, (Options & int(PreconditionSquareMatrix))>;
+  bool lendsU() const {
+    return internal::is_same<MatrixUType, typename SmallSvdType::MatrixUType>::value && rows() > cols() &&
+           this->m_computeFullU;
+  }
+  bool lendsV() const {
+    return internal::is_same<MatrixVType, typename SmallSvdType::MatrixVType>::value && cols() > rows() &&
+           this->m_computeFullV;
+  }
+  // Swaps the lent unitary into smallSvd, and back out on destruction, including when the call in between throws.
+  struct SmallSvdLoan {
+    explicit SmallSvdLoan(BDCSVD& svd) : m_svd(svd) { m_svd.swapLentUnitaryWithSmallSvd(); }
+    ~SmallSvdLoan() { m_svd.swapLentUnitaryWithSmallSvd(); }
+    BDCSVD& m_svd;
+  };
+  void swapLentUnitaryWithSmallSvd() {
+    if (lendsU()) swapStorage(m_matrixU, smallSvd.m_matrixU);
+    if (lendsV()) swapStorage(m_matrixV, smallSvd.m_matrixV);
+  }
 
  protected:
   void allocate(Index rows, Index cols, unsigned int computationOptions);
   void allocate_small(Index rows, Index cols, unsigned int computationOptions);
+  void allocate_small_svd(Index rows, Index cols, unsigned int computationOptions);
   internal::bdcsvd_impl<RealScalar> m_impl;
+  // An input with diagSize() below directJacobiSize() goes to JacobiSVD without bidiagonalization.
+  static constexpr int defaultDirectJacobiSize(bool computesUnitary) {
+    // The size the option was introduced with: it buys relative accuracy, not speed.
+    if (Options & int(PreconditionSquareMatrix)) return 16;
+    // JacobiSVD stays in complex arithmetic, and the bidiagonal is real. At 4 columns only double precision gains
+    // from that.
+    if (NumTraits<Scalar>::IsComplex) return internal::is_same<RealScalar, double>::value ? 4 : 5;
+    // JacobiSVD's rotations vectorize, and the secular equation solver does not. U and V cost the divide-and-conquer
+    // more than they cost JacobiSVD.
+    if (internal::is_same<Scalar, float>::value && internal::packet_traits<float>::size >= 8)
+      return computesUnitary ? 13 : 11;
+    return 9;
+  }
+  int directJacobiSize() const {
+    return m_directJacobiSize != 0 ? m_directJacobiSize : defaultDirectJacobiSize(computeU() || computeV());
+  }
+  // The size setSwitchSize() set, or 0 for the default.
+  int m_directJacobiSize = 0;
   bool m_isTranspose = false;
   bool m_useQrDecomp = false;
   // Only PreconditionSquareMatrix is forwarded: BDCSVD's QR bits configure its own R-bidiagonalization, and smallSvd
   // needs its QR preconditioner to reduce non-square inputs. The unitaries are requested at runtime in allocate().
-  JacobiSVD<MatrixX, (Options & int(PreconditionSquareMatrix))> smallSvd;
+  SmallSvdType smallSvd;
   HouseholderQR<MatrixX> qrDecomp;
   internal::UpperBidiagonalization<MatrixX> bid;
   MatrixX copyWorkspace;
@@ -292,9 +366,9 @@ template <typename MatrixType, int Options>
 void BDCSVD<MatrixType, Options>::allocate(Index rows, Index cols, unsigned int computationOptions) {
   if (Base::allocate(rows, cols, computationOptions)) return;
 
-  // An empty matrix has no bidiagonal to divide: the JacobiSVD fallback handles it.
-  if (cols < m_impl.algoSwap() || diagSize() == 0)
-    smallSvd.allocate(rows, cols, internal::get_computation_options(Options | computationOptions));
+  // An empty matrix has no bidiagonal to divide: JacobiSVD handles it whatever the switch size. An input that goes
+  // to JacobiSVD uses none of the divide-and-conquer workspace.
+  if (diagSize() < directJacobiSize() || diagSize() == 0) return allocate_small_svd(rows, cols, computationOptions);
 
   m_isTranspose = (cols > rows);
 
@@ -325,8 +399,17 @@ void BDCSVD<MatrixType, Options>::allocate(Index rows, Index cols, unsigned int 
 template <typename MatrixType, int Options>
 void BDCSVD<MatrixType, Options>::allocate_small(Index rows, Index cols, unsigned int computationOptions) {
   if (Base::allocate(rows, cols, computationOptions)) return;
+  allocate_small_svd(rows, cols, computationOptions);
+}
 
-  smallSvd.allocate(rows, cols, internal::get_computation_options(Options | computationOptions));
+template <typename MatrixType, int Options>
+void BDCSVD<MatrixType, Options>::allocate_small_svd(Index rows, Index cols, unsigned int computationOptions) {
+  {
+    // smallSvd finds the lent unitary sized, and allocates none of its own.
+    SmallSvdLoan loan(*this);
+    smallSvd.allocate(rows, cols, internal::get_computation_options(Options | computationOptions));
+  }
+  if (lendsU() || lendsV()) copyWorkspace.resize(rows, cols);
   m_isTranspose = (cols > rows);
   m_isAllocated = true;
 }
@@ -340,7 +423,8 @@ BDCSVD<MatrixType, Options>& BDCSVD<MatrixType, Options>::compute_impl(const Mat
                       Input matrix must have the same Scalar type as the BDCSVD object.);
 
   // setSwitchSize() enforces a minimum of 3, so these types can only use the JacobiSVD fallback.
-  using AlwaysUseSmallSvd = internal::bool_constant<(MaxColsAtCompileTime != Dynamic && MaxColsAtCompileTime < 3)>;
+  using AlwaysUseSmallSvd =
+      internal::bool_constant<(MaxDiagSizeAtCompileTime != Dynamic && MaxDiagSizeAtCompileTime < 3)>;
   return compute_impl(matrix, computationOptions, AlwaysUseSmallSvd());
 }
 
@@ -349,16 +433,30 @@ template <typename Derived>
 EIGEN_DONT_INLINE BDCSVD<MatrixType, Options>& BDCSVD<MatrixType, Options>::compute_impl(
     const MatrixBase<Derived>& matrix, unsigned int computationOptions, internal::true_type) {
   allocate_small(matrix.rows(), matrix.cols(), computationOptions);
+  return compute_with_small_svd(matrix);
+}
 
-  smallSvd.compute(matrix);
+template <typename MatrixType, int Options>
+template <typename Derived>
+BDCSVD<MatrixType, Options>& BDCSVD<MatrixType, Options>::compute_with_small_svd(const MatrixBase<Derived>& matrix) {
+  const bool lendU = lendsU(), lendV = lendsV();
+  if (lendU || lendV) {
+    // The input can be an expression of the lent unitary, so it is copied before the swap. The copy has as many
+    // coefficients as the workspace that allocate() sized, and does not reallocate it.
+    copyWorkspace = matrix;
+    SmallSvdLoan loan(*this);
+    smallSvd.compute(copyWorkspace);
+  } else {
+    smallSvd.compute(matrix);
+  }
   m_isInitialized = true;
   m_info = smallSvd.info();
   // JacobiSVD zeroes the values and the count for an invalid input, which must not leave stale ones here.
   m_singularValues = smallSvd.singularValues();
   m_nonzeroSingularValues = smallSvd.nonzeroSingularValues();
   if (m_info == Success || m_info == NoConvergence) {
-    if (computeU()) m_matrixU = smallSvd.matrixU();
-    if (computeV()) m_matrixV = smallSvd.matrixV();
+    if (computeU() && !lendU) m_matrixU = smallSvd.matrixU();
+    if (computeV() && !lendV) m_matrixV = smallSvd.matrixV();
   }
   return *this;
 }
@@ -372,18 +470,7 @@ EIGEN_DONT_INLINE BDCSVD<MatrixType, Options>& BDCSVD<MatrixType, Options>::comp
   const RealScalar considerZero = (std::numeric_limits<RealScalar>::min)();
 
   //**** step -1 - If the problem is too small or empty, directly falls back to JacobiSVD and return
-  if (matrix.cols() < m_impl.algoSwap() || diagSize() == 0) {
-    smallSvd.compute(matrix);
-    m_isInitialized = true;
-    m_info = smallSvd.info();
-    m_singularValues = smallSvd.singularValues();
-    m_nonzeroSingularValues = smallSvd.nonzeroSingularValues();
-    if (m_info == Success || m_info == NoConvergence) {
-      if (computeU()) m_matrixU = smallSvd.matrixU();
-      if (computeV()) m_matrixV = smallSvd.matrixV();
-    }
-    return *this;
-  }
+  if (diagSize() < directJacobiSize() || diagSize() == 0) return compute_with_small_svd(matrix);
 
   //**** step 0 - Copy the input matrix and apply scaling to reduce over/under-flows
   // A SIMD unit that flushes subnormal inputs reads an all-subnormal matrix as zero; recover its maximum from the
@@ -542,7 +629,7 @@ EIGEN_DONT_INLINE BDCSVD<MatrixType, Options>& BDCSVD<MatrixType, Options>::comp
 
   const RealScalar considerZero = (std::numeric_limits<RealScalar>::min)();
   //**** Small problem: build dense bidiagonal and delegate to JacobiSVD.
-  if (n < m_impl.algoSwap()) {
+  if (n < directJacobiSize()) {
     // Build the dense upper bidiagonal matrix.
     MatrixX B = MatrixX::Zero(n, n);
     auto diagonalDest = B.diagonal();

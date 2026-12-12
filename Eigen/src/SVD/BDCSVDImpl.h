@@ -49,7 +49,10 @@ class bdcsvd_impl {
   using ConstArrayRef = Ref<const ArrayXr>;
   using IndicesRef = Ref<ArrayXi>;
 
-  bdcsvd_impl() : m_algoswap(16), m_compU(false), m_compV(false), m_numIters(0), m_info(Success) {}
+  // A block of fewer than m_algoswap columns is a leaf. A merge returns a zero singular value as up to
+  // 8 eps ||M||_max (condition 4.1 in deflation()), and SVDBase::rank() keeps the values of at least
+  // diagSize eps sigma_1: only a problem of more than 8 columns may reach a merge. 9 gives leaves of 4 to 8 columns.
+  bdcsvd_impl() : m_algoswap(9), m_compU(false), m_compV(false), m_numIters(0), m_info(Success) {}
 
   void allocate(Index diagSize, bool compU, bool compV);
 

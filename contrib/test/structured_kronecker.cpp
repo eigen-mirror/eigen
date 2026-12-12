@@ -2132,7 +2132,7 @@ void check_kron_spectrum_is_nan(const Kron& K, bool eigen) {
 }
 
 // Every SVD of a non-finite factor fails, in the JacobiSVD that BDCSVD falls
-// back to below 16 columns and in BDCSVD proper. The eigenvalue iteration fails
+// back to for a small factor and in BDCSVD proper. The eigenvalue iteration fails
 // on diag(NaN, 1, ..., 1), whose leading subdiagonal entry never tests as
 // negligible. On an Inf entry it can converge, and then writes its outputs, so
 // the eigenpairs are checked for NaN only.

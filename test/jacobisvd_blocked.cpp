@@ -34,6 +34,35 @@ void jacobisvd_blocked(const MatrixType& input) {
   }
 }
 
+// A thin unitary of the long dimension is [I; 0] during the sweeps, which rotate its leading rows only, and gets the
+// Householder factor of the QR preconditioner afterwards.
+template <typename MatrixType, int QRPreconditioner>
+void jacobisvd_blocked_thin_unitary(Index rows, Index cols) {
+  using Scalar = typename MatrixType::Scalar;
+  using RealScalar = typename MatrixType::RealScalar;
+  const Index n = (std::min)(rows, cols);
+  const RealScalar tolerance = RealScalar(64 * n) * NumTraits<RealScalar>::epsilon();
+  MatrixType matrix = MatrixType::Random(rows, cols);
+  // Full rank, rank one, and zero.
+  for (int pattern = 0; pattern < 3; ++pattern) {
+    if (pattern == 1) matrix = (matrix.col(0) * MatrixType::Ones(1, cols)).eval();
+    if (pattern == 2) matrix.setZero();
+    const JacobiSVD<MatrixType, ComputeThinU | ComputeThinV | QRPreconditioner> svd(matrix);
+    const JacobiSVD<MatrixType, ComputeFullU | ComputeFullV | QRPreconditioner> full(matrix);
+    VERIFY_IS_EQUAL(svd.info(), Success);
+    VERIFY_IS_EQUAL(svd.matrixU().rows(), rows);
+    VERIFY_IS_EQUAL(svd.matrixU().cols(), n);
+    VERIFY_IS_EQUAL(svd.matrixV().rows(), cols);
+    VERIFY_IS_EQUAL(svd.matrixV().cols(), n);
+    const MatrixType reconstructed =
+        svd.matrixU() * svd.singularValues().template cast<Scalar>().asDiagonal() * svd.matrixV().adjoint();
+    VERIFY_LE((matrix - reconstructed).norm(), tolerance * matrix.norm());
+    VERIFY_LE((svd.matrixU().adjoint() * svd.matrixU() - MatrixType::Identity(n, n)).norm(), tolerance);
+    VERIFY_LE((svd.matrixV().adjoint() * svd.matrixV() - MatrixType::Identity(n, n)).norm(), tolerance);
+    VERIFY_LE((svd.singularValues() - full.singularValues()).norm(), tolerance * matrix.norm());
+  }
+}
+
 // A rank-one n x 2n matrix u 1^T: the QR factor is triangular with a rapidly decaying diagonal, so the pivot blocks of
 // the sweeps hold entries whose squares are subnormal. The norm of a block's first column must not be formed from them.
 template <typename RealScalar>
@@ -119,6 +148,12 @@ EIGEN_DECLARE_TEST(jacobisvd_blocked) {
     }
     CALL_SUBTEST_6((jacobisvd_blocked(Matrix<double, 34, 34>::Random().eval())));
   }
+  CALL_SUBTEST_1((jacobisvd_blocked_thin_unitary<MatrixXf, ColPivHouseholderQRPreconditioner>(70, 20)));
+  CALL_SUBTEST_1((jacobisvd_blocked_thin_unitary<MatrixXf, HouseholderQRPreconditioner>(33, 150)));
+  CALL_SUBTEST_2((
+      jacobisvd_blocked_thin_unitary<Matrix<double, Dynamic, Dynamic, RowMajor>, HouseholderQRPreconditioner>(90, 34)));
+  CALL_SUBTEST_4((jacobisvd_blocked_thin_unitary<MatrixXcd, ColPivHouseholderQRPreconditioner>(17, 60)));
+  CALL_SUBTEST_4((jacobisvd_blocked_thin_unitary<MatrixXcd, HouseholderQRPreconditioner>(65, 40)));
   CALL_SUBTEST_7(jacobisvd_blocked_rank_one_complex<float>(20));
   CALL_SUBTEST_7(jacobisvd_blocked_rank_one_complex<float>(40));
   CALL_SUBTEST_7(jacobisvd_blocked_rank_one_complex<double>(20));

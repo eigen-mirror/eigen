@@ -14,3 +14,9 @@ eigen_add_benchmark(bench_jacobisvd_scaling_float bench_svd_scaling.cpp DEFINITI
 eigen_add_benchmark(bench_jacobisvd_scaling_double bench_svd_scaling.cpp)
 eigen_add_benchmark(bench_bdcsvd_scaling_float bench_svd_scaling.cpp DEFINITIONS SCALAR=float EIGEN_BENCH_BDCSVD)
 eigen_add_benchmark(bench_bdcsvd_scaling_double bench_svd_scaling.cpp DEFINITIONS EIGEN_BENCH_BDCSVD)
+eigen_add_benchmark(bench_bdcsvd_switch_size_float bench_bdcsvd_switch_size.cpp DEFINITIONS SCALAR=float)
+eigen_add_benchmark(bench_bdcsvd_switch_size_double bench_bdcsvd_switch_size.cpp)
+eigen_add_benchmark(bench_bdcsvd_switch_size_cfloat bench_bdcsvd_switch_size.cpp
+  DEFINITIONS "SCALAR=std::complex<float>")
+eigen_add_benchmark(bench_bdcsvd_switch_size_cdouble bench_bdcsvd_switch_size.cpp
+  DEFINITIONS "SCALAR=std::complex<double>")

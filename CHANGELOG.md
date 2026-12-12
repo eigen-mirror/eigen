@@ -100,6 +100,8 @@ Other changes:
   `BuildUnsupported` → `BuildContrib`.
 - Removed the `demos/` directory, including its two Qt GUI demos, and the `EIGEN_BUILD_DEMOS` and `EIGEN_TEST_NOQT` CMake options. The sparse tutorial example no longer needs Qt; it writes a PGM image. [!3413]
 - The `sizeoverflow` test passes when `Index` is narrower than `size_t`, as with `EIGEN_DEFAULT_DENSE_INDEX_TYPE=int` on a 64-bit target [#3414, !3646]
+- `BDCSVD` switches to `JacobiSVD` at retuned sizes: for a block of fewer than 9 columns (was 16), and for an input whose smaller dimension is below 9 with a real scalar, below 13 with `float` when a SIMD packet holds 8 or more coefficients (below 11 without U and V), or below 5 with a complex scalar and below 4 with `std::complex<double>` (still 16 with `PreconditionSquareMatrix`). Complex matrices with 5 to 15 columns are 1.3 to 3.5 times faster and real matrices with 12 to 28 columns about 1.2 times. Inputs that now take the divide-and-conquer path get their small singular values to within a small multiple of ε σ₁, not relative to their own size. `setSwitchSize()` sets both sizes [!3724]
+- `JacobiSVD` computes the thin unitary of the longer dimension of a tall or wide matrix faster, 1.1 to 3.7 times at an aspect ratio of 32: the rotations act on its leading square block, and the QR preconditioner's Householder factor is applied once afterwards [!3724]
 
 ## [5.0.1] - 2025-11-11
 
