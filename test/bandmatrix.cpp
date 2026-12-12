@@ -794,7 +794,113 @@ void bandmatrix_composition_fixed() {
   VERIFY_IS_EQUAL(referenceDense(selfAdjointTri * tri), MatrixXcd(referenceDense(selfAdjointTri) * triRef));
 }
 
+template <typename BandType>
+struct BandBaseProtectedProbe : BandType {
+  static void check(int expectedDataRows, int expectedSize) {
+    STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(BandBaseProtectedProbe::DataRowsAtCompileTime)>, int>::value));
+    STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(BandBaseProtectedProbe::SizeAtCompileTime)>, int>::value));
+    VERIFY_IS_EQUAL(BandBaseProtectedProbe::DataRowsAtCompileTime, expectedDataRows);
+    VERIFY_IS_EQUAL(BandBaseProtectedProbe::SizeAtCompileTime, expectedSize);
+  }
+};
+
+// Compile-time traits in BandMatrix.h are typed static constexpr constants rather than unnamed enums (avoiding
+// Clang header-modules ODR mismatches) and have C++14-safe out-of-class definitions when ODR-used.
+template <int>
+void bandmatrix_compile_time_traits() {
+  using Band = BandMatrix<std::complex<double>, 5, 5, 0, 2, SelfAdjoint>;
+  using BandTraits = internal::traits<Band>;
+  using DiagRet = typename Band::template DiagonalIntReturnType<1>;
+  using RectBand = BandMatrix<double, 4, 6, 2, 1>;
+  using Wrapper = internal::BandMatrixWrapper<MatrixXd, 4, 6, 1, 2, 0>;
+  using WrapperTraits = internal::traits<Wrapper>;
+
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(Band::Flags)>, unsigned int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(Band::CoeffReadCost)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(Band::RowsAtCompileTime)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(Band::ColsAtCompileTime)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(Band::MaxRowsAtCompileTime)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(Band::MaxColsAtCompileTime)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(Band::Supers)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(Band::Subs)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(Band::Options)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(Band::IsSelfAdjoint)>, bool>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(Band::FullSupers)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(Band::FullSubs)>, int>::value));
+
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(DiagRet::ReturnOpposite)>, bool>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(DiagRet::Conjugate)>, bool>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(DiagRet::ActualIndex)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(DiagRet::DiagonalSize)>, int>::value));
+
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(BandTraits::Flags)>, unsigned int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(BandTraits::CoeffReadCost)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(BandTraits::RowsAtCompileTime)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(BandTraits::ColsAtCompileTime)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(BandTraits::MaxRowsAtCompileTime)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(BandTraits::MaxColsAtCompileTime)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(BandTraits::Supers)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(BandTraits::Subs)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(BandTraits::Options)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(BandTraits::DataRowsAtCompileTime)>, int>::value));
+
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(WrapperTraits::Flags)>, unsigned int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(WrapperTraits::CoeffReadCost)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(WrapperTraits::RowsAtCompileTime)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(WrapperTraits::ColsAtCompileTime)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(WrapperTraits::MaxRowsAtCompileTime)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(WrapperTraits::MaxColsAtCompileTime)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(WrapperTraits::Supers)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(WrapperTraits::Subs)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(WrapperTraits::Options)>, int>::value));
+  STATIC_CHECK((std::is_same<std::remove_cv_t<decltype(WrapperTraits::DataRowsAtCompileTime)>, int>::value));
+
+  VERIFY_IS_EQUAL(Band::Flags, LvalueBit | NestByRefBit);
+  VERIFY_IS_EQUAL(Band::CoeffReadCost, int(NumTraits<std::complex<double>>::ReadCost));
+  VERIFY_IS_EQUAL(Band::RowsAtCompileTime, 5);
+  VERIFY_IS_EQUAL(Band::ColsAtCompileTime, 5);
+  VERIFY_IS_EQUAL(Band::MaxRowsAtCompileTime, 5);
+  VERIFY_IS_EQUAL(Band::MaxColsAtCompileTime, 5);
+  VERIFY_IS_EQUAL(Band::Supers, 0);
+  VERIFY_IS_EQUAL(Band::Subs, 2);
+  VERIFY_IS_EQUAL(Band::Options, int(SelfAdjoint));
+  VERIFY_IS_EQUAL(Band::IsSelfAdjoint, true);
+  VERIFY_IS_EQUAL(Band::FullSupers, 2);
+  VERIFY_IS_EQUAL(Band::FullSubs, 2);
+
+  VERIFY_IS_EQUAL(DiagRet::ReturnOpposite, true);
+  VERIFY_IS_EQUAL(DiagRet::Conjugate, true);
+  VERIFY_IS_EQUAL(DiagRet::ActualIndex, -1);
+  VERIFY_IS_EQUAL(DiagRet::DiagonalSize, 4);
+
+  VERIFY_IS_EQUAL(BandTraits::Flags, LvalueBit | NestByRefBit);
+  VERIFY_IS_EQUAL(BandTraits::CoeffReadCost, int(NumTraits<std::complex<double>>::ReadCost));
+  VERIFY_IS_EQUAL(BandTraits::RowsAtCompileTime, 5);
+  VERIFY_IS_EQUAL(BandTraits::ColsAtCompileTime, 5);
+  VERIFY_IS_EQUAL(BandTraits::MaxRowsAtCompileTime, 5);
+  VERIFY_IS_EQUAL(BandTraits::MaxColsAtCompileTime, 5);
+  VERIFY_IS_EQUAL(BandTraits::Supers, 0);
+  VERIFY_IS_EQUAL(BandTraits::Subs, 2);
+  VERIFY_IS_EQUAL(BandTraits::Options, int(SelfAdjoint));
+  VERIFY_IS_EQUAL(BandTraits::DataRowsAtCompileTime, 3);
+
+  VERIFY_IS_EQUAL(WrapperTraits::Flags, LvalueBit);
+  VERIFY_IS_EQUAL(WrapperTraits::CoeffReadCost, int(NumTraits<double>::ReadCost));
+  VERIFY_IS_EQUAL(WrapperTraits::RowsAtCompileTime, 4);
+  VERIFY_IS_EQUAL(WrapperTraits::ColsAtCompileTime, 6);
+  VERIFY_IS_EQUAL(WrapperTraits::MaxRowsAtCompileTime, 4);
+  VERIFY_IS_EQUAL(WrapperTraits::MaxColsAtCompileTime, 6);
+  VERIFY_IS_EQUAL(WrapperTraits::Supers, 1);
+  VERIFY_IS_EQUAL(WrapperTraits::Subs, 2);
+  VERIFY_IS_EQUAL(WrapperTraits::Options, 0);
+  VERIFY_IS_EQUAL(WrapperTraits::DataRowsAtCompileTime, 4);
+
+  BandBaseProtectedProbe<Band>::check(3, 5);
+  BandBaseProtectedProbe<RectBand>::check(4, 4);
+}
+
 EIGEN_DECLARE_TEST(bandmatrix) {
+  CALL_SUBTEST_1(bandmatrix_compile_time_traits<0>());
   CALL_SUBTEST_1(bandmatrix_const_diagonals<0>());
   CALL_SUBTEST_1(bandmatrix_selfadjoint_diagonals<double>());
   CALL_SUBTEST_1(bandmatrix_selfadjoint_diagonals<std::complex<double>>());
