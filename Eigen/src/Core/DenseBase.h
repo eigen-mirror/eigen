@@ -218,7 +218,9 @@ class DenseBase
    * with respect to the \ref TopicStorageOrders "storage order", i.e., the number of rows for a
    * column-major matrix, and the number of columns for a row-major matrix. */
   EIGEN_DEVICE_FUNC constexpr Index innerSize() const {
-    return IsVectorAtCompileTime ? this->size() : int(IsRowMajor) ? this->cols() : this->rows();
+    EIGEN_IF_CONSTEXPR (InnerSizeAtCompileTime != Dynamic) return InnerSizeAtCompileTime;
+    constexpr bool innerIsCols = IsVectorAtCompileTime ? RowsAtCompileTime == 1 : bool(IsRowMajor);
+    return innerIsCols ? this->cols() : this->rows();
   }
 
   /** Only plain matrices/arrays, not expressions, may be resized; therefore the only useful resize methods are

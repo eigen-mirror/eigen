@@ -101,6 +101,8 @@ class Diagonal : public internal::dense_xpr_base<Diagonal<MatrixType, DiagIndex_
   EIGEN_DEVICE_FUNC constexpr Index cols() const noexcept { return 1; }
 
   EIGEN_DEVICE_FUNC constexpr Index innerStride() const noexcept {
+    EIGEN_IF_CONSTEXPR ((Base::Flags & DirectAccessBit) && Base::InnerStrideAtCompileTime != Dynamic)
+      return Base::InnerStrideAtCompileTime;
     return m_matrix.outerStride() + m_matrix.innerStride();
   }
 

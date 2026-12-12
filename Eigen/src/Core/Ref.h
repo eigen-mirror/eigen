@@ -67,10 +67,12 @@ class RefBase : public MapBase<Derived> {
   EIGEN_DENSE_PUBLIC_INTERFACE(RefBase)
 
   EIGEN_DEVICE_FUNC constexpr Index innerStride() const {
-    return StrideType::InnerStrideAtCompileTime != 0 ? m_stride.inner() : 1;
+    EIGEN_IF_CONSTEXPR (StrideType::InnerStrideAtCompileTime == Dynamic) return m_stride.inner();
+    return StrideType::InnerStrideAtCompileTime == 0 ? 1 : Index(StrideType::InnerStrideAtCompileTime);
   }
 
   EIGEN_DEVICE_FUNC constexpr Index outerStride() const {
+    EIGEN_IF_CONSTEXPR (Base::OuterStrideAtCompileTime != Dynamic) return Base::OuterStrideAtCompileTime;
     return StrideType::OuterStrideAtCompileTime != 0 ? m_stride.outer()
            : IsVectorAtCompileTime                   ? this->size() * innerStride()
            : int(Flags) & RowMajorBit                ? this->cols() * innerStride()

@@ -135,28 +135,25 @@ struct evaluator_base {
 // Here we directly specialize evaluator. This is not really a unary expression, and it is, by definition, dense,
 // so no need for more sophisticated dispatching.
 
-// this helper permits to completely eliminate m_outerStride if it is known at compiletime.
+// Store the outer stride only when it is dynamic.
 template <typename Scalar, int OuterStride>
 class plainobjectbase_evaluator_data {
  public:
-  EIGEN_DEVICE_FUNC constexpr plainobjectbase_evaluator_data(const Scalar* ptr, Index outerStride) : data(ptr) {
-    EIGEN_UNUSED_VARIABLE(outerStride);
-    eigen_internal_assert(outerStride == OuterStride);
+  EIGEN_DEVICE_FUNC constexpr plainobjectbase_evaluator_data(const Scalar* ptr, Index stride) : data(ptr) {
+    EIGEN_UNUSED_VARIABLE(stride);
+    eigen_internal_assert(stride == OuterStride);
   }
-  EIGEN_DEVICE_FUNC constexpr Index outerStride() const noexcept { return OuterStride; }
+  static constexpr Index outerStride = OuterStride;
   const Scalar* data;
 };
 
 template <typename Scalar>
 class plainobjectbase_evaluator_data<Scalar, Dynamic> {
  public:
-  EIGEN_DEVICE_FUNC constexpr plainobjectbase_evaluator_data(const Scalar* ptr, Index outerStride)
-      : data(ptr), m_outerStride(outerStride) {}
-  EIGEN_DEVICE_FUNC constexpr Index outerStride() const { return m_outerStride; }
+  EIGEN_DEVICE_FUNC constexpr plainobjectbase_evaluator_data(const Scalar* ptr, Index stride)
+      : data(ptr), outerStride(stride) {}
   const Scalar* data;
-
- protected:
-  Index m_outerStride;
+  Index outerStride;
 };
 
 template <typename Derived>
@@ -191,27 +188,27 @@ struct evaluator<PlainObjectBase<Derived>> : evaluator_base<Derived> {
     EIGEN_INTERNAL_CHECK_COST_VALUE(CoeffReadCost);
   }
 
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr CoeffReturnType coeff(Index row, Index col) const {
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr CoeffReturnType coeff(Index row, Index col) const {
     return coeff(getIndex(row, col));
   }
 
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr CoeffReturnType coeff(Index index) const { return m_d.data[index]; }
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr CoeffReturnType coeff(Index index) const { return m_d.data[index]; }
 
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr Scalar& coeffRef(Index row, Index col) {
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr Scalar& coeffRef(Index row, Index col) {
     return coeffRef(getIndex(row, col));
   }
 
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr Scalar& coeffRef(Index index) {
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr Scalar& coeffRef(Index index) {
     return const_cast<Scalar*>(m_d.data)[index];
   }
 
   template <int LoadMode, typename PacketType>
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE PacketType packet(Index row, Index col) const {
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE PacketType packet(Index row, Index col) const {
     return packet<LoadMode, PacketType>(getIndex(row, col));
   }
 
   template <int LoadMode, typename PacketType>
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE PacketType packet(Index index) const {
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE PacketType packet(Index index) const {
     return ploadt<PacketType, LoadMode>(m_d.data + index);
   }
 
@@ -251,8 +248,8 @@ struct evaluator<PlainObjectBase<Derived>> : evaluator_base<Derived> {
   plainobjectbase_evaluator_data<Scalar, OuterStrideAtCompileTime> m_d;
 
  private:
-  EIGEN_DEVICE_FUNC constexpr Index getIndex(Index row, Index col) const {
-    return IsRowMajor ? row * m_d.outerStride() + col : row + col * m_d.outerStride();
+  EIGEN_DEVICE_FUNC constexpr EIGEN_ALWAYS_INLINE Index getIndex(Index row, Index col) const {
+    return IsRowMajor ? row * m_d.outerStride + col : row + col * m_d.outerStride;
   }
 };
 
@@ -298,7 +295,7 @@ struct unary_evaluator<Transpose<ArgType>, IndexBased> : evaluator_base<Transpos
     return m_argImpl.coeff(col, row);
   }
 
-  EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE CoeffReturnType coeff(Index index) const {
+  EIGEN_DEVICE_FUNC constexpr EIGEN_ALWAYS_INLINE CoeffReturnType coeff(Index index) const {
     return m_argImpl.coeff(index);
   }
 
@@ -1370,7 +1367,7 @@ struct mapbase_evaluator : evaluator_base<Derived> {
     return m_data[col * colStride() + row * rowStride()];
   }
 
-  EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE CoeffReturnType coeff(Index index) const {
+  EIGEN_DEVICE_FUNC constexpr EIGEN_ALWAYS_INLINE CoeffReturnType coeff(Index index) const {
     return m_data[index * m_innerStride.value()];
   }
 

@@ -192,8 +192,12 @@ namespace internal {
  * BlockCols == 1. A 1x1 xpr is both, with i == 0. */
 template <typename XprType, int BlockRows, int BlockCols>
 struct block_vector_start {
-  static constexpr Index row(Index i) { return (BlockRows == 1) && (BlockCols == XprType::ColsAtCompileTime) ? i : 0; }
-  static constexpr Index col(Index i) { return (BlockRows == XprType::RowsAtCompileTime) && (BlockCols == 1) ? i : 0; }
+  static constexpr EIGEN_ALWAYS_INLINE Index row(Index i) {
+    return (BlockRows == 1) && (BlockCols == XprType::ColsAtCompileTime) ? i : 0;
+  }
+  static constexpr EIGEN_ALWAYS_INLINE Index col(Index i) {
+    return (BlockRows == XprType::RowsAtCompileTime) && (BlockCols == 1) ? i : 0;
+  }
 };
 
 /** \internal Internal implementation of dense Blocks in the general case. Coefficient and packet access go through
@@ -215,8 +219,8 @@ class BlockImpl_dense : public internal::dense_xpr_base<Block<XprType, BlockRows
       : m_xpr(xpr),
         m_startRow(VectorStart::row(i)),
         m_startCol(VectorStart::col(i)),
-        m_blockRows(BlockRows == 1 ? 1 : xpr.rows()),
-        m_blockCols(BlockCols == 1 ? 1 : xpr.cols()) {}
+        m_blockRows(BlockRows == Dynamic ? xpr.rows() : Index(BlockRows)),
+        m_blockCols(BlockCols == Dynamic ? xpr.cols() : Index(BlockCols)) {}
 
   /** Fixed-size constructor
    */
@@ -272,15 +276,19 @@ class BlockImpl_dense<XprType, BlockRows, BlockCols, InnerPanel, true>
   EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE static auto block_data(XprType& xpr, Index startRow, Index startCol,
                                                                Index blockRows, Index blockCols)
       -> decltype(xpr.data()) {
-    if (blockRows == 0 || blockCols == 0 || xpr.data() == nullptr) {
-      decltype(xpr.data()) data = nullptr;
+    auto data = blockRows == 0 || blockCols == 0 ? nullptr : xpr.data();
+    if (data == nullptr) {
 #if EIGEN_GNUC_STRICT_AT_LEAST(13, 0, 0) && defined(__ARM_FEATURE_SVE2) && !defined(EIGEN_GPU_COMPILE_PHASE)
       // GCC 13 and later can emit WHILEWR with invalid WZR operands for known-null block pointers.
       asm("" : "+r"(data));
 #endif
       return data;
     }
-    return xpr.data() + startRow * xpr.rowStride() + startCol * xpr.colStride();
+    constexpr bool fullRows = BlockRows != Dynamic && BlockRows == XprType::RowsAtCompileTime;
+    constexpr bool fullCols = BlockCols != Dynamic && BlockCols == XprType::ColsAtCompileTime;
+    EIGEN_IF_CONSTEXPR (!fullRows) data += startRow * xpr.rowStride();
+    EIGEN_IF_CONSTEXPR (!fullCols) data += startCol * xpr.colStride();
+    return data;
   }
 
  public:
@@ -291,9 +299,11 @@ class BlockImpl_dense<XprType, BlockRows, BlockCols, InnerPanel, true>
   /** Column or Row constructor
    */
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE BlockImpl_dense(XprType& xpr, Index i)
-      : Base(block_data(xpr, VectorStart::row(i), VectorStart::col(i), BlockRows == 1 ? 1 : xpr.rows(),
-                        BlockCols == 1 ? 1 : xpr.cols()),
-             BlockRows == 1 ? 1 : xpr.rows(), BlockCols == 1 ? 1 : xpr.cols()),
+      : Base(block_data(xpr, VectorStart::row(i), VectorStart::col(i),
+                        BlockRows == Dynamic ? xpr.rows() : Index(BlockRows),
+                        BlockCols == Dynamic ? xpr.cols() : Index(BlockCols)),
+             BlockRows == Dynamic ? xpr.rows() : Index(BlockRows),
+             BlockCols == Dynamic ? xpr.cols() : Index(BlockCols)),
         m_xpr(xpr),
         m_startRow(VectorStart::row(i)),
         m_startCol(VectorStart::col(i)),
@@ -326,6 +336,7 @@ class BlockImpl_dense<XprType, BlockRows, BlockCols, InnerPanel, true>
 
   /** \sa MapBase::innerStride() */
   EIGEN_DEVICE_FUNC constexpr Index innerStride() const noexcept {
+    EIGEN_IF_CONSTEXPR (BlockType::InnerStrideAtCompileTime != Dynamic) return BlockType::InnerStrideAtCompileTime;
     return internal::traits<BlockType>::HasSameStorageOrderAsXprType ? m_xpr.innerStride() : m_xpr.outerStride();
   }
 
@@ -338,6 +349,7 @@ class BlockImpl_dense<XprType, BlockRows, BlockCols, InnerPanel, true>
 
  protected:
   EIGEN_DEVICE_FUNC static constexpr Index outer_stride(const XprType& xpr) {
+    EIGEN_IF_CONSTEXPR (BlockType::OuterStrideAtCompileTime != Dynamic) return BlockType::OuterStrideAtCompileTime;
     return internal::traits<BlockType>::HasSameStorageOrderAsXprType ? xpr.outerStride() : xpr.innerStride();
   }
 

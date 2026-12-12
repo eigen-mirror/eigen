@@ -149,15 +149,15 @@ template <typename LhsScalar, typename RhsScalar>
 struct fast_mult_op : scalar_product_op<LhsScalar, RhsScalar> {
   using result_type = typename scalar_product_op<LhsScalar, RhsScalar>::result_type;
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE result_type operator()(const LhsScalar& a, const RhsScalar& b) const {
-    return mul(a, b, bool_constant<std::is_same<LhsScalar, RhsScalar>::value>());
-  }
-
- private:
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE result_type mul(const LhsScalar& a, const RhsScalar& b, std::true_type) const {
-    return pmul(a, b);
-  }
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE result_type mul(const LhsScalar& a, const RhsScalar& b, std::false_type) const {
     return internal::mul(a, b);
+  }
+};
+
+template <typename Scalar>
+struct fast_mult_op<Scalar, Scalar> : scalar_product_op<Scalar, Scalar> {
+  using result_type = typename scalar_product_op<Scalar, Scalar>::result_type;
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE result_type operator()(const Scalar& a, const Scalar& b) const {
+    return pmul(a, b);
   }
 };
 template <typename LhsScalar, typename RhsScalar>

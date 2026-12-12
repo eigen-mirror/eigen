@@ -53,14 +53,18 @@ struct EigenBase {
   using StorageKind = typename internal::traits<Derived>::StorageKind;
 
   /** \returns a reference to the derived object */
-  EIGEN_DEVICE_FUNC constexpr Derived& derived() { return *static_cast<Derived*>(this); }
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr Derived& derived() { return *static_cast<Derived*>(this); }
   /** \returns a const reference to the derived object */
-  EIGEN_DEVICE_FUNC constexpr const Derived& derived() const { return *static_cast<const Derived*>(this); }
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr const Derived& derived() const {
+    return *static_cast<const Derived*>(this);
+  }
 
-  EIGEN_DEVICE_FUNC inline constexpr Derived& const_cast_derived() const {
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr Derived& const_cast_derived() const {
     return *static_cast<Derived*>(const_cast<EigenBase*>(this));
   }
-  EIGEN_DEVICE_FUNC constexpr inline const Derived& const_derived() const { return *static_cast<const Derived*>(this); }
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr const Derived& const_derived() const {
+    return *static_cast<const Derived*>(this);
+  }
 
   /** \returns the number of rows. \sa cols(), RowsAtCompileTime */
   EIGEN_DEVICE_FUNC constexpr Index rows() const noexcept { return derived().rows(); }

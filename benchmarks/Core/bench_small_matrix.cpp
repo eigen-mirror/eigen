@@ -15,14 +15,74 @@ using namespace Eigen;
 // Fixed-size matrix multiply (the fundamental operation)
 // ============================================================================
 
-template <typename Scalar, int N>
+template <typename Scalar, int N, bool NoAlias = true>
 static void BM_MatMul(benchmark::State& state) {
   Matrix<Scalar, N, N> a, b, c;
   a.setRandom();
   b.setRandom();
   for (auto _ : state) {
-    c.noalias() = a * b;
+    benchmark::DoNotOptimize(a.data());
+    benchmark::DoNotOptimize(b.data());
+    if (NoAlias)
+      c.noalias() = a * b;
+    else
+      c = a * b;
     benchmark::DoNotOptimize(c.data());
+    benchmark::ClobberMemory();
+  }
+}
+
+// The product in a function of its own, as most callers have it. Inlined into the timed loop, a product can be
+// unrolled in ways it would not be elsewhere, so the two variants can rank revisions differently.
+template <typename Scalar, int N, bool NoAlias>
+EIGEN_DONT_INLINE void matmul_out_of_line(Matrix<Scalar, N, N>& c, const Matrix<Scalar, N, N>& a,
+                                          const Matrix<Scalar, N, N>& b) {
+  if (NoAlias)
+    c.noalias() = a * b;
+  else
+    c = a * b;
+}
+
+template <typename Scalar, int N, bool NoAlias = true>
+static void BM_MatMulOutOfLine(benchmark::State& state) {
+  Matrix<Scalar, N, N> a, b, c;
+  a.setRandom();
+  b.setRandom();
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(a.data());
+    benchmark::DoNotOptimize(b.data());
+    matmul_out_of_line<Scalar, N, NoAlias>(c, a, b);
+    benchmark::DoNotOptimize(c.data());
+    benchmark::ClobberMemory();
+  }
+}
+
+// A matrix view passed to a kernel that consumes its diagonal.
+static void BM_DiagonalProduct(benchmark::State& state) {
+  Matrix3f lhs = Matrix3f::Random();
+  Array33f rhs = Array33f::Random();
+  Vector3f result;
+  const Ref<const Matrix3f, Unaligned, Stride<0, 1>> view(rhs.matrix());
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(lhs.data());
+    benchmark::DoNotOptimize(rhs.data());
+    result.noalias() = lhs.transpose() * view.diagonal();
+    benchmark::DoNotOptimize(result.data());
+    benchmark::ClobberMemory();
+  }
+}
+
+static void BM_StridedRealProduct(benchmark::State& state) {
+  Matrix<std::complex<float>, 6, 3> storage = Matrix<std::complex<float>, 6, 3>::Random();
+  const Map<const Matrix3cf, Unaligned, Stride<6, 2>> mapped(storage.data());
+  const Vector3f rhs = Vector3f::Random();
+  Vector3f result;
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(storage.data());
+    benchmark::DoNotOptimize(rhs.data());
+    result.noalias() = mapped.real() * rhs;
+    benchmark::DoNotOptimize(result.data());
+    benchmark::ClobberMemory();
   }
 }
 
@@ -282,11 +342,45 @@ static void BM_ChainedBlocks(benchmark::State& state) {
 BENCHMARK(BM_MatMul<float, 2>);
 BENCHMARK(BM_MatMul<float, 3>);
 BENCHMARK(BM_MatMul<float, 4>);
+BENCHMARK(BM_MatMul<float, 5>);
 BENCHMARK(BM_MatMul<float, 6>);
 BENCHMARK(BM_MatMul<double, 2>);
 BENCHMARK(BM_MatMul<double, 3>);
 BENCHMARK(BM_MatMul<double, 4>);
+BENCHMARK(BM_MatMul<double, 5>);
 BENCHMARK(BM_MatMul<double, 6>);
+BENCHMARK(BM_MatMul<float, 2, false>);
+BENCHMARK(BM_MatMul<float, 3, false>);
+BENCHMARK(BM_MatMul<float, 4, false>);
+BENCHMARK(BM_MatMul<float, 5, false>);
+BENCHMARK(BM_MatMul<float, 6, false>);
+BENCHMARK(BM_MatMul<double, 2, false>);
+BENCHMARK(BM_MatMul<double, 3, false>);
+BENCHMARK(BM_MatMul<double, 4, false>);
+BENCHMARK(BM_MatMul<double, 5, false>);
+BENCHMARK(BM_MatMul<double, 6, false>);
+BENCHMARK(BM_MatMulOutOfLine<float, 2, true>);
+BENCHMARK(BM_MatMulOutOfLine<float, 3, true>);
+BENCHMARK(BM_MatMulOutOfLine<float, 4, true>);
+BENCHMARK(BM_MatMulOutOfLine<float, 5, true>);
+BENCHMARK(BM_MatMulOutOfLine<float, 6, true>);
+BENCHMARK(BM_MatMulOutOfLine<double, 2, true>);
+BENCHMARK(BM_MatMulOutOfLine<double, 3, true>);
+BENCHMARK(BM_MatMulOutOfLine<double, 4, true>);
+BENCHMARK(BM_MatMulOutOfLine<double, 5, true>);
+BENCHMARK(BM_MatMulOutOfLine<double, 6, true>);
+BENCHMARK(BM_MatMulOutOfLine<float, 2, false>);
+BENCHMARK(BM_MatMulOutOfLine<float, 3, false>);
+BENCHMARK(BM_MatMulOutOfLine<float, 4, false>);
+BENCHMARK(BM_MatMulOutOfLine<float, 5, false>);
+BENCHMARK(BM_MatMulOutOfLine<float, 6, false>);
+BENCHMARK(BM_MatMulOutOfLine<double, 2, false>);
+BENCHMARK(BM_MatMulOutOfLine<double, 3, false>);
+BENCHMARK(BM_MatMulOutOfLine<double, 4, false>);
+BENCHMARK(BM_MatMulOutOfLine<double, 5, false>);
+BENCHMARK(BM_MatMulOutOfLine<double, 6, false>);
+BENCHMARK(BM_DiagonalProduct);
+BENCHMARK(BM_StridedRealProduct);
 
 // Matrix-vector multiply
 BENCHMARK(BM_MatVec<float, 3>);

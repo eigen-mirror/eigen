@@ -72,17 +72,21 @@ class CwiseUnaryViewImpl<ViewOp, MatrixType, StrideType, Dense, false>
   EIGEN_DEVICE_FUNC inline const Scalar* data() const { return this->size() > 0 ? &(this->coeffRef(0)) : nullptr; }
 
   EIGEN_DEVICE_FUNC constexpr Index innerStride() const {
-    return StrideType::InnerStrideAtCompileTime != 0
-               ? int(StrideType::InnerStrideAtCompileTime)
-               : derived().nestedExpression().innerStride() * Index(sizeof(typename traits<MatrixType>::Scalar)) /
-                     Index(sizeof(Scalar));
+    EIGEN_IF_CONSTEXPR (StrideType::InnerStrideAtCompileTime != 0) return StrideType::InnerStrideAtCompileTime;
+    constexpr Index nestedStride = inner_stride_at_compile_time<MatrixType>::value;
+    const Index stride = (Base::Flags & DirectAccessBit) && nestedStride != Dynamic
+                             ? nestedStride
+                             : derived().nestedExpression().innerStride();
+    return stride * Index(sizeof(typename traits<MatrixType>::Scalar)) / Index(sizeof(Scalar));
   }
 
   EIGEN_DEVICE_FUNC constexpr Index outerStride() const {
-    return StrideType::OuterStrideAtCompileTime != 0
-               ? int(StrideType::OuterStrideAtCompileTime)
-               : derived().nestedExpression().outerStride() * Index(sizeof(typename traits<MatrixType>::Scalar)) /
-                     Index(sizeof(Scalar));
+    EIGEN_IF_CONSTEXPR (StrideType::OuterStrideAtCompileTime != 0) return StrideType::OuterStrideAtCompileTime;
+    constexpr Index nestedStride = outer_stride_at_compile_time<MatrixType>::value;
+    const Index stride = (Base::Flags & DirectAccessBit) && nestedStride != Dynamic
+                             ? nestedStride
+                             : derived().nestedExpression().outerStride();
+    return stride * Index(sizeof(typename traits<MatrixType>::Scalar)) / Index(sizeof(Scalar));
   }
 
  protected:

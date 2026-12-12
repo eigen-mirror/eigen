@@ -60,8 +60,16 @@ class ArrayWrapper : public ArrayBase<ArrayWrapper<ExpressionType> > {
 
   EIGEN_DEVICE_FUNC constexpr Index rows() const noexcept { return m_expression.rows(); }
   EIGEN_DEVICE_FUNC constexpr Index cols() const noexcept { return m_expression.cols(); }
-  EIGEN_DEVICE_FUNC constexpr Index outerStride() const noexcept { return m_expression.outerStride(); }
-  EIGEN_DEVICE_FUNC constexpr Index innerStride() const noexcept { return m_expression.innerStride(); }
+  EIGEN_DEVICE_FUNC constexpr Index outerStride() const noexcept {
+    EIGEN_IF_CONSTEXPR ((Base::Flags & DirectAccessBit) && Base::OuterStrideAtCompileTime != Dynamic)
+      return Base::OuterStrideAtCompileTime;
+    return m_expression.outerStride();
+  }
+  EIGEN_DEVICE_FUNC constexpr Index innerStride() const noexcept {
+    EIGEN_IF_CONSTEXPR ((Base::Flags & DirectAccessBit) && Base::InnerStrideAtCompileTime != Dynamic)
+      return Base::InnerStrideAtCompileTime;
+    return m_expression.innerStride();
+  }
 
   EIGEN_DEVICE_FUNC constexpr ScalarWithConstIfNotLvalue* data() { return m_expression.data(); }
   EIGEN_DEVICE_FUNC constexpr const Scalar* data() const { return m_expression.data(); }
@@ -135,8 +143,16 @@ class MatrixWrapper : public MatrixBase<MatrixWrapper<ExpressionType> > {
 
   EIGEN_DEVICE_FUNC constexpr Index rows() const noexcept { return m_expression.rows(); }
   EIGEN_DEVICE_FUNC constexpr Index cols() const noexcept { return m_expression.cols(); }
-  EIGEN_DEVICE_FUNC constexpr Index outerStride() const noexcept { return m_expression.outerStride(); }
-  EIGEN_DEVICE_FUNC constexpr Index innerStride() const noexcept { return m_expression.innerStride(); }
+  EIGEN_DEVICE_FUNC constexpr Index outerStride() const noexcept {
+    EIGEN_IF_CONSTEXPR ((Base::Flags & DirectAccessBit) && Base::OuterStrideAtCompileTime != Dynamic)
+      return Base::OuterStrideAtCompileTime;
+    return m_expression.outerStride();
+  }
+  EIGEN_DEVICE_FUNC constexpr Index innerStride() const noexcept {
+    EIGEN_IF_CONSTEXPR ((Base::Flags & DirectAccessBit) && Base::InnerStrideAtCompileTime != Dynamic)
+      return Base::InnerStrideAtCompileTime;
+    return m_expression.innerStride();
+  }
 
   EIGEN_DEVICE_FUNC constexpr ScalarWithConstIfNotLvalue* data() { return m_expression.data(); }
   EIGEN_DEVICE_FUNC constexpr const Scalar* data() const { return m_expression.data(); }

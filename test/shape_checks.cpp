@@ -272,6 +272,7 @@ EIGEN_DECLARE_TEST(shape_checks) {
   ShapeProbe<2, 2> fixed_a, fixed_b;
   const auto sum = fixed_a + fixed_b;
   EIGEN_UNUSED_VARIABLE(sum);
+  internal::resize_if_allowed(fixed_a, fixed_b, internal::assign_op<double, double>());
   internal::resize_if_allowed(fixed_a, fixed_b, internal::add_assign_op<double, double>());
   VERIFY_IS_EQUAL(fixed_a.row_reads + fixed_b.row_reads + fixed_a.col_reads + fixed_b.col_reads, 0);
   ShapeProbe<2, Dynamic> partial_a, partial_b;

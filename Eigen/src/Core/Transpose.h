@@ -112,9 +112,13 @@ class TransposeImpl<MatrixType, Dense> : public internal::TransposeImpl_base<Mat
   EIGEN_INHERIT_ASSIGNMENT_OPERATORS(TransposeImpl)
 
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Index innerStride() const {
+    EIGEN_IF_CONSTEXPR ((Base::Flags & DirectAccessBit) && Base::InnerStrideAtCompileTime != Dynamic)
+      return Base::InnerStrideAtCompileTime;
     return derived().nestedExpression().innerStride();
   }
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Index outerStride() const {
+    EIGEN_IF_CONSTEXPR ((Base::Flags & DirectAccessBit) && Base::OuterStrideAtCompileTime != Dynamic)
+      return Base::OuterStrideAtCompileTime;
     return derived().nestedExpression().outerStride();
   }
 

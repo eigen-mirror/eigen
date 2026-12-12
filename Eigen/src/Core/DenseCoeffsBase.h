@@ -437,14 +437,20 @@ class DenseCoeffsBase<Derived, DirectAccessors> : public DenseCoeffsBase<Derived
    *
    * \sa outerStride(), rowStride(), colStride()
    */
-  EIGEN_DEVICE_FUNC constexpr Index innerStride() const { return derived().innerStride(); }
+  EIGEN_DEVICE_FUNC constexpr Index innerStride() const {
+    EIGEN_IF_CONSTEXPR (Derived::InnerStrideAtCompileTime != Dynamic) return Derived::InnerStrideAtCompileTime;
+    return derived().innerStride();
+  }
 
   /** \returns the pointer increment between two consecutive inner slices (for example, between two consecutive columns
    *          in a column-major matrix).
    *
    * \sa innerStride(), rowStride(), colStride()
    */
-  EIGEN_DEVICE_FUNC constexpr Index outerStride() const { return derived().outerStride(); }
+  EIGEN_DEVICE_FUNC constexpr Index outerStride() const {
+    EIGEN_IF_CONSTEXPR (Derived::OuterStrideAtCompileTime != Dynamic) return Derived::OuterStrideAtCompileTime;
+    return derived().outerStride();
+  }
 
   // FIXME shall we remove it ?
   constexpr Index stride() const { return Derived::IsVectorAtCompileTime ? innerStride() : outerStride(); }
@@ -490,14 +496,20 @@ class DenseCoeffsBase<Derived, DirectWriteAccessors> : public DenseCoeffsBase<De
    *
    * \sa outerStride(), rowStride(), colStride()
    */
-  EIGEN_DEVICE_FUNC constexpr Index innerStride() const noexcept { return derived().innerStride(); }
+  EIGEN_DEVICE_FUNC constexpr Index innerStride() const noexcept {
+    EIGEN_IF_CONSTEXPR (Derived::InnerStrideAtCompileTime != Dynamic) return Derived::InnerStrideAtCompileTime;
+    return derived().innerStride();
+  }
 
   /** \returns the pointer increment between two consecutive inner slices (for example, between two consecutive columns
    *          in a column-major matrix).
    *
    * \sa innerStride(), rowStride(), colStride()
    */
-  EIGEN_DEVICE_FUNC constexpr Index outerStride() const noexcept { return derived().outerStride(); }
+  EIGEN_DEVICE_FUNC constexpr Index outerStride() const noexcept {
+    EIGEN_IF_CONSTEXPR (Derived::OuterStrideAtCompileTime != Dynamic) return Derived::OuterStrideAtCompileTime;
+    return derived().outerStride();
+  }
 
   // FIXME shall we remove it ?
   constexpr Index stride() const noexcept { return Derived::IsVectorAtCompileTime ? innerStride() : outerStride(); }

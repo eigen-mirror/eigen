@@ -84,6 +84,7 @@
 #include <cstring>
 #include <string>
 #include <limits>
+#include <cfloat>
 #include <climits>  // for CHAR_BIT
 // for min/max:
 #include <algorithm>

@@ -8,8 +8,10 @@
 // with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
+#define TEST_ENABLE_TEMPORARY_TRACKING
 #include "product.h"
 #include <Eigen/LU>
+#include <cfloat>
 
 // regression test for bug 447
 template <int>
@@ -470,11 +472,60 @@ void product_verify_update(const Scalar &large_alpha) {
   }
 }
 
+template <typename Mat>
+EIGEN_DONT_INLINE void assign_square_product(Mat &dst, const Mat &lhs, const Mat &rhs) {
+  dst = lhs * rhs;
+}
+
+template <typename Scalar, int N>
+void small_plain_square_product() {
+  using Mat = Matrix<Scalar, N, N>;
+  // Small integer coefficients keep the reference exact for both fused and unfused products.
+  const Mat a = (Mat::Random() * 16).array().round();
+  const Mat b = (Mat::Random() * 16).array().round();
+  const Mat expected = a.lazyProduct(b);
+  Mat dst;
+  dst.noalias() = a * b;
+  VERIFY_IS_EQUAL(dst, expected);
+  dst.setZero();
+  dst = a * b;
+  VERIFY_IS_EQUAL(dst, expected);
+  dst = a;
+  VERIFY_EVALUATION_COUNT(assign_square_product(dst, dst, b), 1);
+  VERIFY_IS_EQUAL(dst, expected);
+  dst = b;
+  VERIFY_EVALUATION_COUNT(assign_square_product(dst, a, dst), 1);
+  VERIFY_IS_EQUAL(dst, expected);
+#if defined(EIGEN_VECTORIZE_SSE) && !defined(EIGEN_VECTORIZE_FMA) && !defined(__FAST_MATH__) && FLT_EVAL_METHOD == 0
+  // Without fused or extended-precision arithmetic, inexact sums expose the order of every coefficient's terms. The
+  // references are assigned because coefficient access sums a lazy product in another order than packet assignment.
+  const Mat x = Mat::Random();
+  const Mat y = Mat::Random();
+  const Mat xy = x.lazyProduct(y);
+  const Mat xx = x.lazyProduct(x);
+  dst.noalias() = x * y;
+  VERIFY(bitwise_equal(dst, xy));
+  dst = x;
+  assign_square_product(dst, dst, dst);
+  VERIFY(bitwise_equal(dst, xx));
+#endif
+}
+
 EIGEN_DECLARE_TEST(product_small) {
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(product(Matrix<float, 3, 2>()));
     CALL_SUBTEST_2(product(Matrix<int, 3, 17>()));
     CALL_SUBTEST_8(product(Matrix<double, 3, 17>()));
+    CALL_SUBTEST_3((small_plain_square_product<float, 2>()));
+    CALL_SUBTEST_3((small_plain_square_product<float, 3>()));
+    CALL_SUBTEST_3((small_plain_square_product<float, 4>()));
+    CALL_SUBTEST_3((small_plain_square_product<float, 5>()));
+    CALL_SUBTEST_3((small_plain_square_product<float, 6>()));
+    CALL_SUBTEST_3((small_plain_square_product<double, 2>()));
+    CALL_SUBTEST_3((small_plain_square_product<double, 3>()));
+    CALL_SUBTEST_3((small_plain_square_product<double, 4>()));
+    CALL_SUBTEST_3((small_plain_square_product<double, 5>()));
+    CALL_SUBTEST_3((small_plain_square_product<double, 6>()));
     CALL_SUBTEST_3(product(Matrix3d()));
     CALL_SUBTEST_4(product(Matrix4d()));
     CALL_SUBTEST_5(product(Matrix4f()));

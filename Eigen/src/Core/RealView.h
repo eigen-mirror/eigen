@@ -312,8 +312,18 @@ class RealView : public internal::dense_xpr_base<RealView<Xpr>>::type {
   EIGEN_DEVICE_FUNC constexpr Index size() const noexcept { return 2 * m_xpr.size(); }
   // The parts of non-adjacent complex coefficients have no uniform stride. A view without direct access still reports
   // the strides below, but they do not address its coefficients through data(): check has_direct_access first.
-  EIGEN_DEVICE_FUNC constexpr Index innerStride() const noexcept { return m_xpr.innerStride(); }
-  EIGEN_DEVICE_FUNC constexpr Index outerStride() const noexcept { return 2 * m_xpr.outerStride(); }
+  EIGEN_DEVICE_FUNC constexpr Index innerStride() const noexcept {
+    EIGEN_IF_CONSTEXPR ((ExpressionTraits::Flags & DirectAccessBit) &&
+                        ExpressionTraits::InnerStrideAtCompileTime != Dynamic)
+      return ExpressionTraits::InnerStrideAtCompileTime;
+    return m_xpr.innerStride();
+  }
+  EIGEN_DEVICE_FUNC constexpr Index outerStride() const noexcept {
+    EIGEN_IF_CONSTEXPR ((ExpressionTraits::Flags & DirectAccessBit) &&
+                        ExpressionTraits::OuterStrideAtCompileTime != Dynamic)
+      return ExpressionTraits::OuterStrideAtCompileTime;
+    return 2 * m_xpr.outerStride();
+  }
   // The inner dimension is twice m_xpr's, so it can only be even. An odd request must not be rounded down: a caller
   // that resizes its destination and then fills it would write past the end.
   EIGEN_DEVICE_FUNC void resize(Index rows, Index cols) {

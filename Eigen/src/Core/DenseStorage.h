@@ -136,8 +136,8 @@ class DenseStorage_impl {
   EIGEN_DEVICE_FUNC constexpr Index rows() const { return Rows; }
   EIGEN_DEVICE_FUNC constexpr Index cols() const { return Cols; }
   EIGEN_DEVICE_FUNC constexpr Index size() const { return Rows * Cols; }
-  EIGEN_DEVICE_FUNC constexpr T* data() { return m_data.array; }
-  EIGEN_DEVICE_FUNC constexpr const T* data() const { return m_data.array; }
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr T* data() { return m_data.array; }
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr const T* data() const { return m_data.array; }
 };
 template <typename T, int Size, int Cols, int Options>
 class DenseStorage_impl<T, Size, Dynamic, Cols, Options> {

@@ -130,6 +130,13 @@ static void BM_FixedLazyProduct(benchmark::State& state) {
   fixed_product<M, N, K, true>(state);
 }
 
+#ifndef EIGEN_BENCH_FORCE_GEMM
+BENCHMARK_TEMPLATE(BM_FixedProduct, 2, 1, 2);
+BENCHMARK_TEMPLATE(BM_FixedProduct, 3, 1, 3);
+BENCHMARK_TEMPLATE(BM_FixedProduct, 4, 1, 4);
+BENCHMARK_TEMPLATE(BM_FixedProduct, 8, 1, 8);
+#endif
+
 // X(M, N, K): square n x n x n, then M = N against K, then rectangular outputs. Every non-square shape has product
 // type GemmProduct under the default EIGEN_CACHEFRIENDLY_PRODUCT_THRESHOLD, so the fixed-size threshold decides it.
 // clang-format off

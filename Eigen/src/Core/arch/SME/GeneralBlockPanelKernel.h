@@ -2099,7 +2099,7 @@ EIGEN_ALWAYS_INLINE void sme_process(std::complex<RealScalar>* EIGEN_RESTRICT C,
                                      std::complex<RealScalar> alpha, Index row_start, int pw, Index col_start, int cw,
                                      Index lhs_step, Index rows, Index cols) __arm_streaming __arm_inout("za") {
   // Complex panels are always packed (split real/imaginary halves): lhs_step is pw.
-  EIGEN_UNUSED_VARIABLE(lhs_step);
+  (void)lhs_step;
   using Scalar = std::complex<RealScalar>;
   using Traits = sme_packet_traits<RealScalar>;
   using Vec = typename Traits::type;

@@ -104,16 +104,16 @@ class Map : public MapBase<Map<PlainObjectType, MapOptions, StrideType> > {
   EIGEN_DEVICE_FUNC constexpr inline PointerType cast_to_pointer_type(PointerArgType ptr) const { return ptr; }
 
   EIGEN_DEVICE_FUNC constexpr Index innerStride() const {
-    return StrideType::InnerStrideAtCompileTime != 0 ? m_stride.inner() : 1;
+    EIGEN_IF_CONSTEXPR (StrideType::InnerStrideAtCompileTime == Dynamic) return m_stride.inner();
+    return StrideType::InnerStrideAtCompileTime == 0 ? 1 : Index(StrideType::InnerStrideAtCompileTime);
   }
 
   EIGEN_DEVICE_FUNC constexpr Index outerStride() const {
+    EIGEN_IF_CONSTEXPR (Base::OuterStrideAtCompileTime != Dynamic) return Base::OuterStrideAtCompileTime;
     return StrideType::OuterStrideAtCompileTime != 0 ? m_stride.outer()
-           : internal::traits<Map>::OuterStrideAtCompileTime != Dynamic
-               ? Index(internal::traits<Map>::OuterStrideAtCompileTime)
-           : IsVectorAtCompileTime    ? (this->size() * innerStride())
-           : int(Flags) & RowMajorBit ? (this->cols() * innerStride())
-                                      : (this->rows() * innerStride());
+           : IsVectorAtCompileTime                   ? (this->size() * innerStride())
+           : int(Flags) & RowMajorBit                ? (this->cols() * innerStride())
+                                                     : (this->rows() * innerStride());
   }
 
   /** Constructor in the fixed-size case.

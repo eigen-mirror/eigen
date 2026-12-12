@@ -67,6 +67,10 @@ void reverse(const MatrixType& m) {
     }
   }
 
+  VERIFY_IS_EQUAL(v1.reverse().transpose().innerStride(), -v1.innerStride());
+  VERIFY_IS_EQUAL(v1.reverse().array().innerStride(), -v1.innerStride());
+  VERIFY_IS_EQUAL(v1.array().reverse().matrix().innerStride(), -v1.innerStride());
+
   VectorType v1_r = v1.reverse();
   // Verify that a VectorType::reverse() of an expression works
   for (int i = 0; i < rows; i++) {

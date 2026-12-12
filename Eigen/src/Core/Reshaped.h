@@ -223,7 +223,10 @@ class ReshapedImpl_dense<XprType, Rows, Cols, Order, true> : public MapBase<Resh
   EIGEN_DEVICE_FUNC constexpr XprType& nestedExpression() { return m_xpr; }
 
   /** \sa MapBase::innerStride() */
-  EIGEN_DEVICE_FUNC constexpr Index innerStride() const { return m_xpr.innerStride(); }
+  EIGEN_DEVICE_FUNC constexpr Index innerStride() const {
+    EIGEN_IF_CONSTEXPR (Base::InnerStrideAtCompileTime != Dynamic) return Base::InnerStrideAtCompileTime;
+    return m_xpr.innerStride();
+  }
 
   /** \sa MapBase::outerStride() */
   EIGEN_DEVICE_FUNC constexpr Index outerStride() const {
