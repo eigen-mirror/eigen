@@ -38,6 +38,8 @@ struct MovableScalar {
   }
   MovableScalar& operator=(const MovableScalar& other) {
     ++MovableScalarCounters::get().copies;
+    // A moved-from object holds no buffer but must remain assignable.
+    if (m_data == nullptr) m_data = new Scalar;
     set(other.get());
     return *this;
   }

@@ -14,6 +14,17 @@
 #include <Eigen/LU>
 #include <Eigen/SVD>
 #include "AnnoyingScalar.h"
+#include "MovableScalar.h"
+
+// Quaternion's moves are nothrow iff the scalar's move is.
+static_assert(std::is_nothrow_move_constructible<Quaternion<MovableScalar<float>>>::value,
+              "Quaternion move construction should be noexcept if the scalar's is");
+static_assert(std::is_nothrow_move_assignable<Quaternion<MovableScalar<float>>>::value,
+              "Quaternion move assignment should be noexcept if the scalar's is");
+static_assert(!std::is_nothrow_move_assignable<Quaternion<AnnoyingScalar>>::value,
+              "Quaternion move assignment must not be noexcept if the scalar's may throw");
+static_assert(std::is_nothrow_move_constructible<Quaternionf>::value, "Quaternionf not nothrow_move_constructible");
+static_assert(std::is_nothrow_move_assignable<Quaternionf>::value, "Quaternionf not nothrow_move_assignable");
 
 template <typename T>
 T bounded_acos(T v) {

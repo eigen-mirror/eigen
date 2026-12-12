@@ -51,6 +51,33 @@ static_assert(std::is_trivially_destructible<Array<float, 4, Dynamic, 0, 4, 4>>:
 // all fixed-size, fixed-dimension plain object types are trivially copy constructible
 static_assert(std::is_trivially_copy_constructible<Matrix4f>::value, "Matrix4f not trivially_copy_constructible");
 static_assert(std::is_trivially_copy_constructible<Array4f>::value, "Array4f not trivially_copy_constructible");
+
+// Fixed-size moves are nothrow iff the scalar's move is, whatever its copy.
+static_assert(std::is_nothrow_move_assignable<Matrix<MovableScalar<float>, 3, 1>>::value,
+              "a fixed-size move assignment should be noexcept if the scalar's is");
+static_assert(std::is_nothrow_move_constructible<Matrix<MovableScalar<float>, 3, 1>>::value,
+              "a fixed-size move construction should be noexcept if the scalar's is");
+static_assert(std::is_nothrow_move_assignable<Array<MovableScalar<float>, 3, 1>>::value,
+              "a fixed-size move assignment should be noexcept if the scalar's is");
+static_assert(std::is_nothrow_move_assignable<Matrix<MovableScalar<float>, Dynamic, 1, 0, 3, 1>>::value,
+              "a fixed-maximum-size move assignment should be noexcept if the scalar's is");
+static_assert(!std::is_nothrow_move_assignable<Matrix<AnnoyingScalar, 3, 1>>::value,
+              "a fixed-size move assignment must not be noexcept if the scalar's may throw");
+static_assert(!std::is_nothrow_move_assignable<Matrix<AnnoyingScalar, Dynamic, 1, 0, 3, 1>>::value,
+              "a fixed-maximum-size move assignment must not be noexcept if the scalar's may throw");
+static_assert(std::is_nothrow_move_assignable<DenseStorage<MovableScalar<float>, 3, 3, 1, 0>>::value,
+              "fixed-size storage should move-assign without throwing if the scalar does");
+static_assert(std::is_nothrow_move_constructible<DenseStorage<MovableScalar<float>, 3, 3, 1, 0>>::value,
+              "fixed-size storage should move-construct without throwing if the scalar does");
+static_assert(std::is_nothrow_move_assignable<DenseStorage<MovableScalar<float>, 3, Dynamic, 1, 0>>::value,
+              "fixed-maximum-size storage should move-assign without throwing if the scalar does");
+// Triviality decides how the type is passed by value.
+static_assert(!std::is_trivially_move_constructible<DenseStorage<float, 0, Dynamic, 1, 0>>::value,
+              "zero-size storage with a dynamic dimension must not become trivially move constructible");
+static_assert(std::is_nothrow_move_assignable<Matrix4f>::value, "Matrix4f not nothrow_move_assignable");
+static_assert(std::is_nothrow_move_assignable<Array4f>::value, "Array4f not nothrow_move_assignable");
+static_assert(std::is_nothrow_move_assignable<Matrix<float, Dynamic, 1, 0, 4, 1>>::value,
+              "Matrix<float, Dynamic, 1, 0, 4, 1> not nothrow_move_assignable");
 #endif
 
 template <typename T, int Size, int Rows, int Cols>
@@ -379,6 +406,44 @@ void copy_of_non_trivially_copyable_scalar() {
   for (Index i = 0; i < size; ++i) VERIFY_IS_EQUAL(copy.coeff(i).value, float(i));
 }
 
+// Moving fixed-size storage moves each coefficient and copies none.
+template <typename PlainType>
+void fixed_size_move_tests(Index rows, Index cols) {
+  using Scalar = typename PlainType::Scalar;
+  const Index size = rows * cols;
+  PlainType source(rows, cols);
+  for (Index i = 0; i < size; ++i) source.coeffRef(i) = Scalar(float(i + 1));
+
+  MovableScalarCounters::reset();
+  PlainType constructed(std::move(source));
+  VERIFY_IS_EQUAL(MovableScalarCounters::get().copies, 0);
+  VERIFY_IS_EQUAL(MovableScalarCounters::get().moves, size);
+  VERIFY_IS_EQUAL(constructed.rows(), rows);
+  VERIFY_IS_EQUAL(constructed.cols(), cols);
+  for (Index i = 0; i < size; ++i) VERIFY_IS_EQUAL(float(constructed.coeff(i)), float(i + 1));
+
+  // NOLINTBEGIN(bugprone-use-after-move): the checks use the moved-from source on purpose.
+  VERIFY_IS_EQUAL(source.rows(), rows);
+  VERIFY_IS_EQUAL(source.cols(), cols);
+  for (Index i = 0; i < size; ++i) source.coeffRef(i) = constructed.coeff(i);
+  for (Index i = 0; i < size; ++i) VERIFY_IS_EQUAL(float(source.coeff(i)), float(i + 1));
+  // NOLINTEND(bugprone-use-after-move)
+
+  PlainType assigned(rows, cols);
+  for (Index i = 0; i < size; ++i) assigned.coeffRef(i) = Scalar(0.f);
+  MovableScalarCounters::reset();
+  assigned = std::move(constructed);
+  VERIFY_IS_EQUAL(MovableScalarCounters::get().copies, 0);
+  VERIFY_IS_EQUAL(MovableScalarCounters::get().moves, size);
+  for (Index i = 0; i < size; ++i) VERIFY_IS_EQUAL(float(assigned.coeff(i)), float(i + 1));
+
+  PlainType& alias = assigned;
+  MovableScalarCounters::reset();
+  assigned = std::move(alias);
+  VERIFY_IS_EQUAL(MovableScalarCounters::get().moves, 0);
+  for (Index i = 0; i < size; ++i) VERIFY_IS_EQUAL(float(assigned.coeff(i)), float(i + 1));
+}
+
 EIGEN_DECLARE_TEST(dense_storage) {
   dense_storage_tests<int>();
   dense_storage_tests<float>();
@@ -388,6 +453,10 @@ EIGEN_DECLARE_TEST(dense_storage) {
   fixed_max_storage_tests();
   fixed_max_safe_scalar_tests();
   copy_of_non_trivially_copyable_scalar();
+  fixed_size_move_tests<Matrix<MovableScalar<float>, 3, 2>>(3, 2);
+  fixed_size_move_tests<Array<MovableScalar<float>, 3, 2>>(3, 2);
+  fixed_size_move_tests<Matrix<MovableScalar<float>, Dynamic, Dynamic, ColMajor, 4, 4>>(3, 2);
+  fixed_size_move_tests<Matrix<MovableScalar<float>, 4, Dynamic, ColMajor, 4, 4>>(4, 3);
   for (int i = 0; i < g_repeat; i++) {
     plaintype_tests<Matrix<float, 0, 0, ColMajor>>();
     plaintype_tests<Matrix<float, Dynamic, Dynamic, ColMajor, 0, 0>>();

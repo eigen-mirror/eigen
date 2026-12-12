@@ -658,8 +658,12 @@ struct move_or_copy_helper<T, false> {
 };
 
 template <typename T>
-inline void move_or_copy(T* start, T* end, T* target) {
+EIGEN_DEVICE_FUNC inline void move_or_copy(T* start, T* end, T* target) {
+#ifdef EIGEN_GPU_COMPILE_PHASE
+  for (; start != end; ++start, ++target) *target = move_if_assignable(*start);
+#else
   move_or_copy_helper<T>::run(start, end, target);
+#endif
 }
 
 template <typename T>

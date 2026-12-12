@@ -111,6 +111,7 @@ class DenseStorage_impl {
 #ifndef EIGEN_DENSE_STORAGE_CTOR_PLUGIN
   EIGEN_DEVICE_FUNC constexpr DenseStorage_impl() = default;
   EIGEN_DEVICE_FUNC constexpr DenseStorage_impl(const DenseStorage_impl&) = default;
+  EIGEN_DEVICE_FUNC constexpr DenseStorage_impl(DenseStorage_impl&&) = default;
 #else
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl() {
     EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN(Index size = Size)
@@ -119,9 +120,14 @@ class DenseStorage_impl {
     EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN(Index size = Size)
     smart_copy(other.m_data.array, other.m_data.array + Size, m_data.array);
   }
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl(DenseStorage_impl&& other) {
+    EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN(Index size = Size)
+    move_or_copy(other.m_data.array, other.m_data.array + Size, m_data.array);
+  }
 #endif
   EIGEN_DEVICE_FUNC constexpr DenseStorage_impl(Index /*size*/, Index /*rows*/, Index /*cols*/) {}
   EIGEN_DEVICE_FUNC constexpr DenseStorage_impl& operator=(const DenseStorage_impl&) = default;
+  EIGEN_DEVICE_FUNC constexpr DenseStorage_impl& operator=(DenseStorage_impl&&) = default;
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr void swap(DenseStorage_impl& other) {
     numext::swap(m_data, other.m_data);
   }
@@ -145,6 +151,13 @@ class DenseStorage_impl<T, Size, Dynamic, Cols, Options> {
     EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN(Index size = other.size())
     smart_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
   }
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl(DenseStorage_impl&& other) noexcept(
+      std::is_nothrow_default_constructible<plain_array<T, Size, Options>>::value &&
+      std::is_nothrow_move_assignable<T>::value)
+      : m_rows(other.m_rows) {
+    EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN(Index size = other.size())
+    move_or_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+  }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl(Index size, Index rows, Index /*cols*/)
       : m_rows(rows) {
     EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN({})
@@ -153,6 +166,13 @@ class DenseStorage_impl<T, Size, Dynamic, Cols, Options> {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl& operator=(const DenseStorage_impl& other) {
     if (this == &other) return *this;
     smart_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+    m_rows = other.m_rows;
+    return *this;
+  }
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl& operator=(DenseStorage_impl&& other) noexcept(
+      std::is_nothrow_move_assignable<T>::value) {
+    if (this == &other) return *this;
+    move_or_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
     m_rows = other.m_rows;
     return *this;
   }
@@ -180,6 +200,13 @@ class DenseStorage_impl<T, Size, Rows, Dynamic, Options> {
     EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN(Index size = other.size())
     smart_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
   }
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl(DenseStorage_impl&& other) noexcept(
+      std::is_nothrow_default_constructible<plain_array<T, Size, Options>>::value &&
+      std::is_nothrow_move_assignable<T>::value)
+      : m_cols(other.m_cols) {
+    EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN(Index size = other.size())
+    move_or_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+  }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl(Index size, Index /*rows*/, Index cols)
       : m_cols(cols) {
     EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN({})
@@ -188,6 +215,13 @@ class DenseStorage_impl<T, Size, Rows, Dynamic, Options> {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl& operator=(const DenseStorage_impl& other) {
     if (this == &other) return *this;
     smart_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+    m_cols = other.m_cols;
+    return *this;
+  }
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl& operator=(DenseStorage_impl&& other) noexcept(
+      std::is_nothrow_move_assignable<T>::value) {
+    if (this == &other) return *this;
+    move_or_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
     m_cols = other.m_cols;
     return *this;
   }
@@ -216,6 +250,13 @@ class DenseStorage_impl<T, Size, Dynamic, Dynamic, Options> {
     EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN(Index size = other.size())
     smart_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
   }
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl(DenseStorage_impl&& other) noexcept(
+      std::is_nothrow_default_constructible<plain_array<T, Size, Options>>::value &&
+      std::is_nothrow_move_assignable<T>::value)
+      : m_rows(other.m_rows), m_cols(other.m_cols) {
+    EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN(Index size = other.size())
+    move_or_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+  }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl(Index size, Index rows, Index cols)
       : m_rows(rows), m_cols(cols) {
     EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN({})
@@ -224,6 +265,14 @@ class DenseStorage_impl<T, Size, Dynamic, Dynamic, Options> {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl& operator=(const DenseStorage_impl& other) {
     if (this == &other) return *this;
     smart_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+    m_rows = other.m_rows;
+    m_cols = other.m_cols;
+    return *this;
+  }
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl& operator=(DenseStorage_impl&& other) noexcept(
+      std::is_nothrow_move_assignable<T>::value) {
+    if (this == &other) return *this;
+    move_or_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
     m_rows = other.m_rows;
     m_cols = other.m_cols;
     return *this;
@@ -564,12 +613,13 @@ class DenseStorage<T, Size, Rows, Cols, Options, false>
   EIGEN_DEVICE_FUNC constexpr DenseStorage(const DenseStorage&) = default;
   EIGEN_DEVICE_FUNC constexpr DenseStorage(Index size, Index rows, Index cols) : Base(size, rows, cols) {}
   EIGEN_DEVICE_FUNC constexpr DenseStorage& operator=(const DenseStorage&) = default;
-  // if DenseStorage does not meet the requirements of use_default_move, then defer to the copy construction and copy
-  // assignment behavior
-  EIGEN_DEVICE_FUNC constexpr DenseStorage(DenseStorage&& other)
-      : DenseStorage(static_cast<const DenseStorage&>(other)) {}
-  EIGEN_DEVICE_FUNC constexpr DenseStorage& operator=(DenseStorage&& other) {
-    *this = other;
+  // User-provided, so not trivially move constructible: triviality decides how the type is passed by value.
+  EIGEN_DEVICE_FUNC constexpr DenseStorage(DenseStorage&& other) noexcept(
+      std::is_nothrow_move_constructible<Base>::value)
+      : Base(std::move(other)) {}
+  EIGEN_DEVICE_FUNC constexpr DenseStorage& operator=(DenseStorage&& other) noexcept(
+      std::is_nothrow_move_assignable<Base>::value) {
+    if (this != &other) Base::operator=(std::move(other));
     return *this;
   }
 };
