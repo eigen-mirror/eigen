@@ -175,8 +175,7 @@ class DeviceMatrix {
         cols_(o.cols_),
         capacity_bytes_(o.capacity_bytes_),
         ready_event_(o.ready_event_),
-        ready_stream_(o.ready_stream_),
-        retained_buffer_(std::move(o.retained_buffer_)) {
+        ready_stream_(o.ready_stream_) {
     o.rows_ = 0;
     o.cols_ = 0;
     o.capacity_bytes_ = 0;
@@ -194,7 +193,6 @@ class DeviceMatrix {
       capacity_bytes_ = o.capacity_bytes_;
       ready_event_ = o.ready_event_;
       ready_stream_ = o.ready_stream_;
-      retained_buffer_ = std::move(o.retained_buffer_);
       o.rows_ = 0;
       o.cols_ = 0;
       o.capacity_bytes_ = 0;
@@ -340,7 +338,6 @@ class DeviceMatrix {
       EIGEN_CUDA_RUNTIME_CHECK(cudaEventDestroy(old));
     }
     ready_stream_ = nullptr;
-    retained_buffer_ = internal::DeviceBuffer();
     rows_ = rows;
     cols_ = cols;
     allocate(bytes);
@@ -620,15 +617,12 @@ class DeviceMatrix {
     }
   }
 
-  void retainBuffer(internal::DeviceBuffer&& buffer) { retained_buffer_ = std::move(buffer); }
-
   std::unique_ptr<Scalar, internal::CudaFreeDeleter> data_;
   Index rows_ = 0;
   Index cols_ = 0;
   size_t capacity_bytes_ = 0;               // owned allocation size (0 for borrowed views)
   cudaEvent_t ready_event_ = nullptr;       // internal: tracks last write completion
   cudaStream_t ready_stream_ = nullptr;     // stream that recorded ready_event_ (for same-stream skip)
-  internal::DeviceBuffer retained_buffer_;  // internal: keeps async aux buffers alive
 };
 }  // namespace gpu
 }  // namespace Eigen

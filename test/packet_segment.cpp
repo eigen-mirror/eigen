@@ -40,8 +40,11 @@ void verify_data(const Scalar* data_in, const Scalar* data_out, const Packet& a,
       }
     }
     std::cout << "}\n";
-    std::cout << "packet:   ";
-    std::cout << internal::postream(a) << "\n";
+    Scalar lanes[PacketSize];
+    internal::pstoreu(lanes, a);
+    std::cout << "packet:   {" << lanes[0];
+    for (int i = 1; i < PacketSize; ++i) std::cout << "," << lanes[i];
+    std::cout << "}\n";
   }
   VERIFY(ok);
 }

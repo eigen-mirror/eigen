@@ -211,12 +211,6 @@ scaled_comparison_norm(const Derived& x) {
   return scaled_comparison_norm_impl(scaled_comparison_operand<Derived>(x).view);
 }
 
-template <typename X, typename Y>
-EIGEN_DEVICE_FUNC comparison_magnitude<typename stable_norm_accumulator<typename X::RealScalar>::type>
-scaled_comparison_distance(const X& x, const Y& y) {
-  return scaled_comparison_distance_impl(scaled_comparison_operand<X>(x).view, scaled_comparison_operand<Y>(y).view);
-}
-
 // Coefficients widened to the stable-norm accumulator, in which ordinary comparisons square and sum. The cast is the
 // identity for float and double; half and bfloat16 widen exactly to float, where no half square underflows.
 template <typename X>

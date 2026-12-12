@@ -314,13 +314,9 @@ static void test_type2indexpair_list() {
 
 template <typename QualifiedIndexList>
 static void verify_static_index_metadata() {
-  static_assert(Eigen::internal::index_known_statically<QualifiedIndexList>(1), "index should be known statically");
-  static_assert(Eigen::internal::all_indices_known_statically<QualifiedIndexList>(),
-                "all indices should be known statically");
   static_assert(Eigen::internal::indices_statically_known_to_increase<QualifiedIndexList>(),
                 "indices should be known to increase");
   static_assert(Eigen::internal::index_statically_eq<QualifiedIndexList>(1, 1), "index should be statically equal");
-  static_assert(Eigen::internal::index_statically_ne<QualifiedIndexList>(1, 2), "index should be statically unequal");
   static_assert(Eigen::internal::index_statically_gt<QualifiedIndexList>(1, 0), "index should be statically greater");
   static_assert(Eigen::internal::index_statically_lt<QualifiedIndexList>(1, 2), "index should be statically less");
 }
@@ -396,17 +392,15 @@ static void test_mixed_index_list() {
   VERIFY_IS_EQUAL(static_cast<Index>(reduction_axis[3]), 3);
 
   using ReductionIndices = IndexList<type2index<0>, int, type2index<2>, int>;
+  STATIC_CHECK(!ReductionIndices().all_values_known_statically());
   ReductionIndices reduction_indices;
   reduction_indices.set(1, 1);
   reduction_indices.set(3, 3);
   EIGEN_STATIC_ASSERT((internal::array_get<0>(reduction_indices) == 0), YOU_MADE_A_PROGRAMMING_MISTAKE);
   EIGEN_STATIC_ASSERT((internal::array_get<2>(reduction_indices) == 2), YOU_MADE_A_PROGRAMMING_MISTAKE);
-  EIGEN_STATIC_ASSERT((internal::index_known_statically<ReductionIndices>(0) == true), YOU_MADE_A_PROGRAMMING_MISTAKE);
-  EIGEN_STATIC_ASSERT((internal::index_known_statically<ReductionIndices>(2) == true), YOU_MADE_A_PROGRAMMING_MISTAKE);
   EIGEN_STATIC_ASSERT((internal::index_statically_eq<ReductionIndices>(0, 0) == true), YOU_MADE_A_PROGRAMMING_MISTAKE);
   EIGEN_STATIC_ASSERT((internal::index_statically_eq<ReductionIndices>(2, 2) == true), YOU_MADE_A_PROGRAMMING_MISTAKE);
 #if 0
-  EIGEN_STATIC_ASSERT((internal::all_indices_known_statically<ReductionIndices>() == false), YOU_MADE_A_PROGRAMMING_MISTAKE);
   EIGEN_STATIC_ASSERT((internal::indices_statically_known_to_increase<ReductionIndices>() == false), YOU_MADE_A_PROGRAMMING_MISTAKE);
 #endif
   // A runtime entry below a static one does not make the list statically increasing.
@@ -414,13 +408,13 @@ static void test_mixed_index_list() {
                       YOU_MADE_A_PROGRAMMING_MISTAKE);
 
   using ReductionList = IndexList<type2index<0>, type2index<1>, type2index<2>, type2index<3>>;
+  STATIC_CHECK(ReductionList().all_values_known_statically());
   ReductionList reduction_list;
   EIGEN_STATIC_ASSERT((internal::index_statically_eq<ReductionList>(0, 0) == true), YOU_MADE_A_PROGRAMMING_MISTAKE);
   EIGEN_STATIC_ASSERT((internal::index_statically_eq<ReductionList>(1, 1) == true), YOU_MADE_A_PROGRAMMING_MISTAKE);
   EIGEN_STATIC_ASSERT((internal::index_statically_eq<ReductionList>(2, 2) == true), YOU_MADE_A_PROGRAMMING_MISTAKE);
   EIGEN_STATIC_ASSERT((internal::index_statically_eq<ReductionList>(3, 3) == true), YOU_MADE_A_PROGRAMMING_MISTAKE);
 #if 0
-  EIGEN_STATIC_ASSERT((internal::all_indices_known_statically<ReductionList>() == true), YOU_MADE_A_PROGRAMMING_MISTAKE);
   EIGEN_STATIC_ASSERT((internal::indices_statically_known_to_increase<ReductionList>() == true), YOU_MADE_A_PROGRAMMING_MISTAKE);
 #endif
 

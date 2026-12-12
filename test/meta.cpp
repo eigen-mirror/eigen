@@ -28,24 +28,13 @@ struct ScalarBinaryOpTraits<CommutativeScalarOptIn, CommutativeScalarOptIn> {
 };
 }  // namespace Eigen
 
-using Eigen::internal::apply_op_from_left;
 using Eigen::internal::apply_op_from_right;
-using Eigen::internal::arg_prod;
-using Eigen::internal::arg_sum;
-using Eigen::internal::array_prod;
-using Eigen::internal::array_reduce;
-using Eigen::internal::array_sum;
 using Eigen::internal::concat;
-using Eigen::internal::contained_in_list;
 using Eigen::internal::contained_in_list_gf;
 // Eigen::internal::get is intentionally left fully-qualified below: test/main.h
 // does `using namespace Eigen;`, and Eigen/src/Core/StructuredBindings.h defines
 // free functions `Eigen::get` that would otherwise clash with this metafunction.
-using Eigen::internal::is_same_gf;
-using Eigen::internal::mconcat;
 using Eigen::internal::skip;
-using Eigen::internal::slice;
-using Eigen::internal::take;
 using Eigen::internal::type_list;
 
 struct dummy_a {};
@@ -54,30 +43,11 @@ struct dummy_c {};
 struct dummy_d {};
 struct dummy_e {};
 
-struct widening_sum_op {
-  template <typename A, typename B>
-  EIGEN_DEVICE_FUNC constexpr static long long run(A a, B b) {
-    return static_cast<long long>(a) + static_cast<long long>(b);
-  }
-};
-
 // dummy operation for testing apply
 template <typename A, typename B>
 struct dummy_op;
 template <>
-struct dummy_op<dummy_a, dummy_b> {
-  using type = dummy_c;
-};
-template <>
 struct dummy_op<dummy_b, dummy_a> {
-  using type = dummy_d;
-};
-template <>
-struct dummy_op<dummy_b, dummy_c> {
-  using type = dummy_a;
-};
-template <>
-struct dummy_op<dummy_c, dummy_b> {
   using type = dummy_d;
 };
 template <>
@@ -85,19 +55,7 @@ struct dummy_op<dummy_c, dummy_a> {
   using type = dummy_b;
 };
 template <>
-struct dummy_op<dummy_a, dummy_c> {
-  using type = dummy_d;
-};
-template <>
 struct dummy_op<dummy_a, dummy_a> {
-  using type = dummy_e;
-};
-template <>
-struct dummy_op<dummy_b, dummy_b> {
-  using type = dummy_e;
-};
-template <>
-struct dummy_op<dummy_c, dummy_c> {
   using type = dummy_e;
 };
 
@@ -133,29 +91,10 @@ static void test_concat() {
                        type_list<dummy_a, dummy_a, dummy_b, dummy_c>>::value));
   VERIFY((std::is_same<typename concat<type_list<dummy_a>, type_list<dummy_b, dummy_c>>::type,
                        type_list<dummy_a, dummy_b, dummy_c>>::value));
-
-  VERIFY((std::is_same<typename mconcat<type_list<dummy_a>>::type, type_list<dummy_a>>::value));
-  VERIFY((std::is_same<typename mconcat<type_list<dummy_a>, type_list<dummy_b>>::type,
-                       type_list<dummy_a, dummy_b>>::value));
-  VERIFY((std::is_same<typename mconcat<type_list<dummy_a>, type_list<dummy_b>, type_list<dummy_c>>::type,
-                       type_list<dummy_a, dummy_b, dummy_c>>::value));
-  VERIFY((std::is_same<typename mconcat<type_list<dummy_a>, type_list<dummy_b, dummy_c>>::type,
-                       type_list<dummy_a, dummy_b, dummy_c>>::value));
-  VERIFY((std::is_same<typename mconcat<type_list<dummy_a, dummy_b>, type_list<dummy_c>>::type,
-                       type_list<dummy_a, dummy_b, dummy_c>>::value));
 }
 
-static void test_slice() {
+static void test_skip() {
   using tl = type_list<dummy_a, dummy_a, dummy_b, dummy_b, dummy_c, dummy_c>;
-
-  VERIFY((std::is_same<typename take<0, tl>::type, type_list<>>::value));
-  VERIFY((std::is_same<typename take<1, tl>::type, type_list<dummy_a>>::value));
-  VERIFY((std::is_same<typename take<2, tl>::type, type_list<dummy_a, dummy_a>>::value));
-  VERIFY((std::is_same<typename take<3, tl>::type, type_list<dummy_a, dummy_a, dummy_b>>::value));
-  VERIFY((std::is_same<typename take<4, tl>::type, type_list<dummy_a, dummy_a, dummy_b, dummy_b>>::value));
-  VERIFY((std::is_same<typename take<5, tl>::type, type_list<dummy_a, dummy_a, dummy_b, dummy_b, dummy_c>>::value));
-  VERIFY((std::is_same<typename take<6, tl>::type,
-                       type_list<dummy_a, dummy_a, dummy_b, dummy_b, dummy_c, dummy_c>>::value));
 
   VERIFY((std::is_same<typename skip<0, tl>::type,
                        type_list<dummy_a, dummy_a, dummy_b, dummy_b, dummy_c, dummy_c>>::value));
@@ -166,9 +105,6 @@ static void test_slice() {
   VERIFY((std::is_same<typename skip<5, tl>::type, type_list<dummy_c>>::value));
   VERIFY((std::is_same<typename skip<6, tl>::type, type_list<>>::value));
   VERIFY((std::is_same<typename skip<7, tl>::type, type_list<>>::value));
-
-  VERIFY((std::is_same<typename slice<0, 3, tl>::type, typename take<3, tl>::type>::value));
-  VERIFY((std::is_same<typename slice<1, 3, tl>::type, type_list<dummy_a, dummy_b, dummy_b>>::value));
 }
 
 static void test_get() {
@@ -190,31 +126,15 @@ static void test_get() {
   VERIFY_IS_EQUAL(((int)Eigen::internal::get<5, il>::value), 42);
 }
 
-static void test_is_same_gf() {
-  VERIFY((!is_same_gf<dummy_a, dummy_b>::value));
-  VERIFY((!!is_same_gf<dummy_a, dummy_a>::value));
-  VERIFY_IS_EQUAL((!!is_same_gf<dummy_a, dummy_b>::global_flags), false);
-  VERIFY_IS_EQUAL((!!is_same_gf<dummy_a, dummy_a>::global_flags), false);
-}
-
 static void test_apply_op() {
   using tl = type_list<dummy_a, dummy_b, dummy_c>;
-  VERIFY((!!std::is_same<typename apply_op_from_left<dummy_op, dummy_a, tl>::type,
-                         type_list<dummy_e, dummy_c, dummy_d>>::value));
   VERIFY((!!std::is_same<typename apply_op_from_right<dummy_op, dummy_a, tl>::type,
                          type_list<dummy_e, dummy_d, dummy_b>>::value));
-  VERIFY((!!std::is_same<typename apply_op_from_left<dummy_op, dummy_a, type_list<>>::type, type_list<>>::value));
   VERIFY((!!std::is_same<typename apply_op_from_right<dummy_op, dummy_a, type_list<>>::type, type_list<>>::value));
 }
 
-static void test_contained_in_list() {
+static void test_contained_in_list_gf() {
   using tl = type_list<dummy_a, dummy_b, dummy_c>;
-
-  VERIFY((!!contained_in_list<std::is_same, dummy_a, tl>::value));
-  VERIFY((!!contained_in_list<std::is_same, dummy_b, tl>::value));
-  VERIFY((!!contained_in_list<std::is_same, dummy_c, tl>::value));
-  VERIFY((!contained_in_list<std::is_same, dummy_d, tl>::value));
-  VERIFY((!contained_in_list<std::is_same, dummy_e, tl>::value));
 
   VERIFY((!!contained_in_list_gf<dummy_test, dummy_a, tl>::value));
   VERIFY((!!contained_in_list_gf<dummy_test, dummy_b, tl>::value));
@@ -227,40 +147,6 @@ static void test_contained_in_list() {
   VERIFY_IS_EQUAL(((int)contained_in_list_gf<dummy_test, dummy_c, tl>::global_flags), 4);
   VERIFY_IS_EQUAL(((int)contained_in_list_gf<dummy_test, dummy_d, tl>::global_flags), 0);
   VERIFY_IS_EQUAL(((int)contained_in_list_gf<dummy_test, dummy_e, tl>::global_flags), 0);
-}
-
-static void test_arg_reductions() {
-  VERIFY_IS_EQUAL(arg_sum(1, 2, 3, 4), 10);
-  VERIFY_IS_EQUAL(arg_prod(1, 2, 3, 4), 24);
-  VERIFY_IS_APPROX(arg_sum(0.5, 2, 5), 7.5);
-  VERIFY_IS_APPROX(arg_prod(0.5, 2, 5), 5.0);
-}
-
-static void test_array_reductions() {
-  array<int, 6> a{4, 8, 15, 16, 23, 42};
-  array<int, 6> b{42, 23, 16, 15, 8, 4};
-  array<unsigned char, 0> empty{};
-  array<unsigned char, 1> singleton{200};
-  array<unsigned char, 2> narrow{200, 100};
-  array<unsigned char, 3> custom{200, 100, 50};
-
-  VERIFY_IS_EQUAL((array_sum(a)), 108);
-  VERIFY_IS_EQUAL((array_sum(b)), 108);
-  VERIFY_IS_EQUAL((array_prod(a)), 7418880);
-  VERIFY_IS_EQUAL((array_prod(b)), 7418880);
-  VERIFY((std::is_same<decltype(array_sum(empty)), unsigned char>::value));
-  VERIFY((std::is_same<decltype(array_sum(singleton)), unsigned char>::value));
-  VERIFY((std::is_same<decltype(array_sum(narrow)), int>::value));
-  VERIFY((std::is_same<decltype(array_prod(narrow)), int>::value));
-  VERIFY_IS_EQUAL((array_sum(empty)), 0);
-  VERIFY_IS_EQUAL((array_prod(empty)), 1);
-  VERIFY_IS_EQUAL((array_sum(singleton)), 200);
-  VERIFY_IS_EQUAL((array_prod(singleton)), 200);
-  VERIFY_IS_EQUAL((array_sum(narrow)), 300);
-  VERIFY_IS_EQUAL((array_prod(narrow)), 20000);
-  VERIFY(
-      (std::is_same<decltype(array_reduce<widening_sum_op>(custom, static_cast<unsigned char>(0))), long long>::value));
-  VERIFY_IS_EQUAL((array_reduce<widening_sum_op>(custom, static_cast<unsigned char>(0))), 350);
 }
 
 EIGEN_DECLARE_TEST(meta) {
@@ -353,11 +239,8 @@ EIGEN_DECLARE_TEST(meta) {
   STATIC_CHECK((internal::size_at_compile_time(1 << 16, 1 << 16) == Dynamic));
 
   CALL_SUBTEST(test_concat());
-  CALL_SUBTEST(test_slice());
+  CALL_SUBTEST(test_skip());
   CALL_SUBTEST(test_get());
-  CALL_SUBTEST(test_is_same_gf());
   CALL_SUBTEST(test_apply_op());
-  CALL_SUBTEST(test_contained_in_list());
-  CALL_SUBTEST(test_arg_reductions());
-  CALL_SUBTEST(test_array_reductions());
+  CALL_SUBTEST(test_contained_in_list_gf());
 }

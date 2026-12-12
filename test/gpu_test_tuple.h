@@ -91,12 +91,6 @@ class TupleImpl<N, T1, Ts...> {
 template <>
 class TupleImpl<size_t(0)> {};
 
-template <typename TupleType>
-struct is_tuple : std::false_type {};
-
-template <typename... Types>
-struct is_tuple<TupleImpl<sizeof...(Types), Types...>> : std::true_type {};
-
 // Gets an element from a tuple.
 template <size_t Idx, typename T1, typename... Ts>
 struct tuple_get_impl {
@@ -123,57 +117,6 @@ struct tuple_get_impl<0, T1, Ts...> {
   static constexpr EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE const T1& run(const TupleType& tuple) { return tuple.head(); }
 };
 
-// Concatenates N Tuples.
-template <size_t NTuples, typename... Tuples>
-struct tuple_cat_impl;
-
-template <size_t NTuples, size_t N1, typename... Args1, size_t N2, typename... Args2, typename... Tuples>
-struct tuple_cat_impl<NTuples, TupleImpl<N1, Args1...>, TupleImpl<N2, Args2...>, Tuples...> {
-  using TupleType1 = TupleImpl<N1, Args1...>;
-  using TupleType2 = TupleImpl<N2, Args2...>;
-  using MergedTupleType = TupleImpl<N1 + N2, Args1..., Args2...>;
-
-  using ReturnType = typename tuple_cat_impl<NTuples - 1, MergedTupleType, Tuples...>::ReturnType;
-
-  // Uses the index sequences to extract and merge elements from tuple1 and tuple2,
-  // then recursively calls again.
-  template <typename Tuple1, size_t... I1s, typename Tuple2, size_t... I2s, typename... MoreTuples>
-  static constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE ReturnType run(Tuple1&& tuple1, std::index_sequence<I1s...>,
-                                                                        Tuple2&& tuple2, std::index_sequence<I2s...>,
-                                                                        MoreTuples&&... tuples) {
-    return tuple_cat_impl<NTuples - 1, MergedTupleType, Tuples...>::run(
-        MergedTupleType(tuple_get_impl<I1s, Args1...>::run(std::forward<Tuple1>(tuple1))...,
-                        tuple_get_impl<I2s, Args2...>::run(std::forward<Tuple2>(tuple2))...),
-        std::forward<MoreTuples>(tuples)...);
-  }
-
-  // Concatenates the first two tuples.
-  template <typename Tuple1, typename Tuple2, typename... MoreTuples>
-  static constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE ReturnType run(Tuple1&& tuple1, Tuple2&& tuple2,
-                                                                        MoreTuples&&... tuples) {
-    return run(std::forward<Tuple1>(tuple1), std::make_index_sequence<N1>{}, std::forward<Tuple2>(tuple2),
-               std::make_index_sequence<N2>{}, std::forward<MoreTuples>(tuples)...);
-  }
-};
-
-// Base case with a single tuple.
-template <size_t N, typename... Args>
-struct tuple_cat_impl<1, TupleImpl<N, Args...>> {
-  using ReturnType = TupleImpl<N, Args...>;
-
-  template <typename Tuple1>
-  static constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE ReturnType run(Tuple1&& tuple1) {
-    return tuple1;
-  }
-};
-
-// Special case of no tuples.
-template <>
-struct tuple_cat_impl<0> {
-  using ReturnType = TupleImpl<0>;
-  static constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE ReturnType run() { return ReturnType{}; }
-};
-
 // For use in make_tuple, unwraps a reference_wrapper.
 template <typename T>
 struct unwrap_reference_wrapper {
@@ -190,15 +133,6 @@ template <typename T>
 struct unwrap_decay {
   using type = typename unwrap_reference_wrapper<std::decay_t<T>>::type;
 };
-
-/**
- * Utility for determining a tuple's size.
- */
-template <typename Tuple>
-struct tuple_size;
-
-template <typename... Types>
-struct tuple_size<TupleImpl<sizeof...(Types), Types...>> : std::integral_constant<size_t, sizeof...(Types)> {};
 
 /**
  * Gets an element of a tuple.
@@ -220,19 +154,6 @@ constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE typename tuple_get_impl<Idx, Typ
 }
 
 /**
- * Concatenate multiple tuples.
- * \param tuples ... list of tuples.
- * \return concatenated tuple.
- */
-template <typename... Tuples,
-          typename EnableIf = std::enable_if_t<internal::reduce_all<is_tuple<std::decay_t<Tuples>>::value...>::value>>
-constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE
-    typename tuple_cat_impl<sizeof...(Tuples), std::decay_t<Tuples>...>::ReturnType
-    tuple_cat(Tuples&&... tuples) {
-  return tuple_cat_impl<sizeof...(Tuples), std::decay_t<Tuples>...>::run(std::forward<Tuples>(tuples)...);
-}
-
-/**
  * Tie arguments together into a tuple.
  */
 template <typename... Args, typename ReturnType = TupleImpl<sizeof...(Args), Args&...>>
@@ -246,14 +167,6 @@ constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE ReturnType tie(Args&... args) no
 template <typename... Args, typename ReturnType = TupleImpl<sizeof...(Args), typename unwrap_decay<Args>::type...>>
 constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE ReturnType make_tuple(Args&&... args) {
   return ReturnType{std::forward<Args>(args)...};
-}
-
-/**
- * Forward a set of arguments as a tuple.
- */
-template <typename... Args>
-constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE TupleImpl<sizeof...(Args), Args...> forward_as_tuple(Args&&... args) {
-  return TupleImpl<sizeof...(Args), Args...>(std::forward<Args>(args)...);
 }
 
 /**

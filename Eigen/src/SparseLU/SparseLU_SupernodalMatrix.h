@@ -150,7 +150,6 @@ class MappedSuperNodalMatrix<Scalar, StorageIndex>::InnerIterator {
   InnerIterator(const MappedSuperNodalMatrix& mat, Index outer)
       : m_matrix(mat),
         m_outer(outer),
-        m_supno(mat.colToSup()[outer]),
         m_idval(mat.colIndexPtr()[outer]),
         m_startidval(m_idval),
         m_endidval(mat.colIndexPtr()[outer + 1]),
@@ -169,8 +168,6 @@ class MappedSuperNodalMatrix<Scalar, StorageIndex>::InnerIterator {
   inline Index row() const { return index(); }
   inline Index col() const { return m_outer; }
 
-  inline Index supIndex() const { return m_supno; }
-
   inline operator bool() const {
     return ((m_idval < m_endidval) && (m_idval >= m_startidval) && (m_idrow < m_endidrow));
   }
@@ -178,7 +175,6 @@ class MappedSuperNodalMatrix<Scalar, StorageIndex>::InnerIterator {
  protected:
   const MappedSuperNodalMatrix& m_matrix;  // Supernodal lower triangular matrix
   const Index m_outer;                     // Current column
-  const Index m_supno;                     // Current SuperNode number
   Index m_idval;                           // Index to browse the values in the current column
   const Index m_startidval;                // Start of the column value
   const Index m_endidval;                  // End of the column value

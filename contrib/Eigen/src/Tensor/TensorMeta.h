@@ -89,30 +89,6 @@ struct PacketType<half, GpuDevice> {
 namespace TensorSycl {
 namespace internal {
 
-template <typename Index, Index A, Index B>
-struct PlusOp {
-  static constexpr Index Value = A + B;
-};
-
-template <typename Index, Index A, Index B>
-struct DivOp {
-  static constexpr Index Value = A / B;
-};
-
-template <typename Index, Index start, Index end, Index step, template <class Indx, Indx...> class StepOp>
-struct static_for {
-  template <typename UnaryOperator>
-  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void loop(UnaryOperator op) {
-    op(start);
-    static_for<Index, StepOp<Index, start, step>::Value, end, step, StepOp>::loop(op);
-  }
-};
-template <typename Index, Index end, Index step, template <class Indx, Indx...> class StepOp>
-struct static_for<Index, end, end, step, StepOp> {
-  template <typename UnaryOperator>
-  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void loop(UnaryOperator) {}
-};
-
 template <typename OutScalar, typename Device, bool Vectorizable>
 struct Vectorise {
   static constexpr int PacketSize = 1;

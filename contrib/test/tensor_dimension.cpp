@@ -56,6 +56,22 @@ static void test_rank_zero() {
   VERIFY_IS_EQUAL((int)dscalar.rank(), 0);
 }
 
+static void test_dimension_products() {
+  STATIC_CHECK(Sizes<>::total_size == 1);
+  STATIC_CHECK((Sizes<2, 3, 7>::total_size == 42));
+  STATIC_CHECK((Sizes<(std::numeric_limits<std::ptrdiff_t>::max)(), 2, 0>::TotalSize() == 0));
+  const array<unsigned char, 0> empty{};
+  const array<unsigned char, 1> singleton{200};
+  const array<unsigned char, 2> narrow{200, 100};
+  STATIC_CHECK((std::is_same<decltype(internal::array_prod(empty)), unsigned char>::value));
+  STATIC_CHECK((std::is_same<decltype(internal::array_prod(singleton)), unsigned char>::value));
+  STATIC_CHECK((std::is_same<decltype(internal::array_prod(narrow)), int>::value));
+  VERIFY_IS_EQUAL(internal::array_prod(empty), 1);
+  VERIFY_IS_EQUAL(internal::array_prod(singleton), 200);
+  VERIFY_IS_EQUAL(internal::array_prod(narrow), 20000);
+  VERIFY_IS_EQUAL(internal::array_prod(array<int, 6>{4, 8, 15, 16, 23, 42}), 7418880);
+}
+
 static void test_index_type_promotion() {
   Eigen::DSizes<int, 3> src0(1, 2, 3);
   Eigen::array<int, 3> src1;
@@ -164,6 +180,7 @@ EIGEN_DECLARE_TEST(tensor_dimension) {
   CALL_SUBTEST(test_fixed_size());
   CALL_SUBTEST(test_match());
   CALL_SUBTEST(test_rank_zero());
+  CALL_SUBTEST(test_dimension_products());
   CALL_SUBTEST(test_index_type_promotion());
   CALL_SUBTEST(test_unsigned_dimensions());
   CALL_SUBTEST(test_narrowing_dimensions());

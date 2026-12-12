@@ -8,6 +8,8 @@
 
 #include "main.h"
 #include <contrib/Eigen/NonLinearOptimization>
+#include "lm_test_chkder.h"
+#include "lm_test_covar.h"
 
 // This disables some useless Warnings on MSVC.
 // It is intended to be done for this test only.

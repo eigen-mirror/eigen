@@ -25,8 +25,8 @@ using Eigen::internal::static_val;
 using Eigen::internal::TensorUInt128;
 
 void VERIFY_EQUAL(TensorUInt128<uint64_t, uint64_t> actual, uint128_t expected) {
-  bool matchl = actual.lower() == static_cast<uint64_t>(expected);
-  bool matchh = actual.upper() == static_cast<uint64_t>(expected >> 64);
+  bool matchl = actual.low == static_cast<uint64_t>(expected);
+  bool matchh = actual.high == static_cast<uint64_t>(expected >> 64);
   if (!matchl || !matchh) {
     const char* testname = g_test_stack.back().c_str();
     std::cerr << "Test " << testname << " failed in " << __FILE__ << " (" << __LINE__ << ")" << std::endl;
@@ -118,7 +118,7 @@ void test_misc1() {
     for (uint64_t j2 = 1; j2 < 100 * incr; j2 += incr) {
       TensorUInt128<static_val<0>, uint64_t> j(0, j2);
       uint128_t b = static_cast<uint128_t>(j2);
-      uint64_t actual = (i * j).upper();
+      uint64_t actual = (i * j).high;
       uint64_t expected = (a * b) >> 64;
       VERIFY_IS_EQUAL(actual, expected);
     }

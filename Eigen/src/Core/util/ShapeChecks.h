@@ -144,7 +144,6 @@ struct fixed_dimensions {
 }  // namespace Eigen
 
 // These macros are private implementation helpers, not a public assertion API.
-// Only EIGEN_INTERNAL_DEBUG_SHAPE_ASSERT uses internal-debug assertion semantics.
 // Keep the runtime expression lazy and preserve assertion overrides.
 // In particular, a proven check must not call dimension accessors even at -O0.
 // An unevaluated use prevents unused-parameter warnings when assertions are disabled.
@@ -154,14 +153,6 @@ struct fixed_dimensions {
       (void)sizeof(static_cast<bool>(Condition));      \
       eigen_assert(Condition);                         \
     }                                                  \
-  } while (false)
-
-#define EIGEN_INTERNAL_DEBUG_SHAPE_ASSERT(Proven, Condition) \
-  do {                                                       \
-    EIGEN_IF_CONSTEXPR (!(Proven)) {                         \
-      (void)sizeof(static_cast<bool>(Condition));            \
-      eigen_internal_assert(Condition);                      \
-    }                                                        \
   } while (false)
 
 // Infer the concrete expression without calling derived() or dimension accessors.
@@ -234,8 +225,6 @@ struct fixed_dimensions {
                                               "Coefficient count must match the selected matrix dimension")
 #define EIGEN_INTERNAL_ASSERT_SIZE_MATCHES_ROWS_MSG(SizeExpr, MatrixExpr, Message) \
   EIGEN_INTERNAL_ASSERT_SIZE_MATCHES_AXIS_MSG(SizeExpr, MatrixExpr, true, Message)
-#define EIGEN_INTERNAL_ASSERT_SIZE_MATCHES_COLS_MSG(SizeExpr, MatrixExpr, Message) \
-  EIGEN_INTERNAL_ASSERT_SIZE_MATCHES_AXIS_MSG(SizeExpr, MatrixExpr, false, Message)
 #define EIGEN_INTERNAL_ASSERT_SIZE_MATCHES_ROWS(SizeExpr, MatrixExpr) \
   EIGEN_INTERNAL_ASSERT_SIZE_MATCHES_AXIS(SizeExpr, MatrixExpr, true)
 #define EIGEN_INTERNAL_ASSERT_SIZE_MATCHES_COLS(SizeExpr, MatrixExpr) \

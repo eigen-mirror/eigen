@@ -5353,13 +5353,6 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet8hf ploadquad(const half* from) {
   return vcombine_f16(lo, hi);
 }
 
-EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet8hf pinsertfirst(const Packet8hf& a, half b) {
-  return vsetq_lane_f16(half_impl::native_half(b), a, 0);
-}
-EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet4hf pinsertfirst(const Packet4hf& a, half b) {
-  return vset_lane_f16(half_impl::native_half(b), a, 0);
-}
-
 template <>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet8hf pselect(const Packet8hf& mask, const Packet8hf& a, const Packet8hf& b) {
   return vbslq_f16(vreinterpretq_u16_f16(mask), a, b);
@@ -5376,13 +5369,6 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet8hf pnot(const Packet8hf& a) {
 template <>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet4hf pnot(const Packet4hf& a) {
   return vreinterpret_f16_u16(vmvn_u16(vreinterpret_u16_f16(a)));
-}
-
-EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet8hf pinsertlast(const Packet8hf& a, half b) {
-  return vsetq_lane_f16(half_impl::native_half(b), a, 7);
-}
-EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet4hf pinsertlast(const Packet4hf& a, half b) {
-  return vset_lane_f16(half_impl::native_half(b), a, 3);
 }
 
 template <>

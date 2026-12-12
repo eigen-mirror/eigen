@@ -149,13 +149,6 @@ EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE bool is_below_normal_magnitude_bits(
   return magnitude < binary_floating_point_traits<Scalar>::kExponentUnit;
 }
 
-// frexp through the representation: the significand in [0.5, 1), with the sign of value, and its exponent.
-template <typename Scalar>
-EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar binary_frexp(const Scalar& value, int& exponent) {
-  exponent = binary_frexp_exponent(value);
-  return scale_binary_by_exponent(value, -exponent);
-}
-
 // Multiplication by a positive normal power of two through integer significands, so FTZ/DAZ cannot flush a subnormal
 // input or result; a subnormal result rounds as IEEE 754 multiplication does, and a result above the largest finite
 // value saturates to infinity.
@@ -223,25 +216,6 @@ struct use_subnormal_preserving_scaling
            (std::is_same<CoeffScalar, float>::value || std::is_same<CoeffScalar, std::complex<float>>::value)) ||
           (std::is_same<FactorScalar, double>::value &&
            (std::is_same<CoeffScalar, double>::value || std::is_same<CoeffScalar, std::complex<double>>::value))> {};
-
-// Subnormal-magnitude tests read the representation for float and double, where a comparison under DAZ
-// reads a subnormal as zero as well; the other scalars compare arithmetically.
-template <typename Scalar>
-EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool is_subnormal_magnitude_impl(const Scalar& value, true_type) {
-  // The smallest normal, 2^(min_exponent - 1), has frexp exponent min_exponent.
-  const int exponent = binary_frexp_exponent(value);
-  return exponent != 0 && exponent < std::numeric_limits<Scalar>::min_exponent;
-}
-template <typename Scalar>
-EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool is_subnormal_magnitude_impl(const Scalar& value, false_type) {
-  const Scalar magnitude = numext::abs(value);
-  return magnitude > Scalar(0) && magnitude < (std::numeric_limits<Scalar>::min)();
-}
-// 0 < |value| < the smallest normal.
-template <typename Scalar>
-EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool is_subnormal_magnitude(const Scalar& value) {
-  return is_subnormal_magnitude_impl(value, bool_constant<use_subnormal_preserving_scaling<Scalar, Scalar>::value>());
-}
 
 // |value| < the smallest normal, zero included: a maximum that a flushing comparison may have produced. A scalar
 // reduction under FTZ/DAZ does not always return a zero: where max(a, b) is a compare and a select (Arm FZ with

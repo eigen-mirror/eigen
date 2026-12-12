@@ -76,24 +76,24 @@ void bandmatrix_const_diagonals() {
   VERIFY_IS_EQUAL(RowVectorXd(constBand.diagonal<2>()), RowVectorXd(band.diagonal(2)));
   VERIFY_IS_EQUAL(RowVectorXd(constBand.diagonal<-1>()), RowVectorXd(band.diagonal(-1)));
 
-  Eigen::internal::TridiagonalMatrix<double, Dynamic, 0> tri(5);
+  BandMatrix<double, Dynamic, Dynamic, 1, 1, RowMajor> tri(5, 5);
   tri.coeffs().setRandom();
-  const Eigen::internal::TridiagonalMatrix<double, Dynamic, 0>& constTri = tri;
-  VERIFY_IS_EQUAL(RowVectorXd(constTri.super()), RowVectorXd(tri.diagonal(1)));
-  VERIFY_IS_EQUAL(RowVectorXd(constTri.sub()), RowVectorXd(tri.diagonal(-1)));
+  const auto& constTri = tri;
+  VERIFY_IS_EQUAL(RowVectorXd(constTri.diagonal<1>()), RowVectorXd(tri.diagonal(1)));
+  VERIFY_IS_EQUAL(RowVectorXd(constTri.diagonal<-1>()), RowVectorXd(tri.diagonal(-1)));
 }
 
 // A self-adjoint tridiagonal matrix stores the subdiagonal only; its superdiagonal is the conjugate.
 template <typename Scalar>
 void bandmatrix_selfadjoint_diagonals() {
   using RowVector = Matrix<Scalar, 1, Dynamic>;
-  Eigen::internal::TridiagonalMatrix<Scalar, Dynamic, SelfAdjoint> tri(5);
+  BandMatrix<Scalar, Dynamic, Dynamic, 0, 1, int(SelfAdjoint) | int(RowMajor)> tri(5, 5);
   tri.coeffs().setRandom();
-  const Eigen::internal::TridiagonalMatrix<Scalar, Dynamic, SelfAdjoint>& constTri = tri;
+  const auto& constTri = tri;
   const RowVector sub = tri.diagonal(-1);
-  VERIFY_IS_EQUAL(RowVector(tri.sub()), sub);
-  VERIFY_IS_EQUAL(RowVector(tri.super()), RowVector(sub.conjugate()));
-  VERIFY_IS_EQUAL(RowVector(constTri.super()), RowVector(sub.conjugate()));
+  VERIFY_IS_EQUAL(RowVector(tri.template diagonal<-1>()), sub);
+  VERIFY_IS_EQUAL(RowVector(tri.template diagonal<1>()), RowVector(sub.conjugate()));
+  VERIFY_IS_EQUAL(RowVector(constTri.template diagonal<1>()), RowVector(sub.conjugate()));
 }
 
 // Integer-valued random coefficients: every product and sum below is then exact, whatever the summation order.
@@ -345,7 +345,6 @@ void bandmatrix_band_product(const LhsType& lhs, const RhsType& rhs) {
 template <typename Scalar>
 void bandmatrix_composition_types() {
   using internal::BandMatrixWrapper;
-  using internal::TridiagonalMatrix;
   using DenseType = Matrix<Scalar, Dynamic, Dynamic>;
 
   // Shapes: square, wide, tall, empty, a single coefficient, and more diagonals than the matrix has.
@@ -379,10 +378,10 @@ void bandmatrix_composition_types() {
   }
 
   for (Index size : {Index(0), Index(1), Index(2), Index(3), Index(8), Index(19)}) {
-    TridiagonalMatrix<Scalar, Dynamic, 0> tri(size);
+    BandMatrix<Scalar, Dynamic, Dynamic, 1, 1, RowMajor> tri(size, size);
     setRandomIntegers(tri.coeffs());
     CALL_SUBTEST(bandmatrix_composition(tri));
-    TridiagonalMatrix<Scalar, Dynamic, SelfAdjoint> selfAdjointTri(size);
+    BandMatrix<Scalar, Dynamic, Dynamic, 0, 1, int(SelfAdjoint) | int(RowMajor)> selfAdjointTri(size, size);
     setRandomIntegers(selfAdjointTri.coeffs());
     CALL_SUBTEST(bandmatrix_composition(selfAdjointTri));
     // Self-adjoint band matrices that store their lower and their upper side.
@@ -638,11 +637,11 @@ void bandmatrix_mixed_scalar_diagonal() {
 template <typename Scalar>
 void bandmatrix_selfadjoint_dense() {
   using DenseType = Matrix<Scalar, Dynamic, Dynamic>;
-  Eigen::internal::TridiagonalMatrix<Scalar, Dynamic, SelfAdjoint> tri(5);
+  BandMatrix<Scalar, Dynamic, Dynamic, 0, 1, int(SelfAdjoint) | int(RowMajor)> tri(5, 5);
   setRandomIntegers(tri.coeffs());
   const DenseType dense = tri.toDenseMatrix();
-  VERIFY_IS_EQUAL(dense.diagonal(-1).transpose(), DenseType(tri.sub()));
-  VERIFY_IS_EQUAL(dense.diagonal(1).transpose(), DenseType(tri.super()));
+  VERIFY_IS_EQUAL(dense.diagonal(-1).transpose(), DenseType(tri.template diagonal<-1>()));
+  VERIFY_IS_EQUAL(dense.diagonal(1).transpose(), DenseType(tri.template diagonal<1>()));
   VERIFY_IS_EQUAL(dense.diagonal(1), dense.diagonal(-1).conjugate());
 }
 
@@ -770,11 +769,11 @@ void bandmatrix_composition_fixed() {
   CALL_SUBTEST(bandmatrix_composition(diagonalOnly));
   CALL_SUBTEST(bandmatrix_own_diagonal(diagonalOnly));
 
-  Eigen::internal::TridiagonalMatrix<double, 5, 0> tri;
+  BandMatrix<double, 5, 5, 1, 1, RowMajor> tri;
   setRandomIntegers(tri.coeffs());
   CALL_SUBTEST(bandmatrix_composition(tri));
   CALL_SUBTEST(bandmatrix_own_diagonal(tri));
-  Eigen::internal::TridiagonalMatrix<std::complex<double>, 5, SelfAdjoint> selfAdjointTri;
+  BandMatrix<std::complex<double>, 5, 5, 0, 1, int(SelfAdjoint) | int(RowMajor)> selfAdjointTri;
   setRandomIntegers(selfAdjointTri.coeffs());
   CALL_SUBTEST(bandmatrix_composition(selfAdjointTri));
   VERIFY((std::is_same<decltype(selfAdjointTri * selfAdjointTri),

@@ -69,6 +69,15 @@ struct fixed_size_tensor_index_extraction_helper<Index, 0> {
   }
 };
 
+template <std::ptrdiff_t... Indices>
+EIGEN_DEVICE_FUNC constexpr std::ptrdiff_t fixed_tensor_size() {
+  // Keep the right-to-left product and provide an element for rank zero.
+  constexpr std::ptrdiff_t dimensions[] = {1, Indices...};
+  std::ptrdiff_t size = 1;
+  for (std::size_t i = sizeof...(Indices); i > 0; --i) size *= dimensions[i];
+  return size;
+}
+
 }  // end namespace internal
 
 /** \internal
@@ -87,14 +96,13 @@ template <std::ptrdiff_t... Indices>
 struct Sizes {
   using Base = std::integer_sequence<std::ptrdiff_t, Indices...>;
   const Base t = Base();
-  static constexpr std::ptrdiff_t total_size = internal::arg_prod(Indices...);
   static constexpr ptrdiff_t count = sizeof...(Indices);
 
   constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE std::ptrdiff_t rank() const { return count; }
 
-  static constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE std::ptrdiff_t TotalSize() {
-    return internal::arg_prod(Indices...);
-  }
+  static constexpr std::ptrdiff_t total_size = internal::fixed_tensor_size<Indices...>();
+
+  static constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE std::ptrdiff_t TotalSize() { return total_size; }
 
   constexpr EIGEN_DEVICE_FUNC Sizes() = default;
   template <typename DenseIndex>
@@ -137,6 +145,34 @@ constexpr std::ptrdiff_t Sizes<Indices...>::count;
 #endif
 
 namespace internal {
+template <typename T>
+EIGEN_DEVICE_FUNC constexpr T array_prod(const array<T, 0>&) {
+  return T(1);
+}
+
+template <typename T>
+EIGEN_DEVICE_FUNC constexpr T array_prod(const array<T, 1>& dimensions) {
+  return dimensions[0];
+}
+
+template <typename T, std::size_t N>
+EIGEN_DEVICE_FUNC constexpr auto array_prod(const array<T, N>& dimensions) {
+  // Start with the first product so narrow indices undergo integer promotion.
+  auto size = dimensions[0] * dimensions[1];
+  for (std::size_t i = 2; i < N; ++i) size = size * dimensions[i];
+  return size;
+}
+
+template <typename t>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE t array_prod(const std::vector<t>& a) {
+  eigen_assert(!a.empty());
+  t prod = 1;
+  for (size_t i = 0; i < a.size(); ++i) {
+    prod *= a[i];
+  }
+  return prod;
+}
+
 template <std::ptrdiff_t... Indices>
 constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE std::ptrdiff_t array_prod(const Sizes<Indices...>&) {
   return Sizes<Indices...>::total_size;

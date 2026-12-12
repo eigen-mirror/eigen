@@ -29,14 +29,6 @@ namespace Eigen {
   }                                                                                              \
   EIGEN_STRONG_INLINE Derived& operator Op(const Derived & other) { return Base::operator Op(other); }
 
-#define EIGEN_SPARSE_INHERIT_SCALAR_ASSIGNMENT_OPERATOR(Derived, Op) \
-  template <typename Other>                                          \
-  EIGEN_STRONG_INLINE Derived& operator Op(const Other & scalar) {   \
-    return Base::operator Op(scalar);                                \
-  }
-
-#define EIGEN_SPARSE_INHERIT_ASSIGNMENT_OPERATORS(Derived) EIGEN_SPARSE_INHERIT_ASSIGNMENT_OPERATOR(Derived, =)
-
 #define EIGEN_SPARSE_PUBLIC_INTERFACE(Derived) EIGEN_GENERIC_PUBLIC_INTERFACE(Derived)
 
 const int CoherentAccessPattern = 0x1;

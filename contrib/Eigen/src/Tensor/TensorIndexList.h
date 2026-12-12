@@ -190,12 +190,6 @@ struct tuple_coeff {
   }
 
   template <typename... T>
-  EIGEN_DEVICE_FUNC static constexpr bool values_up_to_known_statically(const IndexTuple<T...>& t) {
-    return is_compile_time_constant<typename IndexTupleExtractor<Idx, T...>::ValType>::value &&
-           tuple_coeff<Idx - 1, ValueT>::values_up_to_known_statically(t);
-  }
-
-  template <typename... T>
   EIGEN_DEVICE_FUNC static constexpr bool values_up_to_statically_known_to_increase(const IndexTuple<T...>& t) {
     return is_compile_time_constant<typename IndexTupleExtractor<Idx, T...>::ValType>::value &&
            is_compile_time_constant<typename IndexTupleExtractor<Idx - 1, T...>::ValType>::value &&
@@ -219,11 +213,6 @@ struct tuple_coeff<0, ValueT> {
   template <typename... T>
   EIGEN_DEVICE_FUNC static constexpr bool value_known_statically(const Index i, const IndexTuple<T...>&) {
     return is_compile_time_constant<typename IndexTupleExtractor<0, T...>::ValType>::value && (i == 0);
-  }
-
-  template <typename... T>
-  EIGEN_DEVICE_FUNC static constexpr bool values_up_to_known_statically(const IndexTuple<T...>&) {
-    return is_compile_time_constant<typename IndexTupleExtractor<0, T...>::ValType>::value;
   }
 
   template <typename... T>
@@ -277,8 +266,12 @@ struct IndexList : internal::IndexTuple<FirstType, OtherTypes...> {
                                  Index>::value_known_statically(i, *this);
   }
   EIGEN_DEVICE_FUNC constexpr bool all_values_known_statically() const {
-    return internal::tuple_coeff<internal::array_size<internal::IndexTuple<FirstType, OtherTypes...>>::value - 1,
-                                 Index>::values_up_to_known_statically(*this);
+    constexpr bool known[] = {internal::is_compile_time_constant<FirstType>::value,
+                              internal::is_compile_time_constant<OtherTypes>::value...};
+    for (bool value : known) {
+      if (!value) return false;
+    }
+    return true;
   }
 
   EIGEN_DEVICE_FUNC constexpr bool values_statically_known_to_increase() const {
@@ -364,30 +357,6 @@ EIGEN_DEVICE_FUNC constexpr Index array_get(const IndexList<FirstType, OtherType
 }
 
 template <typename T>
-struct index_known_statically_impl {
-  EIGEN_DEVICE_FUNC static constexpr bool run(const Index) { return false; }
-};
-
-template <typename FirstType, typename... OtherTypes>
-struct index_known_statically_impl<IndexList<FirstType, OtherTypes...>> {
-  EIGEN_DEVICE_FUNC static constexpr bool run(const Index i) {
-    return IndexList<FirstType, OtherTypes...>().value_known_statically(i);
-  }
-};
-
-template <typename T>
-struct all_indices_known_statically_impl {
-  static constexpr bool run() { return false; }
-};
-
-template <typename FirstType, typename... OtherTypes>
-struct all_indices_known_statically_impl<IndexList<FirstType, OtherTypes...>> {
-  EIGEN_DEVICE_FUNC static constexpr bool run() {
-    return IndexList<FirstType, OtherTypes...>().all_values_known_statically();
-  }
-};
-
-template <typename T>
 struct indices_statically_known_to_increase_impl {
   EIGEN_DEVICE_FUNC static constexpr bool run() { return false; }
 };
@@ -409,19 +378,6 @@ struct index_statically_eq_impl<IndexList<FirstType, OtherTypes...>> {
   EIGEN_DEVICE_FUNC static constexpr bool run(const Index i, const Index value) {
     return IndexList<FirstType, OtherTypes...>().value_known_statically(i) &&
            (IndexList<FirstType, OtherTypes...>().get(i) == value);
-  }
-};
-
-template <typename T>
-struct index_statically_ne_impl {
-  EIGEN_DEVICE_FUNC static constexpr bool run(Index, Index) { return false; }
-};
-
-template <typename FirstType, typename... OtherTypes>
-struct index_statically_ne_impl<IndexList<FirstType, OtherTypes...>> {
-  EIGEN_DEVICE_FUNC static constexpr bool run(const Index i, const Index value) {
-    return IndexList<FirstType, OtherTypes...>().value_known_statically(i) &&
-           (IndexList<FirstType, OtherTypes...>().get(i) != value);
   }
 };
 
@@ -483,16 +439,6 @@ struct index_pair_second_statically_eq_impl<IndexPairList<FirstType, OtherTypes.
 namespace Eigen {
 namespace internal {
 template <typename T>
-static EIGEN_DEVICE_FUNC constexpr bool index_known_statically(Index i) {
-  return index_known_statically_impl<std::remove_cv_t<T>>::run(i);
-}
-
-template <typename T>
-static EIGEN_DEVICE_FUNC constexpr bool all_indices_known_statically() {
-  return all_indices_known_statically_impl<std::remove_cv_t<T>>::run();
-}
-
-template <typename T>
 static EIGEN_DEVICE_FUNC constexpr bool indices_statically_known_to_increase() {
   return indices_statically_known_to_increase_impl<std::remove_cv_t<T>>::run();
 }
@@ -500,11 +446,6 @@ static EIGEN_DEVICE_FUNC constexpr bool indices_statically_known_to_increase() {
 template <typename T>
 static EIGEN_DEVICE_FUNC constexpr bool index_statically_eq(Index i, Index value) {
   return index_statically_eq_impl<std::remove_cv_t<T>>::run(i, value);
-}
-
-template <typename T>
-static EIGEN_DEVICE_FUNC constexpr bool index_statically_ne(Index i, Index value) {
-  return index_statically_ne_impl<std::remove_cv_t<T>>::run(i, value);
 }
 
 template <typename T>

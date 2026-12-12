@@ -46,16 +46,6 @@ constexpr Index array_get(const DimensionList<Index, Rank>&) {
 }
 
 template <typename Index, std::size_t Rank>
-struct index_known_statically_impl<DimensionList<Index, Rank> > {
-  EIGEN_DEVICE_FUNC static constexpr bool run(const DenseIndex) { return true; }
-};
-
-template <typename Index, std::size_t Rank>
-struct all_indices_known_statically_impl<DimensionList<Index, Rank> > {
-  EIGEN_DEVICE_FUNC static constexpr bool run() { return true; }
-};
-
-template <typename Index, std::size_t Rank>
 struct indices_statically_known_to_increase_impl<DimensionList<Index, Rank> > {
   EIGEN_DEVICE_FUNC static constexpr bool run() { return true; }
 };
@@ -63,11 +53,6 @@ struct indices_statically_known_to_increase_impl<DimensionList<Index, Rank> > {
 template <typename Index, std::size_t Rank>
 struct index_statically_eq_impl<DimensionList<Index, Rank> > {
   EIGEN_DEVICE_FUNC static constexpr bool run(const DenseIndex i, const DenseIndex value) { return i == value; }
-};
-
-template <typename Index, std::size_t Rank>
-struct index_statically_ne_impl<DimensionList<Index, Rank> > {
-  EIGEN_DEVICE_FUNC static constexpr bool run(const DenseIndex i, const DenseIndex value) { return i != value; }
 };
 
 template <typename Index, std::size_t Rank>

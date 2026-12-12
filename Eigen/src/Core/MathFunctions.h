@@ -853,11 +853,6 @@ int log2_ceil(const BitsType& x) {
   return log_2_impl<BitsType>::run_ceil(x);
 }
 
-template <typename BitsType>
-int log2_floor(const BitsType& x) {
-  return log_2_impl<BitsType>::run_floor(x);
-}
-
 // Implementation of is* functions
 
 // Read has_infinity / has_*_NaN only when numeric_limits<T> defines them; partial specializations for custom scalars

@@ -302,28 +302,6 @@ struct TensorEvaluator<const TensorShufflingOp<Shuffle, ArgType>, Device> {
   EIGEN_DEVICE_FUNC typename Storage::Type data() const { return nullptr; }
 
  protected:
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Index
-  GetBlockOutputIndex(Index input_index, const DSizes<Index, NumDims>& input_block_strides,
-                      const DSizes<Index, NumDims>& output_block_strides,
-                      const DSizes<internal::TensorIntDivisor<Index>, NumDims>& fast_input_block_strides) const {
-    Index output_index = 0;
-    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      for (int i = NumDims - 1; i > 0; --i) {
-        const Index idx = input_index / fast_input_block_strides[i];
-        output_index += idx * output_block_strides[m_inverseShuffle[i]];
-        input_index -= idx * input_block_strides[i];
-      }
-      return output_index + input_index * output_block_strides[m_inverseShuffle[0]];
-    } else {
-      for (int i = 0; i < NumDims - 1; ++i) {
-        const Index idx = input_index / fast_input_block_strides[i];
-        output_index += idx * output_block_strides[m_inverseShuffle[i]];
-        input_index -= idx * input_block_strides[i];
-      }
-      return output_index + input_index * output_block_strides[m_inverseShuffle[NumDims - 1]];
-    }
-  }
-
   // Computes the input index of output index `index` and, as a by-product of
   // the same fast-divisor walk, the output's inner-dimension coordinate. The
   // packet paths use the latter to test whether a whole packet stays inside

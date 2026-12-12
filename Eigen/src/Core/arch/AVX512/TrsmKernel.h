@@ -56,7 +56,6 @@ namespace internal {
 using vecFullFloat = Packet16f;
 using vecFullDouble = Packet8d;
 using vecHalfFloat = Packet8f;
-using vecHalfDouble = Packet4d;
 
 // Compile-time unrolls are implemented here.
 // Note: this depends on macros and typedefs above.

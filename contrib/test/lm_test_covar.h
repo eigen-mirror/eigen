@@ -1,22 +1,26 @@
-// IWYU pragma: private
-// SPDX-FileCopyrightText: The Eigen Authors
-// SPDX-License-Identifier: MPL-2.0
+// This file is part of Eigen, a lightweight C++ template library
+// for linear algebra.
+//
+// This code initially comes from MINPACK whose original authors are:
+// Copyright Jorge More - Argonne National Laboratory
+// Copyright Burt Garbow - Argonne National Laboratory
+// Copyright Ken Hillstrom - Argonne National Laboratory
+//
+// This Source Code Form is subject to the terms of the Minpack license
+// (a BSD-like license) described in ../Eigen/src/LevenbergMarquardt/CopyrightMINPACK.txt.
+// SPDX-License-Identifier: MPL-2.0 AND LicenseRef-MINPACK
 
-#ifndef EIGEN_NONLINEAROPTIMIZATION_COVAR_H
-#define EIGEN_NONLINEAROPTIMIZATION_COVAR_H
-
-#include "./InternalHeaderCheck.h"
+#ifndef EIGEN_LM_TEST_COVAR_H
+#define EIGEN_LM_TEST_COVAR_H
 
 namespace Eigen {
 
 namespace internal {
 
 template <typename Scalar>
-void covar(Matrix<Scalar, Dynamic, Dynamic> &r, const VectorXi &ipvt,
+void covar(Matrix<Scalar, Dynamic, Dynamic>& r, const VectorXi& ipvt,
            Scalar tol = numext::sqrt(NumTraits<Scalar>::epsilon())) {
   using std::abs;
-  using Index = DenseIndex;
-
   /* Local variables */
   Index i, j, k, l, ii, jj;
   bool sing;
@@ -72,4 +76,4 @@ void covar(Matrix<Scalar, Dynamic, Dynamic> &r, const VectorXi &ipvt,
 
 }  // end namespace Eigen
 
-#endif  // EIGEN_NONLINEAROPTIMIZATION_COVAR_H
+#endif  // EIGEN_LM_TEST_COVAR_H

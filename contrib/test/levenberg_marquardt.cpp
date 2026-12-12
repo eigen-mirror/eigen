@@ -15,6 +15,7 @@
 
 #include "main.h"
 #include <contrib/Eigen/LevenbergMarquardt>
+#include "lm_test_covar.h"
 
 // This disables some useless Warnings on MSVC.
 // It is intended to be done for this test only.

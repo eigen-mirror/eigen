@@ -142,7 +142,8 @@ struct test_relative_error_impl<Scalar, true> {
     const auto na = internal::scaled_comparison_norm(a);
     const auto nb = internal::scaled_comparison_norm(b);
     const auto denominator = na <= nb ? na : nb;
-    const auto difference = internal::scaled_comparison_distance(a, b);
+    const auto difference = internal::scaled_comparison_distance_impl(internal::scaled_comparison_operand<X>(a).view,
+                                                                      internal::scaled_comparison_operand<Y>(b).view);
     if (difference.fraction == 0 && denominator.fraction == 0) return Real(0);
     return Real(numext::ldexp(difference.fraction / denominator.fraction, difference.exponent - denominator.exponent));
   }

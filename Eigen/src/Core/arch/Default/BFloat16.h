@@ -485,20 +485,6 @@ EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bfloat16 operator/(const bfloat16& a, Inde
   return bfloat16(static_cast<float>(a) / static_cast<float>(b));
 }
 
-EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC __bfloat16_raw truncate_to_bfloat16(const float v) {
-#if defined(EIGEN_USE_HIP_BF16)
-  return __bfloat16_raw(__bfloat16_raw::round_to_bfloat16(v, __bfloat16_raw::truncate));
-#else
-  __bfloat16_raw output;
-  if (numext::isnan EIGEN_NOT_A_MACRO(v)) {
-    output.value = std::signbit(v) ? 0xFFC0 : 0x7FC0;
-    return output;
-  }
-  output.value = static_cast<numext::uint16_t>(numext::bit_cast<numext::uint32_t>(v) >> 16);
-  return output;
-#endif
-}
-
 EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC EIGEN_CONSTEXPR __bfloat16_raw raw_uint16_to_bfloat16(numext::uint16_t value) {
 #if defined(EIGEN_USE_HIP_BF16)
   __bfloat16_raw bf;

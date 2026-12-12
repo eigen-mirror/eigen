@@ -3125,11 +3125,6 @@ static Packet2d p2d_COUNTDOWN =
     reinterpret_cast<Packet2d>(vec_sld(reinterpret_cast<Packet4f>(p2d_ONE), reinterpret_cast<Packet4f>(p2d_ZERO), 8));
 #endif
 
-template <int index>
-Packet2d vec_splat_dbl(const Packet2d& a) {
-  return vec_splat(a, index);
-}
-
 template <>
 struct packet_traits<double> : default_packet_traits {
   using type = Packet2d;

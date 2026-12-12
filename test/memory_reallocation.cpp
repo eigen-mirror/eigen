@@ -192,7 +192,7 @@ template <bool Align>
 void reallocation_success() {
   using Scalar = ReallocationScalar;
   Scalar::reset_failures();
-  Scalar* values = internal::conditional_aligned_new<Scalar, Align>(3);
+  Scalar* values = internal::conditional_aligned_new_auto<Scalar, Align>(3);
   for (int i = 0; i < 3; ++i) *values[i].value = i + 1;
   for (int size : {5, 5, 2, 0}) {
     const int old_size = Scalar::live_objects;
@@ -209,7 +209,7 @@ template <bool Align>
 void reallocation_failure(bool fail_move, int successful_constructions, int old_size) {
   using Scalar = ReallocationScalar;
   Scalar::reset_failures();
-  Scalar* values = internal::conditional_aligned_new<Scalar, Align>(old_size);
+  Scalar* values = internal::conditional_aligned_new_auto<Scalar, Align>(old_size);
   for (int i = 0; i < old_size; ++i) *values[i].value = i + 1;
   if (fail_move)
     Scalar::moves_before_throw = successful_constructions;

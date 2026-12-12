@@ -1179,12 +1179,10 @@ struct gebp_kernel {
   using LhsPacketHalf = typename HalfTraits::LhsPacket;
   using RhsPacketHalf = typename HalfTraits::RhsPacket;
   using ResPacketHalf = typename HalfTraits::ResPacket;
-  using AccPacketHalf = typename HalfTraits::AccPacket;
 
   using LhsPacketQuarter = typename QuarterTraits::LhsPacket;
   using RhsPacketQuarter = typename QuarterTraits::RhsPacket;
   using ResPacketQuarter = typename QuarterTraits::ResPacket;
-  using AccPacketQuarter = typename QuarterTraits::AccPacket;
 
   using LinearMapper = typename DataMapper::LinearMapper;
 

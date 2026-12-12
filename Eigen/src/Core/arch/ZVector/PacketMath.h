@@ -103,11 +103,6 @@ static Packet2d p2d_COUNTDOWN = reinterpret_cast<Packet2d>(
 static Packet16uc p16uc_PSET64_HI = {0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7};
 static Packet16uc p16uc_DUPLICATE32_HI = {0, 1, 2, 3, 0, 1, 2, 3, 4, 5, 6, 7, 4, 5, 6, 7};
 
-// Mask alignment
-#define EIGEN_MASK_ALIGNMENT 0xfffffffffffffff0
-
-#define EIGEN_ALIGNED_PTR(x) ((std::ptrdiff_t)(x) & EIGEN_MASK_ALIGNMENT)
-
 // Handle endianness properly while loading constants
 // Define global static constants:
 

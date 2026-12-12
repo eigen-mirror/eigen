@@ -1,14 +1,11 @@
 // SPDX-FileCopyrightText: The Eigen Authors
 // SPDX-License-Identifier: MPL-2.0
 
-#ifndef EIGEN_NONLINEAROPTIMIZATION_CHKDER_H
-#define EIGEN_NONLINEAROPTIMIZATION_CHKDER_H
+#ifndef EIGEN_LM_TEST_CHKDER_H
+#define EIGEN_LM_TEST_CHKDER_H
 
 #define chkder_log10e 0.43429448190325182765
 #define chkder_factor 100.
-
-// IWYU pragma: private
-#include "./InternalHeaderCheck.h"
 
 namespace Eigen {
 
@@ -65,4 +62,4 @@ void chkder(const Matrix<Scalar, Dynamic, 1> &x, const Matrix<Scalar, Dynamic, 1
 #undef chkder_log10e
 #undef chkder_factor
 
-#endif  // EIGEN_NONLINEAROPTIMIZATION_CHKDER_H
+#endif  // EIGEN_LM_TEST_CHKDER_H

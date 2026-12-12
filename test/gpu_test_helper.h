@@ -18,7 +18,7 @@
 #endif
 
 #if EIGEN_USE_CUSTOM_TUPLE
-#include "../Eigen/src/Core/arch/GPU/Tuple.h"
+#include "gpu_test_tuple.h"
 #else
 #include <tuple>
 #endif

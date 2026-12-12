@@ -132,9 +132,7 @@
 #include "src/NonLinearOptimization/fdjac1.h"
 #include "src/NonLinearOptimization/lmpar.h"
 #include "src/NonLinearOptimization/dogleg.h"
-#include "src/NonLinearOptimization/covar.h"
 
-#include "src/NonLinearOptimization/chkder.h"
 
 #endif
 

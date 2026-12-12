@@ -59,10 +59,12 @@ void upperbidiag(const MatrixType& m) {
 
 template <typename MatrixType>
 void upperbidiag_default_construct() {
-  internal::UpperBidiagonalization<MatrixType> bidiag;
-  VERIFY_IS_EQUAL(bidiag.householder().rows(),
+  struct Probe : internal::UpperBidiagonalization<MatrixType> {
+    using internal::UpperBidiagonalization<MatrixType>::m_householder;
+  } bidiag;
+  VERIFY_IS_EQUAL(bidiag.m_householder.rows(),
                   MatrixType::RowsAtCompileTime == Dynamic ? 0 : MatrixType::RowsAtCompileTime);
-  VERIFY_IS_EQUAL(bidiag.householder().cols(),
+  VERIFY_IS_EQUAL(bidiag.m_householder.cols(),
                   MatrixType::ColsAtCompileTime == Dynamic ? 0 : MatrixType::ColsAtCompileTime);
   VERIFY_IS_EQUAL(bidiag.bidiagonal().rows(),
                   MatrixType::ColsAtCompileTime == Dynamic ? 0 : MatrixType::ColsAtCompileTime);

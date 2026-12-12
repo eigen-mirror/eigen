@@ -25,19 +25,13 @@ template <typename MatrixType_>
 class UpperBidiagonalization {
  public:
   using MatrixType = MatrixType_;
-  enum {
-    RowsAtCompileTime = MatrixType::RowsAtCompileTime,
-    ColsAtCompileTime = MatrixType::ColsAtCompileTime,
-    ColsAtCompileTimeMinusOne = internal::decrement_size<ColsAtCompileTime>::value
-  };
+  enum { RowsAtCompileTime = MatrixType::RowsAtCompileTime, ColsAtCompileTime = MatrixType::ColsAtCompileTime };
   using Scalar = typename MatrixType::Scalar;
   using RealScalar = typename MatrixType::RealScalar;
   using Index = Eigen::Index;  ///< \deprecated since Eigen 3.3
   using RowVectorType = Matrix<Scalar, 1, ColsAtCompileTime>;
   using ColVectorType = Matrix<Scalar, RowsAtCompileTime, 1>;
   using BidiagonalType = BandMatrix<RealScalar, ColsAtCompileTime, ColsAtCompileTime, 1, 0, RowMajor>;
-  using DiagVectorType = Matrix<Scalar, ColsAtCompileTime, 1>;
-  using SuperDiagVectorType = Matrix<Scalar, ColsAtCompileTimeMinusOne, 1>;
   using HouseholderUSequenceType =
       HouseholderSequence<const MatrixType,
                           const internal::remove_all_t<typename Diagonal<const MatrixType, 0>::ConjugateReturnType>>;
@@ -67,7 +61,6 @@ class UpperBidiagonalization {
   UpperBidiagonalization& compute(const MatrixType& matrix);
   UpperBidiagonalization& computeUnblocked(const MatrixType& matrix);
 
-  const MatrixType& householder() const { return m_householder; }
   const BidiagonalType& bidiagonal() const { return m_bidiagonal; }
 
   const HouseholderUSequenceType householderU() const {

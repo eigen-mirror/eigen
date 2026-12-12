@@ -472,8 +472,6 @@ constexpr int BandMatrixBase<Derived>::DiagonalIntReturnType<Index>::DiagonalSiz
  *                  The former controls \ref TopicStorageOrders "storage order", and defaults to
  *                  column-major. The latter controls whether the matrix represents a selfadjoint
  *                  matrix in which case either Supers of Subs have to be null.
- *
- * \sa class TridiagonalMatrix
  */
 
 template <typename Scalar_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>
@@ -634,36 +632,6 @@ class BandMatrixWrapper
   internal::variable_if_dynamic<Index, Rows_> m_rows;
   internal::variable_if_dynamic<Index, Supers_> m_supers;
   internal::variable_if_dynamic<Index, Subs_> m_subs;
-};
-
-/**
- * \class TridiagonalMatrix
- * \ingroup Core_Module
- *
- * \brief Represents a tridiagonal matrix with a compact banded storage
- *
- * \tparam Scalar Numeric type, i.e. float, double, int
- * \tparam Size Number of rows and cols, or \b Dynamic
- * \tparam Options Can be 0 or \b SelfAdjoint
- *
- * \sa class BandMatrix
- */
-template <typename Scalar, int Size, int Options>
-class TridiagonalMatrix : public BandMatrix<Scalar, Size, Size, Options & SelfAdjoint ? 0 : 1, 1, Options | RowMajor> {
-  using Base = BandMatrix<Scalar, Size, Size, Options & SelfAdjoint ? 0 : 1, 1, Options | RowMajor>;
-  using StorageIndex = typename Base::StorageIndex;
-
- public:
-  explicit TridiagonalMatrix(Index size = Size) : Base(size, size, Options & SelfAdjoint ? 0 : 1, 1) {}
-
-  inline typename Base::template DiagonalIntReturnType<1>::Type super() { return Base::template diagonal<1>(); }
-  inline const typename Base::template DiagonalIntReturnType<1>::ConstType super() const {
-    return Base::template diagonal<1>();
-  }
-  inline typename Base::template DiagonalIntReturnType<-1>::Type sub() { return Base::template diagonal<-1>(); }
-  inline const typename Base::template DiagonalIntReturnType<-1>::ConstType sub() const {
-    return Base::template diagonal<-1>();
-  }
 };
 
 template <typename Scalar_, int Rows_, int Cols_, int Supers_, int Subs_, int Options_>

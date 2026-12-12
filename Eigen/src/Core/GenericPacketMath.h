@@ -1064,7 +1064,7 @@ EIGEN_DEVICE_FUNC inline Packet ploadquad(const typename unpacket_traits<Packet>
  * a2 = pload1(a+2);
  * a3 = pload1(a+3);
  * \endcode
- * \sa pset1, pload1, ploaddup, pbroadcast2
+ * \sa pset1, pload1, ploaddup
  */
 template <typename Packet>
 EIGEN_DEVICE_FUNC inline void pbroadcast4(const typename unpacket_traits<Packet>::type* a, Packet& a0, Packet& a1,
@@ -1073,19 +1073,6 @@ EIGEN_DEVICE_FUNC inline void pbroadcast4(const typename unpacket_traits<Packet>
   a1 = pload1<Packet>(a + 1);
   a2 = pload1<Packet>(a + 2);
   a3 = pload1<Packet>(a + 3);
-}
-
-/** \internal equivalent to
- * \code
- * a0 = pload1(a+0);
- * a1 = pload1(a+1);
- * \endcode
- * \sa pset1, pload1, ploaddup, pbroadcast4
- */
-template <typename Packet>
-EIGEN_DEVICE_FUNC inline void pbroadcast2(const typename unpacket_traits<Packet>::type* a, Packet& a0, Packet& a1) {
-  a0 = pload1<Packet>(a + 0);
-  a1 = pload1<Packet>(a + 1);
 }
 
 /** \internal \brief Returns a packet with coefficients (a,a+1,...,a+packet_size-1). */
@@ -2070,37 +2057,6 @@ EIGEN_DEVICE_FUNC inline void pstoretSegment(Scalar* to, const Packet& from, Ind
     pstoreuSegment<Scalar, Packet>(to, from, begin, count);
   }
 }
-
-#ifndef EIGEN_NO_IO
-
-template <typename Packet>
-class StreamablePacket {
- public:
-  using Scalar = typename unpacket_traits<Packet>::type;
-  StreamablePacket(const Packet& packet) { pstoreu(v_, packet); }
-
-  friend std::ostream& operator<<(std::ostream& os, const StreamablePacket& packet) {
-    os << "{" << packet.v_[0];
-    for (int i = 1; i < unpacket_traits<Packet>::size; ++i) {
-      os << "," << packet.v_[i];
-    }
-    os << "}";
-    return os;
-  }
-
- private:
-  Scalar v_[unpacket_traits<Packet>::size];
-};
-
-/**
- * \internal \returns an intermediary that can be used to ostream packets, e.g. for debugging.
- */
-template <typename Packet>
-StreamablePacket<Packet> postream(const Packet& packet) {
-  return StreamablePacket<Packet>(packet);
-}
-
-#endif  // EIGEN_NO_IO
 
 }  // end namespace internal
 

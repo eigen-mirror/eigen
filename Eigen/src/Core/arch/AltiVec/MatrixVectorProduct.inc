@@ -29,11 +29,6 @@
 // improved)
 
 // #define EIGEN_POWER_USE_GEMV_PREFETCH
-#ifdef EIGEN_POWER_USE_GEMV_PREFETCH
-#define EIGEN_POWER_GEMV_PREFETCH(p) prefetch(p)
-#else
-#define EIGEN_POWER_GEMV_PREFETCH(p)
-#endif
 
 #ifdef __has_builtin
 #if !__has_builtin(__builtin_vsx_assemble_pair)
@@ -993,10 +988,6 @@ const Packet16uc p16uc_COMPLEX32_CONJ_XOR2 = {0x80, 0x00, 0x00, 0x00, 0x00, 0x00
                                               0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 const Packet16uc p16uc_COMPLEX64_CONJ_XOR2 = {0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                               0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-const Packet16uc p16uc_COMPLEX32_NEGATE = {0x80, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00,
-                                           0x80, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00};
-const Packet16uc p16uc_COMPLEX64_NEGATE = {0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                           0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 #else
 const Packet16uc p16uc_COMPLEX32_CONJ_XOR = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80,
                                              0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80};
@@ -1006,10 +997,6 @@ const Packet16uc p16uc_COMPLEX32_CONJ_XOR2 = {0x00, 0x00, 0x00, 0x80, 0x00, 0x00
                                               0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00};
 const Packet16uc p16uc_COMPLEX64_CONJ_XOR2 = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80,
                                               0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-const Packet16uc p16uc_COMPLEX32_NEGATE = {0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x80,
-                                           0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x80};
-const Packet16uc p16uc_COMPLEX64_NEGATE = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80,
-                                           0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80};
 #endif
 
 #ifdef _BIG_ENDIAN
@@ -1075,40 +1062,6 @@ EIGEN_ALWAYS_INLINE Packet1cd pcplxconjflip(const Packet1cd& a) {
   return Packet1cd(Packet2d(vec_permxor(Packet16uc(a.v), p16uc_COMPLEX64_CONJ_XOR2, p16uc_COMPLEX64_XORFLIP)));
 #else
   return pconj2(pcplxflip(a));
-#endif
-}
-
-/** \internal packet negate */
-EIGEN_ALWAYS_INLINE Packet2cf pnegate2(const Packet2cf& a) {
-#ifdef EIGEN_VECTORIZE_POWER8_VECTOR
-  return Packet2cf(vec_neg(a.v));
-#else
-  return Packet2cf(pxor(a.v, reinterpret_cast<Packet4f>(p16uc_COMPLEX32_NEGATE)));
-#endif
-}
-
-EIGEN_ALWAYS_INLINE Packet1cd pnegate2(const Packet1cd& a) {
-#ifdef EIGEN_VECTORIZE_POWER8_VECTOR
-  return Packet1cd(vec_neg(a.v));
-#else
-  return Packet1cd(pxor(a.v, reinterpret_cast<Packet2d>(p16uc_COMPLEX64_NEGATE)));
-#endif
-}
-
-/** \internal flip the real & imaginary results and negate */
-EIGEN_ALWAYS_INLINE Packet2cf pcplxflipnegate(const Packet2cf& a) {
-#ifdef PERMXOR_GOOD
-  return Packet2cf(Packet4f(vec_permxor(Packet16uc(a.v), p16uc_COMPLEX32_NEGATE, p16uc_COMPLEX32_XORFLIP)));
-#else
-  return pcplxflip(pnegate2(a));
-#endif
-}
-
-EIGEN_ALWAYS_INLINE Packet1cd pcplxflipnegate(const Packet1cd& a) {
-#ifdef PERMXOR_GOOD
-  return Packet1cd(Packet2d(vec_permxor(Packet16uc(a.v), p16uc_COMPLEX64_NEGATE, p16uc_COMPLEX64_XORFLIP)));
-#else
-  return pcplxflip(pnegate2(a));
 #endif
 }
 
@@ -1446,19 +1399,6 @@ EIGEN_ALWAYS_INLINE RealPacket pmadd_complex_real(const RealPacket& a, const Rea
   } else {
     return vec_madd(a, b, c);
   }
-}
-
-template <typename LhsPacket, typename RhsScalar, typename RhsPacket, typename PResPacket, bool ConjugateLhs,
-          bool ConjugateRhs, int StorageOrder>
-EIGEN_ALWAYS_INLINE void gemv_mult_generic(const LhsPacket& a0, RhsScalar* b, PResPacket& c0) {
-  conj_helper<LhsPacket, RhsPacket, ConjugateLhs, ConjugateRhs> pcj;
-  RhsPacket b0;
-  EIGEN_IF_CONSTEXPR (StorageOrder == ColMajor) {
-    b0 = pset1<RhsPacket>(*b);
-  } else {
-    b0 = ploadu<RhsPacket>(b);
-  }
-  c0 = pcj.pmadd(a0, b0, c0);
 }
 
 /** \internal core multiply operation for vectors - complex times complex */

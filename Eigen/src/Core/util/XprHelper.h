@@ -857,18 +857,6 @@ struct is_lvalue : bool_constant<(!bool(std::is_const<ExpressionType>::value)) &
                                  bool((traits<ExpressionType>::Flags & LvalueBit))> {};
 
 template <typename T>
-struct is_diagonal : std::false_type {};
-
-template <typename T>
-struct is_diagonal<DiagonalBase<T>> : std::true_type {};
-
-template <typename T>
-struct is_diagonal<DiagonalWrapper<T>> : std::true_type {};
-
-template <typename T, int S>
-struct is_diagonal<DiagonalMatrix<T, S>> : std::true_type {};
-
-template <typename T>
 struct is_identity : std::false_type {};
 
 template <typename T>
@@ -948,15 +936,6 @@ std::string demangle_flags(int f) {
   return res;
 }
 #endif
-
-template <typename XprType>
-struct is_block_xpr : std::false_type {};
-
-template <typename XprType, int BlockRows, int BlockCols, bool InnerPanel>
-struct is_block_xpr<Block<XprType, BlockRows, BlockCols, InnerPanel>> : std::true_type {};
-
-template <typename XprType, int BlockRows, int BlockCols, bool InnerPanel>
-struct is_block_xpr<const Block<XprType, BlockRows, BlockCols, InnerPanel>> : std::true_type {};
 
 // Helper utility for constructing non-recursive block expressions.
 template <typename XprType>
