@@ -606,20 +606,6 @@ struct has_exponent_bit_ops : false_type {};
 template <typename Packet>
 struct has_exponent_bit_ops<Packet, void_t<typename unpacket_traits<Packet>::integer_packet>> : true_type {};
 
-template <typename Packet, bool IsComplex = NumTraits<typename unpacket_traits<Packet>::type>::IsComplex,
-          bool IsScalar = is_scalar<Packet>::value>
-struct real_view {
-  using type = Packet;
-};
-template <typename Packet>
-struct real_view<Packet, true, false> {
-  using type = typename unpacket_traits<Packet>::as_real;
-};
-template <typename Scalar>
-struct real_view<Scalar, true, true> {
-  using type = typename NumTraits<Scalar>::Real;
-};
-
 template <typename Packet>
 struct use_double_word : bool_constant<is_double_word_base<typename unpacket_traits<Packet>::type>::value &&
                                        has_exponent_bit_ops<typename real_view<Packet>::type>::value> {};

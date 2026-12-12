@@ -163,6 +163,23 @@ struct is_scalar : std::is_same<Packet, typename unpacket_traits<Packet>::type> 
 template <typename Packet>
 struct has_native_packet_scalar_product : std::false_type {};
 
+/** \internal The real counterpart of a packet or scalar: unpacket_traits<Packet>::as_real for a complex packet, the
+ * real type of a complex scalar, and the type itself otherwise.
+ */
+template <typename Packet, bool IsComplex = NumTraits<typename unpacket_traits<Packet>::type>::IsComplex,
+          bool IsScalar = is_scalar<Packet>::value>
+struct real_view {
+  using type = Packet;
+};
+template <typename Packet>
+struct real_view<Packet, true, false> {
+  using type = typename unpacket_traits<Packet>::as_real;
+};
+template <typename Scalar>
+struct real_view<Scalar, true, true> {
+  using type = typename NumTraits<Scalar>::Real;
+};
+
 // automatically and succinctly define combinations of pcast<SrcPacket,TgtPacket> when
 // 1) the packets are the same type, or
 // 2) the packets differ only in sign.

@@ -29,37 +29,6 @@ EIGEN_STRONG_INLINE std::complex<T> trsv_multiply(const std::complex<T>& a, cons
   return complex_multiply(a, b);
 }
 
-// Divides by a diagonal coefficient a with a safe reciprocal (see has_safe_reciprocal): x / a = x (1 / a). Rounded
-// twice, x (1 / a) can overflow where x / a rounds to max, as TRSM's reciprocals always could.
-template <typename Scalar>
-struct trsv_inverse {
-  Scalar inverse = Scalar(0);
-  EIGEN_STRONG_INLINE void set(const Scalar& a) { inverse = Scalar(1) / a; }
-  EIGEN_STRONG_INLINE Scalar divide(const Scalar& x) const { return x * inverse; }
-};
-
-// x / a = (x conj(b) / 2) (2 s) with b = a / norm1(a) and s = 1 / (|b|^2 norm1(a)) <= (1 + sqrt(2)) / (2 min), both
-// formed from 1 / (2 norm1(a)). As norm1(b) = 1, each component of x conj(b) / 2 is at most max(|Re x|, |Im x|) / 2:
-// the quotient overflows only if x / a does, unlike x (1 / a). Underflow in x conj(b) / 2 adds at most denorm_min to
-// each component, which 2 s magnifies to at most (1 + sqrt(2)) epsilon: the quotient of a subnormal x can lose all its
-// digits. Only the smaller component of b can underflow, at no cost in normwise accuracy.
-template <typename T>
-struct trsv_inverse<std::complex<T>> {
-  std::complex<T> direction = std::complex<T>(0);
-  T scale = T(0);
-  EIGEN_STRONG_INLINE void set(const std::complex<T>& a) {
-    const T halfInverseNorm = T(0.5) / numext::norm1(a);
-    const T re = numext::real(a) * halfInverseNorm;
-    const T im = numext::imag(a) * halfInverseNorm;
-    direction = std::complex<T>(re, -im);
-    scale = halfInverseNorm / (re * re + im * im);
-  }
-  EIGEN_STRONG_INLINE std::complex<T> divide(const std::complex<T>& x) const {
-    const std::complex<T> rotated = complex_multiply(x, direction);
-    return std::complex<T>(numext::real(rotated) * scale, numext::imag(rotated) * scale);
-  }
-};
-
 // Solves the Width x Width diagonal block of tri at (start, start) for x, unrolled: column k = 0, .., Width - 1
 // (Lower) or Width - 1, .., 0 (Upper) divides x[k] by tri(k, k) through inv[k], then subtracts x[k] times the rest of
 // the column from x.
@@ -85,7 +54,7 @@ struct trsv_panel_solve {
   };
 
   template <typename Tri, typename Index, typename Scalar>
-  static EIGEN_ALWAYS_INLINE void run(const Tri& tri, Index start, Scalar* x, const trsv_inverse<Scalar>* inv) {
+  static EIGEN_ALWAYS_INLINE void run(const Tri& tri, Index start, Scalar* x, const diagonal_divider<Scalar>* inv) {
     if (!is_identically_zero(x[kColumn])) {
       EIGEN_IF_CONSTEXPR (!(Mode & UnitDiag)) x[kColumn] = inv[kColumn].divide(x[kColumn]);
       update<kBegin, kEnd>::run(tri, start, x[kColumn], x);
@@ -97,7 +66,7 @@ struct trsv_panel_solve {
 template <int Mode, int Width>
 struct trsv_panel_solve<Mode, Width, Width> {
   template <typename Tri, typename Index, typename Scalar>
-  static EIGEN_ALWAYS_INLINE void run(const Tri&, Index, Scalar*, const trsv_inverse<Scalar>*) {}
+  static EIGEN_ALWAYS_INLINE void run(const Tri&, Index, Scalar*, const diagonal_divider<Scalar>*) {}
 };
 
 // Classifies bits where it can: fast-math may assume that arithmetic results are finite.
@@ -128,8 +97,8 @@ EIGEN_ALWAYS_INLINE bool trsv_is_finite(const std::complex<T>& x) {
 // row-major panel overflows: then it returns false, leaving rhs untouched, and the caller solves the panel.
 template <int Mode, int Width, bool SafeDiagonal, typename Tri, typename Index, typename Scalar>
 EIGEN_ALWAYS_INLINE bool trsv_solve_panel_in_registers(const Tri& tri, Index start, Scalar* rhs) {
-  // trsv_inverse initializes its members: under UnitDiag inv is never read, but GCC at -O0 warns that it may be.
-  trsv_inverse<Scalar> inv[Width];
+  // diagonal_divider initializes its members: under UnitDiag inv is never read, but GCC at -O0 warns that it may be.
+  diagonal_divider<Scalar> inv[Width];
   EIGEN_IF_CONSTEXPR (!(Mode & UnitDiag)) {
     EIGEN_IF_CONSTEXPR (!SafeDiagonal) {
       bool safe = true;
@@ -187,7 +156,7 @@ EIGEN_ALWAYS_INLINE bool trsv_try_panel_in_registers(Index, const Tri&, Index, S
 
 // Built-in real scalars with IEEE 754 limits, and std::complex of them, are solved in registers when the triangle has
 // the same scalar type. Other scalars keep the loops below: for them has_safe_reciprocal accepts every coefficient,
-// trsv_inverse lacks the scaled complex division, or x[k] t(j, k), which the panels form, need not be t(j, k) x[k].
+// diagonal_divider lacks the scaled complex division, or x[k] t(j, k), which the panels form, need not be t(j, k) x[k].
 template <typename Scalar, typename TriScalar, typename Real = typename NumTraits<Scalar>::Real>
 struct trsv_solves_in_registers
     : bool_constant<std::is_floating_point<Real>::value && numeric_limits_is_iec559<Real>::value &&
