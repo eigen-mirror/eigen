@@ -252,8 +252,8 @@ void BlockedInPlaceTranspose(MatrixType& m) {
   const Index PacketSize = internal::packet_traits<Scalar>::size;
   EIGEN_INTERNAL_ASSERT_SQUARE(m);
   Index row_start = 0;
-  for (; row_start + PacketSize <= m.rows(); row_start += PacketSize) {
-    for (Index col_start = row_start; col_start + PacketSize <= m.cols(); col_start += PacketSize) {
+  for (; row_start <= m.rows() - PacketSize; row_start += PacketSize) {
+    for (Index col_start = row_start; col_start <= m.cols() - PacketSize; col_start += PacketSize) {
       PacketBlock<Packet> A;
       if (row_start == col_start) {
         for (Index i = 0; i < PacketSize; ++i)
