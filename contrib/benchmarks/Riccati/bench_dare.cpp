@@ -66,12 +66,14 @@ double normalizedResidual(const DareProblem<Scalar>& p, const typename DareProbl
   return double(res.norm() / (RealScalar(p.A.rows()) * NumTraits<RealScalar>::epsilon() * scale));
 }
 
-// state.range(0) = m, n = max(1, m / 4); Generalized selects the (E, S) form.
-template <typename Scalar, bool Generalized>
+// state.range(0) = m, n = max(1, m / 4); Generalized selects the (E, S) form. LargeCost scales Q by 1e4, which makes X
+// large, so that the pencil is solved a second time with the state scaling matched to X.
+template <typename Scalar, bool Generalized, bool LargeCost = false>
 static void BM_DiscreteAlgebraicRiccatiSolver(benchmark::State& state) {
   const Index m = state.range(0);
   const Index n = numext::maxi(Index(1), m / 4);
-  const DareProblem<Scalar> p = makeProblem<Scalar>(m, n, Generalized);
+  DareProblem<Scalar> p = makeProblem<Scalar>(m, n, Generalized);
+  if (LargeCost) p.Q *= Scalar(1e4);
   DiscreteAlgebraicRiccatiSolver<typename DareProblem<Scalar>::MatrixType> dare;
   const auto solve = [&] {
     if (Generalized)
@@ -99,3 +101,4 @@ BENCHMARK_TEMPLATE(BM_DiscreteAlgebraicRiccatiSolver, double, false)->RangeMulti
 BENCHMARK_TEMPLATE(BM_DiscreteAlgebraicRiccatiSolver, double, true)->RangeMultiplier(4)->Range(4, 64);
 BENCHMARK_TEMPLATE(BM_DiscreteAlgebraicRiccatiSolver, float, false)->RangeMultiplier(4)->Range(4, 64);
 BENCHMARK_TEMPLATE(BM_DiscreteAlgebraicRiccatiSolver, std::complex<double>, false)->RangeMultiplier(4)->Range(4, 64);
+BENCHMARK_TEMPLATE(BM_DiscreteAlgebraicRiccatiSolver, double, false, true)->RangeMultiplier(2)->Range(4, 256);
