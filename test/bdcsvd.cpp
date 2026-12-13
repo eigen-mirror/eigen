@@ -240,7 +240,7 @@ void bdcsvd_switch_size() {
 }
 #endif
 
-#if defined(EIGEN_TEST_PART_90) || defined(EIGEN_TEST_PART_91) || defined(EIGEN_TEST_PART_92) || \
+#if defined(EIGEN_TEST_PART_58) || defined(EIGEN_TEST_PART_65) || defined(EIGEN_TEST_PART_81) || \
     defined(EIGEN_TEST_PART_ALL)
 // An input below the switch size goes to JacobiSVD, which computes a full unitary of the longer dimension in the
 // storage of the BDCSVD object. The input of the second compute() is an expression of that unitary.
@@ -300,8 +300,8 @@ void bdcsvd_small_input_full_unitary(Index rows, Index cols) {
 }
 #endif
 
-#if defined(EIGEN_TEST_PART_86) || defined(EIGEN_TEST_PART_87) || defined(EIGEN_TEST_PART_88) || \
-    defined(EIGEN_TEST_PART_89) || defined(EIGEN_TEST_PART_ALL)
+#if defined(EIGEN_TEST_PART_57) || defined(EIGEN_TEST_PART_59) || defined(EIGEN_TEST_PART_65) || \
+    defined(EIGEN_TEST_PART_81) || defined(EIGEN_TEST_PART_ALL)
 // With the default switch sizes an input of smaller dimension n goes to JacobiSVD directly (n < 9, n < 5 for a
 // complex scalar and n < 4 for std::complex<double>, or n < 13 for float with wide packets and n < 11 without U and
 // V), to JacobiSVD once it is bidiagonal (n < 9), or through at least one division. Each of them must decompose the
@@ -1171,14 +1171,14 @@ EIGEN_DECLARE_TEST(bdcsvd) {
   CALL_SUBTEST_60((bdcsvd_flushed_subnormal_bidiagonal<double>(16, 8)));
   CALL_SUBTEST_60((bdcsvd_flushed_subnormal_bidiagonal<double>(6, 8)));
   CALL_SUBTEST_65((bdcsvd_switch_size<>()));
-  CALL_SUBTEST_86((bdcsvd_default_switch_sizes<float>()));
-  CALL_SUBTEST_87((bdcsvd_default_switch_sizes<double>()));
-  CALL_SUBTEST_88((bdcsvd_default_switch_sizes<std::complex<float>>()));
-  CALL_SUBTEST_89((bdcsvd_default_switch_sizes<std::complex<double>>()));
-  CALL_SUBTEST_86((bdcsvd_rank_at_default_switch_sizes<float>()));
-  CALL_SUBTEST_87((bdcsvd_rank_at_default_switch_sizes<double>()));
-  CALL_SUBTEST_88((bdcsvd_rank_at_default_switch_sizes<std::complex<float>>()));
-  CALL_SUBTEST_89((bdcsvd_rank_at_default_switch_sizes<std::complex<double>>()));
+  CALL_SUBTEST_57((bdcsvd_default_switch_sizes<float>()));
+  CALL_SUBTEST_65((bdcsvd_default_switch_sizes<double>()));
+  CALL_SUBTEST_81((bdcsvd_default_switch_sizes<std::complex<float>>()));
+  CALL_SUBTEST_59((bdcsvd_default_switch_sizes<std::complex<double>>()));
+  CALL_SUBTEST_57((bdcsvd_rank_at_default_switch_sizes<float>()));
+  CALL_SUBTEST_65((bdcsvd_rank_at_default_switch_sizes<double>()));
+  CALL_SUBTEST_81((bdcsvd_rank_at_default_switch_sizes<std::complex<float>>()));
+  CALL_SUBTEST_59((bdcsvd_rank_at_default_switch_sizes<std::complex<double>>()));
   CALL_SUBTEST_83(bdcsvd_nonzero_count_after_unscaling<float>());
   CALL_SUBTEST_83(bdcsvd_nonzero_count_after_unscaling<double>());
   CALL_SUBTEST_84(bdcsvd_invalid_input_resets<float>());
@@ -1193,13 +1193,13 @@ EIGEN_DECLARE_TEST(bdcsvd) {
   CALL_SUBTEST_65((svd_allocation_failure<MatrixXd, ComputeFullU>(20, 20, 20, 40)));
   // 30 x 4 -> 40 x 4 fails where SVDBase::allocate() resizes the U that the next compute() lends to JacobiSVD.
   CALL_SUBTEST_65((svd_allocation_failure<MatrixXd, ComputeFullU>(30, 4, 40, 4)));
-  CALL_SUBTEST_90((bdcsvd_small_input_full_unitary<MatrixXd, ComputeFullU | ComputeThinV>(40, 4)));
-  CALL_SUBTEST_90((bdcsvd_small_input_full_unitary<MatrixXd, ComputeThinU | ComputeFullV>(4, 40)));
-  CALL_SUBTEST_91((bdcsvd_small_input_full_unitary<MatrixXcf, ComputeFullU | ComputeFullV>(40, 4)));
-  CALL_SUBTEST_91((bdcsvd_small_input_full_unitary<MatrixXcf, ComputeFullU | ComputeFullV>(4, 40)));
+  CALL_SUBTEST_65((bdcsvd_small_input_full_unitary<MatrixXd, ComputeFullU | ComputeThinV>(40, 4)));
+  CALL_SUBTEST_65((bdcsvd_small_input_full_unitary<MatrixXd, ComputeThinU | ComputeFullV>(4, 40)));
+  CALL_SUBTEST_81((bdcsvd_small_input_full_unitary<MatrixXcf, ComputeFullU | ComputeFullV>(40, 4)));
+  CALL_SUBTEST_81((bdcsvd_small_input_full_unitary<MatrixXcf, ComputeFullU | ComputeFullV>(4, 40)));
   // A fixed number of rows below 3, which has its own allocate(), and a row-major U, which is not lent.
-  CALL_SUBTEST_92((bdcsvd_small_input_full_unitary<Matrix<double, 2, Dynamic>, ComputeThinU | ComputeFullV>(2, 40)));
-  CALL_SUBTEST_92((
+  CALL_SUBTEST_65((bdcsvd_small_input_full_unitary<Matrix<double, 2, Dynamic>, ComputeThinU | ComputeFullV>(2, 40)));
+  CALL_SUBTEST_58((
       bdcsvd_small_input_full_unitary<Matrix<double, Dynamic, Dynamic, RowMajor>, ComputeFullU | ComputeThinV>(40, 4)));
   CALL_SUBTEST_65((bdcsvd_allocation_size_overflow<>()));
   CALL_SUBTEST_65((bdcsvd_output_size_overflow<>()));
