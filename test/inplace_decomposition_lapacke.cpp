@@ -7,6 +7,7 @@
 #include <Eigen/Eigenvalues>
 #include <Eigen/LU>
 #include <Eigen/QR>
+#include <cstdlib>
 
 // A system <lapacke.h> included after Eigen must still declare the full LAPACKE API. Eigen's bundled subset header
 // must neither claim the system header's include guards nor conflict with its declarations. The guard check needs no
@@ -77,9 +78,15 @@ extern "C" lapack_int LAPACKE_dgeqp3(int, lapack_int, lapack_int, double*, lapac
   return -4;
 }
 
-// QR probes report success, as LAPACK does for a matrix without columns. The geqrf binding takes the address of every
-// scalar type's routine, so an unoptimized build needs all of them. TYPE forms declarations, not expressions.
+// The bindings take the address of every scalar type's routine, so unoptimized builds need all of them.
+// Only the double-precision potrf and getrf probes above should be called.
 // NOLINTBEGIN(bugprone-macro-parentheses)
+#define EIGEN_UNUSED_FACTORIZATION_PROBES(PREFIX, TYPE)                                                        \
+  extern "C" lapack_int LAPACKE_##PREFIX##potrf(int, char, lapack_int, TYPE*, lapack_int) { std::abort(); }    \
+  extern "C" lapack_int LAPACKE_##PREFIX##getrf(int, lapack_int, lapack_int, TYPE*, lapack_int, lapack_int*) { \
+    std::abort();                                                                                              \
+  }
+// QR probes report success, as LAPACK does for a matrix without columns.
 #define EIGEN_QR_PROBES(PREFIX, TYPE)                                                                    \
   extern "C" lapack_int LAPACKE_##PREFIX##geqrf(int, lapack_int, lapack_int, TYPE*, lapack_int, TYPE*) { \
     ++qr_calls;                                                                                          \
@@ -91,6 +98,10 @@ extern "C" lapack_int LAPACKE_dgeqp3(int, lapack_int, lapack_int, double*, lapac
     return 0;                                                                                                         \
   }
 // NOLINTEND(bugprone-macro-parentheses)
+EIGEN_UNUSED_FACTORIZATION_PROBES(s, float)
+EIGEN_UNUSED_FACTORIZATION_PROBES(c, lapack_complex_float)
+EIGEN_UNUSED_FACTORIZATION_PROBES(z, lapack_complex_double)
+#undef EIGEN_UNUSED_FACTORIZATION_PROBES
 EIGEN_QR_PROBES(s, float)
 EIGEN_QR_PROBES(d, double)
 EIGEN_QR_PROBES(c, lapack_complex_float)
