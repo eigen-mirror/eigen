@@ -626,7 +626,12 @@ test:linux:sme512:gcc-14:full:contrib:
     # Per-test wall time under single-core TCG swings widely across SaaS hosts;
     # double ctest's default 1500s, as the SME jobs do.
     EIGEN_CI_CTEST_ARGS: --timeout 3000
-    EIGEN_REPEAT: "2"
+    # One repeat, not the two of the other emulated jobs: SVE's predicated ops
+    # are slow under TCG, and at EIGEN_REPEAT=2 the dense product, SVD and
+    # eigensolver parts routinely took 1500-2600 s each at 256 and 512 bits,
+    # with some on a slow host overrunning the 3000 s timeout. These jobs
+    # cover the SVE backend's codegen; seed diversity comes from the native jobs.
+    EIGEN_REPEAT: "1"
     # Threaded tests are meaningless under single-threaded TCG, and FFT overruns
     # even the raised timeout at EIGEN_REPEAT=2 -- it is kissfft-based scalar and
     # complex code with no SVE-specific path, and every native job covers it.
