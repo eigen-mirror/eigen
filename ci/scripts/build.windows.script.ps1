@@ -38,7 +38,7 @@ if (${EIGEN_CI_BUILD_TARGET_FILE}) {
 
 # Sweep MSVC intermediate files (_CL_*) that killed jobs left in the shared
 # %TEMP%, which jobs predating the redirect below still use.  The cutoff
-# exceeds the 10 h job timeout, so a running job's files are never touched.
+# exceeds every job timeout, so a running job's files are never touched.
 $stale_cl = @(Get-ChildItem -Path $env:TEMP -Filter "_CL_*" -ErrorAction SilentlyContinue |
               Where-Object { $_.LastWriteTime -lt (Get-Date).AddHours(-12) })
 if ($stale_cl.Count -gt 0) {
@@ -295,13 +295,40 @@ try {
     $target = @("--target") + @(${EIGEN_CI_BUILD_TARGET} -split '\s+' | Where-Object { $_ })
   }
 
+  # ninja defaults to NPROC + 2 jobs, and cl.exe needs several GiB for a large
+  # test.  On the runners with 4 GiB per logical CPU that default ends in C1060
+  # "compiler is out of heap space", so start at one job per 6 GiB of physical
+  # memory when that is fewer.  EIGEN_CI_BUILD_JOBS overrides the cap, as in
+  # build.linux.script.sh.  A runner that sets CMAKE_BUILD_PARALLEL_LEVEL keeps
+  # its own limit; the cap budgets the whole host, so a host that runs builds
+  # concurrently must set it.
+  $jobs = [Environment]::ProcessorCount + 2
+  $jobs_from = "ninja default"
+  if ($env:EIGEN_CI_BUILD_JOBS) {
+    $jobs = [int]$env:EIGEN_CI_BUILD_JOBS
+    $jobs_from = "EIGEN_CI_BUILD_JOBS"
+  } elseif ($env:CMAKE_BUILD_PARALLEL_LEVEL) {
+    $jobs = [int]$env:CMAKE_BUILD_PARALLEL_LEVEL
+    $jobs_from = "CMAKE_BUILD_PARALLEL_LEVEL"
+  } else {
+    $mem_kb = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).TotalVisibleMemorySize
+    if ($mem_kb) {
+      $gib_per_job = 6
+      $by_memory = [math]::Max(1, [math]::Floor($mem_kb / ($gib_per_job * 1MB)))
+      if ($by_memory -lt $jobs) {
+        $jobs = $by_memory
+        $jobs_from = "$gib_per_job GiB per job"
+      }
+    }
+  }
+  Write-Host "Build parallelism: -j$jobs ($jobs_from)"
+
   $show_stats = $true
   # cl.exe runs out of memory (C1060 and friends) when too many large tests
   # compile at once. -k0 builds everything else; each retry rebuilds only what
   # is left, with half the jobs, and only while memory is what failed.
   # Same pattern as build.linux.script.sh.
   $memory_failure_pattern = 'Killed|signal 9|[Oo]ut of memory|[Mm]emory exhausted|[Mm]emory allocation failure|[Cc]annot allocate memory|out of heap space|paging file is too small|C1002|C1060|C1076|C3859|LNK1102'
-  $jobs = [Environment]::ProcessorCount + 2
   $build_log = New-TemporaryFile
   while ($jobs -gt 0) {
     # Write-Host, not the pipeline's output, which the runner holds back until the script ends.

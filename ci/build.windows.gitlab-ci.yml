@@ -32,9 +32,18 @@
     CACHE_COMPRESSION_LEVEL: "fastest"
     # ccache pool name; see the Linux build template.
     EIGEN_CI_CCACHE_POOL: $CI_JOB_NAME_SLUG
+    # Stop the script before the job timeout below.  A job that reaches the job
+    # timeout skips after_script and the cache push, so a cold build that ran
+    # long would leave its pool cold for the next attempt.
+    RUNNER_SCRIPT_TIMEOUT: 4h30m
   script:
      - ./ci/scripts/build.windows.script.ps1
   after_script: !reference [.windows:stop-sccache, script]
+  # A cold full build with no retry has taken 1.5 h.  The longest build that
+  # succeeded took 3.2 h, of which 2.2 h went to a -j1 retry after C1060
+  # errors.  Builds on these runners have also hung with no output; the
+  # project default would hold the runner for 10 h.
+  timeout: 5h
   tags:
     - eigen-runner
     - windows
