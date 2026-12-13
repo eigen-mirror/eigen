@@ -192,8 +192,10 @@ build:windows:x86-64:msvc-14.29:default:affected:
     CACHE_COMPRESSION_LEVEL: "fastest"
   script:
     - ./ci/scripts/build.windows-cross.script.sh
+  # The runner of .build:linux:cross.  The open-source cost factor is flat per
+  # minute, so the largest runner is also the cheapest.
   tags:
-    - saas-linux-medium-amd64
+    - saas-linux-2xlarge-amd64
   cache: !reference [.build:linux:cross, cache]
 
 build:windows:cross:x86-64:msvc-14.44:smoketest:
