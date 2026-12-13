@@ -135,11 +135,12 @@ static void BM_HouseholderQR_Solve(benchmark::State& state) {
 // --- Size configurations ---
 
 // clang-format off
-// Square sizes + tall-thin sizes.
+// Square sizes + tall-thin sizes + shapes whose last panel leaves a few columns over.
 #define QR_SIZES \
     ->Args({32, 32})->Args({64, 64})->Args({80, 80})->Args({128, 128})->Args({256, 256})->Args({512, 512}) \
     ->Args({1024, 1024}) \
-    ->Args({1000, 32})->Args({1000, 100})->Args({10000, 32})->Args({10000, 100})->Args({4000, 200})
+    ->Args({1000, 32})->Args({1000, 100})->Args({10000, 32})->Args({10000, 100})->Args({4000, 200}) \
+    ->Args({10000, 10})->Args({1800, 18})->Args({26000, 26})->Args({70, 70})->Args({100, 103})
 
 // Register: float
 BENCHMARK(BM_HouseholderQR<float>) QR_SIZES ->Name("HouseholderQR_float");
