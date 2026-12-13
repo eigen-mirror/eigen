@@ -243,16 +243,22 @@ void boolRedux(Index rows, Index cols) {
 template <typename VecType>
 void redux_vec_boundary_check(const VecType& v, const VecType& v_for_prod) {
   using Scalar = typename VecType::Scalar;
+  using RealScalar = typename NumTraits<Scalar>::Real;
   const Index n = v.size();
   Scalar ref_sum(0), ref_prod(1);
-  typename NumTraits<Scalar>::Real ref_min = numext::real(v(0)), ref_max = numext::real(v(0));
+  RealScalar sum_abs(0);
+  RealScalar ref_min = numext::real(v(0)), ref_max = numext::real(v(0));
   for (Index k = 0; k < n; ++k) {
     ref_sum += v(k);
+    sum_abs += numext::abs(v(k));
     ref_prod *= v_for_prod(k);
     ref_min = (std::min)(ref_min, numext::real(v(k)));
     ref_max = (std::max)(ref_max, numext::real(v(k)));
   }
-  VERIFY_IS_APPROX(v.sum(), ref_sum);
+  // The packet and reference sums cancel in different orders, and each lies within
+  // gamma_n * sum_abs of the exact sum, gamma_n = n eps / (1 - n eps).
+  const RealScalar rounding = RealScalar(2 * n) * NumTraits<RealScalar>::epsilon();
+  VERIFY(numext::abs(v.sum() - ref_sum) <= rounding / (1 - rounding) * sum_abs);
   VERIFY_IS_APPROX(v_for_prod.prod(), ref_prod);
   VERIFY_IS_APPROX(v.real().minCoeff(), ref_min);
   VERIFY_IS_APPROX(v.real().maxCoeff(), ref_max);
