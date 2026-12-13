@@ -31,7 +31,7 @@ export CCACHE_COMPILERCHECK="string:${compiler_id}"
 export SCCACHE_C_CUSTOM_CACHE_BUSTER="${compiler_id}"
 
 # The rest is the Linux build: the compiler cache, the affected-tests selection,
-# and the serial retry of targets that failed under parallel load.
+# and the retries with fewer jobs of targets that ran out of memory.
 # This job has no common.linux.before_script.sh, which would set NPROC.
 export NPROC=${NPROC:-$(nproc)}
 export EIGEN_CI_C_COMPILER=cl

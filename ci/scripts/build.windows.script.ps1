@@ -296,11 +296,23 @@ try {
   }
 
   $show_stats = $true
-  # Windows builds sometimes fail due heap errors. In that case, try
-  # building the rest, then try to build again with a single thread.
-  cmake --build . ${target} -- -k0 || cmake --build . ${target} -- -k0 -j1
-
-  $success = $LASTEXITCODE
+  # cl.exe runs out of memory (C1060 and friends) when too many large tests
+  # compile at once. -k0 builds everything else; each retry rebuilds only what
+  # is left, with half the jobs, and only while memory is what failed.
+  # Same pattern as build.linux.script.sh.
+  $memory_failure_pattern = 'Killed|signal 9|[Oo]ut of memory|[Mm]emory exhausted|[Mm]emory allocation failure|[Cc]annot allocate memory|out of heap space|paging file is too small|C1002|C1060|C1076|C3859|LNK1102'
+  $jobs = [Environment]::ProcessorCount + 2
+  $build_log = New-TemporaryFile
+  while ($jobs -gt 0) {
+    # Write-Host, not the pipeline's output, which the runner holds back until the script ends.
+    cmake --build . ${target} -- -k0 "-j$jobs" 2>&1 | Tee-Object -FilePath $build_log | Write-Host
+    $success = $LASTEXITCODE
+    if ($success -eq 0) { break }
+    if (-Not (Select-String -Path $build_log -Quiet -CaseSensitive -Pattern $memory_failure_pattern)) { break }
+    $jobs = [Math]::Floor($jobs / 2)
+    if ($jobs -gt 0) { Write-Host "The compiler ran out of memory; retrying with -j$jobs." }
+  }
+  Remove-Item $build_log -Force
 } finally {
   # Hit/miss summary and daemon teardown. Runs on early exits and failures too:
   # stopping the sccache server releases its Windows file lock on
