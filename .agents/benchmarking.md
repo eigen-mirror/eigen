@@ -142,16 +142,22 @@ sources must not reference. A grid that seems to need `Apply()` can be written b
 
 ## Running Measurements
 
+For two Google Benchmark binaries, prefer the [paired runner](#automating-paired-comparisons) for steps 3–5.
+For other harnesses, apply the same rule to the timings from each pair.
+
 1. Check `uptime` and stop or finish competing builds and compute-heavy work. Run only one benchmark process at a
    time; concurrent benchmarks invalidate both measurements.
 2. Keep the machine, CPU affinity, power/governor policy, thermal state, compiler, flags, ISA, and dependencies as
    constant as practical. Disclose anything that could not be controlled.
-3. Use multiple repetitions, for example `--benchmark_repetitions=10`. Retain the raw results. Compare medians plus a
-   dispersion measure such as MAD, IQR, or standard deviation; do not select the best run.
-4. For before/after binaries, alternate separate invocations (`A, B, A, B`) to expose thermal or background-load
-   drift. Use the same benchmark filter and arguments for each pair.
-5. Re-run suspicious or noisy cases. Treat changes smaller than the observed run-to-run variation as inconclusive,
-   not as wins or regressions.
+3. Use multiple repetitions. For CPU microbenchmarks, start the trial with ten repetitions of at least 10 ms each
+   (`--benchmark_repetitions=10 --benchmark_min_time=0.01s` in Google Benchmark). If timings vary widely within an
+   invocation, try longer repetitions before choosing m from the trial CV in [Paired Comparisons](#paired-comparisons).
+   Retain the raw results. Compare medians plus a dispersion measure such as MAD, IQR, or standard deviation.
+   Do not select the best run.
+4. Alternate which binary runs first in each pair (`A, B` then `B, A`) to expose thermal or background-load drift.
+   Use the same benchmark filter and arguments for each pair.
+5. Decide each before/after case by the rule in [Paired Comparisons](#paired-comparisons). Do not call a difference a
+   win or a regression unless that rule gives the verdict.
 
 When you cannot make the machine quiet enough to resolve the effect, use deterministic counters, which stay honest on a
 noisy machine: Callgrind instruction counts or allocation counts (e.g. `-Wl,--wrap=malloc`). Confirm that both
@@ -161,6 +167,94 @@ performance claim; an unqualified ratio from a loaded host is not.
 
 Never infer a general speedup from one convenient size or one warm run. State the tested domain. Include regressions
 as well as improvements. Keep numerical accuracy results separate from performance measurements.
+
+### Paired Comparisons
+
+Use this rule to decide whether a change made a benchmark case faster or slower. "Within noise" is not a verdict: a
+noisy enough measurement contains a speedup of 1 for any change. A case is one benchmark with one set of arguments on
+one machine. For a fixed amount of work, S = t(baseline) / t(candidate) is the candidate's throughput relative to
+the baseline. The margin δ is a fractional loss in throughput. At S = 1 − δ, runtime increases by δ/(1 − δ).
+For example, a 3.5% throughput loss corresponds to a 3.63% runtime increase. If the task allows a fractional
+runtime increase r, use δ = r/(1 + r).
+
+1. Fix δ, the number of pairs n, and the number of repetitions m before you measure. Take δ from the task or from the
+   merge request under review. When neither states a margin, use δ = 3.5%. Use n = 6. When the machine sometimes
+   produces a run that is much slower than the rest, use n = 9.
+2. Measure n pairs. A pair is one invocation of the baseline binary and one of the candidate binary, back to back.
+   Alternate which binary runs first.
+3. Measure the baseline again in every pair. Do not compare against stored times. A stored baseline saw another state
+   of the machine, and that difference is a bias that more candidate runs do not remove.
+4. Take the median of the repetitions as the time t of a run. Choose m such that cv/√m ≤ δ/7, where cv is the `_cv`
+   aggregate of a trial run: m ≥ (7 · cv/δ)². For δ = 3.5%, `--benchmark_repetitions=10` is enough for cv ≤ 1.5%.
+   More repetitions do not replace pairs, because they do not sample the variation between invocations.
+5. For each case, sort the pair speedups in ascending order, S(1) ≤ … ≤ S(n). Use [L, U] = [S(1), S(6)] for
+   n = 6 and [S(2), S(8)] for n = 9.
+6. Read the verdict of the case from the table below.
+7. If the first verdict is inconclusive, measure 24 fresh pairs once, alternating which binary runs first.
+   Use only those 24 speedups for the median and the interval [S(6), S(19)] after sorting.
+   If the verdict remains inconclusive, report it as inconclusive.
+
+| Interval | Verdict |
+|---|---|
+| L > 1 | Faster. Report the median of S with [L, U] |
+| 1 − δ ≤ L ≤ 1 ≤ U | No regression: none is visible, and one larger than δ is ruled out |
+| 1 − δ ≤ L and U < 1 | Small regression, below δ. Report it; the reviewer decides |
+| L < 1 − δ ≤ U | Inconclusive |
+| U < 1 − δ | Regression |
+
+[L, U] is a distribution-free confidence interval for the median θ of S. For independent pairs from the same
+continuous distribution, the coverage of each round is
+
+    P(S(k) ≤ θ ≤ S(n+1−k)) = 1 − 2 · P(Bin(n, ½) ≤ k − 1),
+
+which is 96.9% for (n, k) = (6, 1), 96.1% for (9, 2) and 99.34% for (24, 6). Five pairs reach only 93.8%.
+
+At θ = 1 − δ, the probability that L ≥ 1 − δ in the first round is p = 1/64 for six pairs or 10/512 for nine.
+Only an inconclusive first round triggers the retry, with probability 1 − 2p. Across both rounds the probability
+of ruling out a regression at the margin is p + (1 − 2p) · P(Bin(24, ½) ≤ 5). This is 1.88% or 2.27% respectively.
+The rule is designed to keep this probability at or below 2.5% per case, the one-sided error of a 95% interval.
+
+- Do not drop a pair because it looks like an outlier. A choice made after seeing the data lets real regressions pass.
+- Do not add pairs until the verdict changes. Stopping at the first good result also lets real regressions pass.
+- Do not use the U test of Google Benchmark's `compare.py` to show that nothing got slower. With few runs, a test of
+  "different or not" finds no difference even when there is one.
+- Do not decide from a mean over cases, such as a geometric mean of the speedups. It hides the cases that got slower.
+- For planning, consider an unchanged case with independent, normally distributed log S of mean zero.
+  At δ = 3.5%, the first round rules out a loss larger than δ about 96.8% of the time with six pairs and
+  sd(log S) = 1.4%, or 98.6% with nine pairs and sd(log S) = 1.75%. These estimates depend on the noise distribution.
+  When most cases are inconclusive, make the machine quieter or use n = 9. Raise m only when cv/√m exceeds δ/7.
+- When a benchmark has many cases, expect about one unchanged case in 50 to read "small regression" by chance.
+  Check each small regression once with the initial pair count. Report both verdicts separately, including any disagreement.
+- Before attributing a "faster" or "regression" verdict to the change, check
+  [Code Placement](#code-placement).
+- Report δ, n, m, and the number of cases with each verdict. For every case that is not "no regression", report L, the
+  median of S, and U.
+
+### Automating Paired Comparisons
+
+[`benchmarks/paired.py`](../benchmarks/paired.py) uses only the Python 3 standard library. Give each comparison
+a new output directory. Set CPU affinity on the runner where available so both binaries inherit it.
+
+```bash
+python3 benchmarks/paired.py run before/Core/bench_vecadd after/Core/bench_vecadd results --filter '^BM_VecAdd/'
+python3 benchmarks/paired.py report results
+```
+
+The defaults are `--pairs 6 --margin 0.035 --min-time 0.01`. Pass the throughput loss as a fraction and the minimum time
+in seconds per repetition. Use `--pairs 9` for occasional slow runs. The runner uses CPU time except for
+`/real_time` and `/manual_time` cases.
+
+The runner fixes m per case from the larger CV of the two ten-repetition pilots, with a minimum of ten.
+It excludes the pilots from the pairs. Cases with the same m run in batches so large filters fit the regex engine.
+To limit cost, pass `--max-repetitions 100`, for example. If any case needs more, the runner stops after the pilots.
+Try a longer `--min-time` or a quieter host before starting again.
+
+Keep the output directory. It contains the commands, settings, raw JSON, paired ratios and `report.md`.
+The `report` command regenerates the Markdown from the settings and raw JSON without running either binary.
+The verdict counts include the 24-pair decisions where applicable. The report shows small-regression checks separately.
+
+When you suspect measurement bias, pass the same executable twice as an A/A control. If the control shows a
+difference, investigate the measurement conditions before attributing a similar difference to the code.
 
 ### Code Placement
 

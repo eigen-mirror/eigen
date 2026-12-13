@@ -56,7 +56,8 @@ scripts() {
            ci/scripts/test_prune_runner_cache.py scripts/test_check_style.py \
            scripts/test_clang_tidy_hook.py scripts/test_tidy_compile_db.py \
            scripts/test_agent_hooks.py scripts/test_check_agent_guides.py \
-           scripts/test_gitlab_api_common.py debug/gdb/test_printers.py; do
+           scripts/test_gitlab_api_common.py debug/gdb/test_printers.py \
+           benchmarks/test_paired.py; do
     echo "== $t"
     python3 "$t" || rc=1
   done

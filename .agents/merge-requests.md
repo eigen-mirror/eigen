@@ -30,6 +30,9 @@ code spans. Do not dress a code-level statement up in LaTeX.
 
 Show headline before/after measurements in a clear table near the top of performance merge requests. Include the
 measured cases, units, and speedup or change; report regressions as clearly as improvements.
+Use the [paired comparison verdicts](benchmarking.md#paired-comparisons) for timing claims. When using the
+[paired runner](benchmarking.md#automating-paired-comparisons), summarize `report.md` in the headline table. Put the full
+case tables in the appendix with the build and host details.
 
 Put bulk evidence, and only bulk evidence, in a collapsible appendix: benchmark tables, validation matrices, ULP
 sweeps, exhaustive case enumerations. Keep the reasoning the reviewer needs in order to judge the change on the page.
