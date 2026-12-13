@@ -742,6 +742,210 @@ void cholesky_ldlt_nonfinite(Index n) {
   check_ldlt_nonfinite<MatrixType>(n, Scalar(std::numeric_limits<RealScalar>::infinity()));
 }
 
+template <typename MatrixType, int UpLo>
+void verify_ldlt_nonfinite_solve_uplo(const MatrixType& A, bool expect_zero_rhs_nan) {
+  using Scalar = typename MatrixType::Scalar;
+  using RhsVector = Matrix<Scalar, MatrixType::RowsAtCompileTime, 1>;
+  using RhsMatrix = Matrix<Scalar, MatrixType::RowsAtCompileTime, Dynamic>;
+  const Index n = A.rows();
+
+  LDLT<MatrixType, UpLo> ldlt(A);
+  VERIFY_IS_EQUAL(ldlt.info(), NumericalIssue);
+
+  const RhsVector ones = RhsVector::Ones(n);
+  RhsVector x = ldlt.solve(ones);
+  VERIFY(x.hasNaN());
+  x = ldlt.transpose().solve(ones);
+  VERIFY(x.hasNaN());
+  x = ldlt.adjoint().solve(ones);
+  VERIFY(x.hasNaN());
+  RhsVector inplace = ones;
+  VERIFY(ldlt.solveInPlace(inplace));
+  VERIFY(inplace.hasNaN());
+
+  const RhsMatrix onesMat = RhsMatrix::Ones(n, 3);
+  RhsMatrix X = ldlt.solve(onesMat);
+  VERIFY(X.hasNaN());
+
+  if (expect_zero_rhs_nan) {
+    const RhsVector zeros = RhsVector::Zero(n);
+    x = ldlt.solve(zeros);
+    VERIFY(x.hasNaN());
+    const RhsMatrix zerosMat = RhsMatrix::Zero(n, 3);
+    X = ldlt.solve(zerosMat);
+    VERIFY(X.hasNaN());
+  }
+}
+
+template <typename MatrixType>
+void verify_ldlt_nonfinite_solve(const MatrixType& A, bool expect_zero_rhs_nan) {
+  verify_ldlt_nonfinite_solve_uplo<MatrixType, Lower>(A, expect_zero_rhs_nan);
+  verify_ldlt_nonfinite_solve_uplo<MatrixType, Upper>(A, expect_zero_rhs_nan);
+}
+
+// Non-finite pivots in D (and non-finite entries reaching a zero pivot row) must propagate NaN through
+// LDLT::solve() instead of silently zeroing rows into a finite solution.
+template <typename MatrixType>
+void cholesky_ldlt_nonfinite_solve(Index n) {
+  using Scalar = typename MatrixType::Scalar;
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using RhsVector = Matrix<Scalar, MatrixType::RowsAtCompileTime, 1>;
+  const RealScalar nan = std::numeric_limits<RealScalar>::quiet_NaN();
+  const RealScalar inf = std::numeric_limits<RealScalar>::infinity();
+
+  // Explicit NaN on the diagonal.
+  for (Index p : {Index(0), n / 2, n - 1}) {
+    MatrixType A = MatrixType::Identity(n, n);
+    A(p, p) = Scalar(nan);
+    verify_ldlt_nonfinite_solve<MatrixType>(A, true);
+  }
+
+  if (n >= 2) {
+    // +inf diagonal with -inf off-diagonal leaves +inf and NaN pivots in D and NaN in L.
+    MatrixType infMat = MatrixType::Constant(n, n, Scalar(-inf));
+    infMat.diagonal().setConstant(Scalar(inf));
+    verify_ldlt_nonfinite_solve<MatrixType>(infMat, true);
+
+    // LLT on the same non-finite input also reports NumericalIssue and preserves NaN for nonzero RHS.
+    const RhsVector ones = RhsVector::Ones(n);
+    LLT<MatrixType, Lower> lltlo(infMat);
+    VERIFY_IS_EQUAL(lltlo.info(), NumericalIssue);
+    RhsVector x = lltlo.solve(ones);
+    VERIFY(x.hasNaN());
+    LLT<MatrixType, Upper> lltup(infMat);
+    VERIFY_IS_EQUAL(lltup.info(), NumericalIssue);
+    x = lltup.solve(ones);
+    VERIFY(x.hasNaN());
+
+    // Off-diagonal NaN in an otherwise identity matrix.
+    MatrixType offNan = MatrixType::Identity(n, n);
+    offNan(n - 1, 0) = Scalar(nan);
+    offNan(0, n - 1) = Scalar(nan);
+    verify_ldlt_nonfinite_solve<MatrixType>(offNan, true);
+
+    // Zero diagonal with non-finite off-diagonal: D is zero, while L^-1 introduces NaN/Inf into dst.
+    for (RealScalar bad : {nan, inf}) {
+      MatrixType zeroDiag = MatrixType::Zero(n, n);
+      zeroDiag(n - 1, 0) = Scalar(bad);
+      zeroDiag(0, n - 1) = Scalar(bad);
+      verify_ldlt_nonfinite_solve<MatrixType>(zeroDiag, false);
+    }
+
+    // Finite rank-deficient matrix with a NaN or Inf in the right-hand side must remain non-finite across zero pivots.
+    MatrixType singular = MatrixType::Ones(n, n);
+    LDLT<MatrixType, Lower> ldltlo(singular);
+    VERIFY_IS_EQUAL(ldltlo.info(), Success);
+    LDLT<MatrixType, Upper> ldltup(singular);
+    VERIFY_IS_EQUAL(ldltup.info(), Success);
+    for (RealScalar bad : {nan, inf}) {
+      RhsVector badRhs = RhsVector::Ones(n);
+      badRhs(n - 1) = Scalar(bad);
+      x = ldltlo.solve(badRhs);
+      VERIFY(x.hasNaN());
+      x = ldltup.solve(badRhs);
+      VERIFY(x.hasNaN());
+    }
+
+    // Finite singular diagonal matrix against a negative right-hand side must produce +0, not -0, on singular rows.
+    MatrixType diagSing = MatrixType::Zero(n, n);
+    diagSing(0, 0) = Scalar(1);
+    RhsVector negRhs = RhsVector::Constant(n, Scalar(-1));
+    negRhs(0) = Scalar(1);
+    LDLT<MatrixType, Lower> ldltDiagLo(diagSing);
+    LDLT<MatrixType, Upper> ldltDiagUp(diagSing);
+    VERIFY_IS_EQUAL(ldltDiagLo.info(), Success);
+    VERIFY_IS_EQUAL(ldltDiagUp.info(), Success);
+    for (const RhsVector& sol : {RhsVector(ldltDiagLo.solve(negRhs)), RhsVector(ldltDiagUp.solve(negRhs))}) {
+      VERIFY_IS_EQUAL(sol(0), Scalar(1));
+      for (Index i = 1; i < n; ++i) {
+        VERIFY_IS_EQUAL(sol(i), Scalar(0));
+        VERIFY(!(std::signbit)(numext::real(sol(i))));
+        VERIFY(!(std::signbit)(numext::imag(sol(i))));
+      }
+    }
+    using DynRhsMatrix = Matrix<Scalar, Dynamic, Dynamic, MatrixType::Options>;
+    DynRhsMatrix negMat = DynRhsMatrix::Constant(n, 8, Scalar(-1));
+    negMat.row(0).setConstant(Scalar(1));
+    DynRhsMatrix solMat = ldltDiagLo.solve(negMat);
+    for (Index j = 0; j < solMat.cols(); ++j) {
+      VERIFY_IS_EQUAL(solMat(0, j), Scalar(1));
+      for (Index i = 1; i < n; ++i) {
+        VERIFY_IS_EQUAL(solMat(i, j), Scalar(0));
+        VERIFY(!(std::signbit)(numext::real(solMat(i, j))));
+        VERIFY(!(std::signbit)(numext::imag(solMat(i, j))));
+      }
+    }
+  }
+}
+
+template <typename MatrixType>
+void cholesky_ldlt_imaginary_nan_solve(Index n) {
+  if (n < 2) return;
+  using Scalar = typename MatrixType::Scalar;
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  const Scalar val(RealScalar(0), std::numeric_limits<RealScalar>::quiet_NaN());
+  MatrixType imagNan = MatrixType::Identity(n, n);
+  imagNan(n - 1, 0) = val;
+  imagNan(0, n - 1) = numext::conj(val);
+  verify_ldlt_nonfinite_solve<MatrixType>(imagNan, true);
+}
+
+// Mixed real matrix / complex vector solve preserves NaN across both NaN pivots and zero pivots.
+template <typename RealScalar>
+void cholesky_ldlt_nonfinite_solve_mixed(Index n) {
+  using RealMatrix = Matrix<RealScalar, Dynamic, Dynamic>;
+  using CplxScalar = std::complex<RealScalar>;
+  using CplxVector = Matrix<CplxScalar, Dynamic, 1>;
+  const RealScalar nan = std::numeric_limits<RealScalar>::quiet_NaN();
+  const RealScalar inf = std::numeric_limits<RealScalar>::infinity();
+
+  RealMatrix diagNan = RealMatrix::Identity(n, n);
+  diagNan(n / 2, n / 2) = nan;
+  const CplxVector ones = CplxVector::Ones(n);
+  const CplxVector zeros = CplxVector::Zero(n);
+  {
+    LDLT<RealMatrix, Lower> ldlt(diagNan);
+    VERIFY_IS_EQUAL(ldlt.info(), NumericalIssue);
+    CplxVector x = ldlt.solve(ones);
+    VERIFY(x.hasNaN());
+    x = ldlt.solve(zeros);
+    VERIFY(x.hasNaN());
+  }
+
+  if (n >= 2) {
+    RealMatrix infMat = RealMatrix::Constant(n, n, -inf);
+    infMat.diagonal().setConstant(inf);
+    LDLT<RealMatrix, Lower> ldlt(infMat);
+    VERIFY_IS_EQUAL(ldlt.info(), NumericalIssue);
+    CplxVector x = ldlt.solve(ones);
+    VERIFY(x.hasNaN());
+    x = ldlt.solve(zeros);
+    VERIFY(x.hasNaN());
+
+    RealMatrix singular = RealMatrix::Ones(n, n);
+    CplxVector nanRhs = CplxVector::Ones(n);
+    nanRhs(n - 1) = CplxScalar(RealScalar(0), nan);
+    LDLT<RealMatrix, Lower> ldltSing(singular);
+    VERIFY_IS_EQUAL(ldltSing.info(), Success);
+    x = ldltSing.solve(nanRhs);
+    VERIFY(x.hasNaN());
+
+    RealMatrix diagSing = RealMatrix::Zero(n, n);
+    diagSing(0, 0) = RealScalar(1);
+    CplxVector negRhs = CplxVector::Constant(n, CplxScalar(RealScalar(-1), RealScalar(-1)));
+    negRhs(0) = CplxScalar(RealScalar(1), RealScalar(0));
+    LDLT<RealMatrix, Lower> ldltDiag(diagSing);
+    VERIFY_IS_EQUAL(ldltDiag.info(), Success);
+    x = ldltDiag.solve(negRhs);
+    VERIFY_IS_EQUAL(x(0), CplxScalar(RealScalar(1), RealScalar(0)));
+    for (Index i = 1; i < n; ++i) {
+      VERIFY_IS_EQUAL(x(i), CplxScalar(RealScalar(0), RealScalar(0)));
+      VERIFY(!(std::signbit)(numext::real(x(i))));
+      VERIFY(!(std::signbit)(numext::imag(x(i))));
+    }
+  }
+}
+
 // A non-finite entry in the referenced triangle must make LLT report NumericalIssue, as LDLT does, whether it
 // sits on the diagonal or off it, below or above the blocking threshold.
 template <typename MatrixType>
@@ -1344,6 +1548,18 @@ EIGEN_DECLARE_TEST(cholesky) {
     CALL_SUBTEST_2(cholesky_llt_nonfinite<MatrixXd>(1));
     CALL_SUBTEST_5(cholesky_llt_nonfinite<Matrix4d>(4));
     CALL_SUBTEST_5(cholesky_llt_nonfinite<MatrixXf>(65));
+
+    CALL_SUBTEST_1((cholesky_ldlt_nonfinite_solve<Matrix<double, 1, 1> >(1)));
+    CALL_SUBTEST_3(cholesky_ldlt_nonfinite_solve<Matrix2d>(2));
+    CALL_SUBTEST_3(cholesky_ldlt_nonfinite_solve<Matrix3d>(3));
+    for (Index n : {Index(1), Index(2), Index(3), Index(10), 4 * nb + 1}) {
+      CALL_SUBTEST_2(cholesky_ldlt_nonfinite_solve<MatrixXd>(n));
+      CALL_SUBTEST_2((cholesky_ldlt_nonfinite_solve<Matrix<double, Dynamic, Dynamic, RowMajor> >(n)));
+      CALL_SUBTEST_6(cholesky_ldlt_nonfinite_solve<MatrixXcd>(n));
+      CALL_SUBTEST_6(cholesky_ldlt_nonfinite_solve_mixed<double>(n));
+      CALL_SUBTEST_6(cholesky_ldlt_imaginary_nan_solve<MatrixXcd>(n));
+      TEST_SET_BUT_UNUSED_VARIABLE(n);
+    }
   }
 
   // Blocking and vectorization boundary tests (deterministic, outside g_repeat).

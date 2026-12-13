@@ -982,10 +982,12 @@ void BunchKaufman<MatrixType, UpLo_>::solveInPlaceD(MatrixBase<Derived>& x) cons
       k += 2;
     } else {
       const RealScalar dk = numext::real(m_matrix.coeff(k, k));
-      if (numext::abs(dk) > tol)
+      // Negated comparison so a NaN pivot takes the division and propagates NaN instead of zeroing the row.
+      // Self-subtraction on the singular branch zeros finite entries to +0 while turning NaN or Inf into NaN.
+      if (!(numext::abs(dk) <= tol))
         x.row(k) /= dk;
       else
-        x.row(k).setZero();
+        x.row(k) -= x.row(k);
       k += 1;
     }
   }

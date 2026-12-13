@@ -243,6 +243,103 @@ void bunchkaufman_nan() {
   }
 }
 
+template <typename MatrixType, int UpLo>
+void verify_bk_nonfinite_solve_uplo(const MatrixType& A, bool expect_zero_rhs_nan) {
+  using Scalar = typename MatrixType::Scalar;
+  using VectorType = Matrix<Scalar, MatrixType::RowsAtCompileTime, 1>;
+  using RhsMatrix = Matrix<Scalar, MatrixType::RowsAtCompileTime, Dynamic>;
+  const Index n = A.rows();
+
+  BunchKaufman<MatrixType, UpLo> bk(A);
+  VERIFY_IS_EQUAL(bk.info(), NumericalIssue);
+
+  const VectorType ones = VectorType::Ones(n);
+  VectorType x = bk.solve(ones);
+  VERIFY(x.hasNaN());
+  x = bk.transpose().solve(ones);
+  VERIFY(x.hasNaN());
+  x = bk.adjoint().solve(ones);
+  VERIFY(x.hasNaN());
+  const RhsMatrix onesMat = RhsMatrix::Ones(n, 3);
+  RhsMatrix X = bk.solve(onesMat);
+  VERIFY(X.hasNaN());
+
+  if (expect_zero_rhs_nan) {
+    const VectorType zeros = VectorType::Zero(n);
+    x = bk.solve(zeros);
+    VERIFY(x.hasNaN());
+    const RhsMatrix zerosMat = RhsMatrix::Zero(n, 3);
+    X = bk.solve(zerosMat);
+    VERIFY(X.hasNaN());
+  }
+}
+
+template <typename MatrixType>
+void verify_bk_nonfinite_solve(const MatrixType& A, bool expect_zero_rhs_nan) {
+  verify_bk_nonfinite_solve_uplo<MatrixType, Lower>(A, expect_zero_rhs_nan);
+  verify_bk_nonfinite_solve_uplo<MatrixType, Upper>(A, expect_zero_rhs_nan);
+}
+
+// Non-finite 1x1 pivots, zero-diagonal matrices with NaN off-diagonals, and non-finite right-hand sides on
+// singular 1x1 pivots must propagate NaN through BunchKaufman::solve() instead of zeroing rows.
+template <typename Scalar>
+void bunchkaufman_nonfinite_solve() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
+  using VectorType = Matrix<Scalar, Dynamic, 1>;
+  const RealScalar nan = std::numeric_limits<RealScalar>::quiet_NaN();
+  const RealScalar inf = std::numeric_limits<RealScalar>::infinity();
+
+  for (Index n : {Index(1), Index(2), Index(10), Index(100)}) {
+    // Diagonal NaN reaches a 1x1 NaN pivot in D.
+    MatrixType diagNan = MatrixType::Identity(n, n);
+    diagNan(n / 2, n / 2) = Scalar(nan);
+    verify_bk_nonfinite_solve(diagNan, true);
+
+    if (n >= 2) {
+      // +inf diagonal with -inf off-diagonal.
+      MatrixType infMat = MatrixType::Constant(n, n, Scalar(-inf));
+      infMat.diagonal().setConstant(Scalar(inf));
+      verify_bk_nonfinite_solve(infMat, false);
+
+      // Zero diagonal with off-diagonal NaN across first, middle, and last sub-diagonal positions.
+      for (Index r : {Index(1), n / 2, n - 1}) {
+        MatrixType zeroDiagNan = MatrixType::Zero(n, n);
+        zeroDiagNan(r, 0) = Scalar(nan);
+        zeroDiagNan(0, r) = Scalar(nan);
+        verify_bk_nonfinite_solve(zeroDiagNan, false);
+      }
+
+      // Finite singular matrix with a NaN or Inf entry in the right-hand side.
+      MatrixType singular = MatrixType::Ones(n, n);
+      BunchKaufman<MatrixType, Lower> bk_lo(singular);
+      BunchKaufman<MatrixType, Upper> bk_up(singular);
+      for (RealScalar bad : {nan, inf}) {
+        VectorType badRhs = VectorType::Ones(n);
+        badRhs(n - 1) = Scalar(bad);
+        VERIFY(bk_lo.solve(badRhs).hasNaN());
+        VERIFY(bk_up.solve(badRhs).hasNaN());
+      }
+
+      // Finite singular diagonal matrix against a negative right-hand side must produce +0, not -0, on singular rows.
+      MatrixType diagSing = MatrixType::Zero(n, n);
+      diagSing(0, 0) = Scalar(1);
+      VectorType negRhs = VectorType::Constant(n, Scalar(-1));
+      negRhs(0) = Scalar(1);
+      BunchKaufman<MatrixType, Lower> bkDiagLo(diagSing);
+      BunchKaufman<MatrixType, Upper> bkDiagUp(diagSing);
+      for (const VectorType& sol : {VectorType(bkDiagLo.solve(negRhs)), VectorType(bkDiagUp.solve(negRhs))}) {
+        VERIFY_IS_EQUAL(sol(0), Scalar(1));
+        for (Index i = 1; i < n; ++i) {
+          VERIFY_IS_EQUAL(sol(i), Scalar(0));
+          VERIFY(!(std::signbit)(numext::real(sol(i))));
+          VERIFY(!(std::signbit)(numext::imag(sol(i))));
+        }
+      }
+    }
+  }
+}
+
 // A non-finite pivot has no inertia, so the factorization fails and the matrix is neither semidefinite nor counted in
 // full.
 template <typename MatrixType>
@@ -843,6 +940,11 @@ EIGEN_DECLARE_TEST(bunchkaufman) {
   // Empty-matrix edge case.
   CALL_SUBTEST_5(bunchkaufman(MatrixXd(0, 0)));
   CALL_SUBTEST_5(bunchkaufman_determinant_empty<MatrixXd>());
+
+  // Non-finite solve regressions (deterministic, outside g_repeat).
+  CALL_SUBTEST_5(bunchkaufman_nonfinite_solve<double>());
+  CALL_SUBTEST_6(bunchkaufman_nonfinite_solve<std::complex<double>>());
+  CALL_SUBTEST_8(bunchkaufman_nonfinite_solve<float>());
 
   // Subnormal 2x2 block: the determinant underflows, its log and sign do not.
   CALL_SUBTEST_5(bunchkaufman_determinant_subnormal_block<MatrixXd>());
