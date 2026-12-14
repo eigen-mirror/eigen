@@ -7,9 +7,9 @@
 
 # Test 5 of xDRVEV and xDRGEV and test 8 of xCHKHS require eigenvalues computed with and
 # without eigenvectors to agree bit for bit; the two code paths round differently.
-sed.out 28 0
+sed.out 6 0
 ced.out 10 0
-sgd.out 12 0
+sgd.out 10 0
 cgd.out 5 0
 dgd.out 1 0
 cnep.out 1 0

@@ -120,6 +120,19 @@ run time. However, these assertions do cost time and can thus be turned off.
    when rows + cols + depth is below this value. Default is 40. It does not follow
    \c EIGEN_GEMM_TO_COEFFBASED_THRESHOLD, which still applies at run time to the fixed-size products this one sends to
    the GEMM path, so their crossover is the larger of the two values.
+ - \b \c EIGEN_GEMM_UNPACKED_SMALL_PRODUCTS - if 1, Eigen can read the operands of a small \c float or \c double
+   matrix product directly, without packing them. Each factor and the result must fit in the L1 data cache,
+   including gaps between columns or rows. Outside AArch64 NEON, contiguous operands also qualify if each occupies
+   at most a quarter of L2 and at most 128 KB, with at most 1 KB per column (per row for a row-major right factor).
+   The cache sizes come from \c l1CacheSize() and \c l2CacheSize().
+   For a column-major result the left factor must be column-major. On x86-64 the result needs at least 4 rows
+   for \c float or 2 for \c double, and 4 columns. On AArch64 NEON both types need at least
+   2 rows and 4 columns. For a row-major result, exchange rows and columns and use a row-major right factor.
+   A product that runs on several threads always packs.
+   The unpacked kernel sums each dot product in depth order. The packed kernel can split it into partial sums.
+   For long dot products, the unpacked kernel can accumulate more rounding error as the inner dimension grows.
+   Define the macro to the same value in every translation unit. Default is 1 on x86-64 and AArch64 NEON with GCC
+   or clang, and 0 elsewhere.
  - \b \c EIGEN_SME_FIXED_SIZE_GEMM_TO_COEFFBASED_THRESHOLD - the same compile-time bound for the scalar types the ARM
    SME GEMM kernel handles (\c float, \c std::complex<float>, and with FEAT_SME_F64F64 \c double and
    \c std::complex<double>). Default is 61, measured on Apple M4 Pro; other scalar types use

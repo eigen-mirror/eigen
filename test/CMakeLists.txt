@@ -434,6 +434,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|C
   target_compile_definitions(gemm_packing PRIVATE EIGEN_TEST_WRAP_MALLOC)
   target_link_libraries(gemm_packing "-Wl,--wrap=malloc")
 endif()
+ei_add_test(gemm_unpacked)
 ei_add_test(blas_singleton_stride)
 ei_add_test(blas_sbgemm)
 # Under EIGEN_TEST_EXTERNAL_BLAS every test links that BLAS; otherwise this one links Eigen's own, shared: its hidden

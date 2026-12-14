@@ -4,6 +4,9 @@
 #define TEST_ENABLE_TEMPORARY_TRACKING
 #define EIGEN_RUNTIME_NO_MALLOC
 #define TEST_IGNORE_STACK_ALLOCATED_TEMPORARY
+// The bit-for-bit references below are products of materialized casts, which have to run the packed kernel the cast
+// operands run.
+#define EIGEN_GEMM_UNPACKED_SMALL_PRODUCTS 0
 
 #include "main.h"
 #include "product_test_helpers.h"

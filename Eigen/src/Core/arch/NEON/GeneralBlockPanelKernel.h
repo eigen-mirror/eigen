@@ -177,6 +177,26 @@ struct gebp_traits<double, double, false, false, Architecture::NEON>
   }
 };
 
+template <>
+struct gebp_unpacked_rhs_pair<Packet4f> : std::true_type {
+  using type = float32x4_t;
+  // A 64-bit load into the low half; GCC 13 splits a float32x2_t into two scalar loads.
+  static EIGEN_ALWAYS_INLINE type load(const float* b) { return vcombine_f32(vld1_f32(b), vdup_n_f32(0)); }
+  template <int Lane>
+  static EIGEN_ALWAYS_INLINE void madd(const Packet4f& a, const type& b, Packet4f& c) {
+    c = vfmaq_laneq_f32(c, a, b, Lane);
+  }
+};
+template <>
+struct gebp_unpacked_rhs_pair<Packet2d> : std::true_type {
+  using type = float64x2_t;
+  static EIGEN_ALWAYS_INLINE type load(const double* b) { return vld1q_f64(b); }
+  template <int Lane>
+  static EIGEN_ALWAYS_INLINE void madd(const Packet2d& a, const type& b, Packet2d& c) {
+    c = vfmaq_laneq_f64(c, a, b, Lane);
+  }
+};
+
 // The register at operand 3 of fmla for data type half must be v0~v15, the compiler may not
 // allocate a required register for the '%2' of inline asm 'fmla %0.8h, %1.8h, %2.h[id]',
 // so inline assembly can't be used here to avoid the bug that vfmaq_lane_f16 is implemented
