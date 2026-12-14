@@ -243,6 +243,48 @@ void bunchkaufman_nan() {
   }
 }
 
+// NaN pivots and non-finite entries reaching a zero pivot must propagate NaN through BunchKaufman::solve().
+template <typename MatrixType, int UpLo>
+void check_bk_nonfinite_solve(Index n) {
+  using Scalar = typename MatrixType::Scalar;
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using VectorType = Matrix<Scalar, MatrixType::RowsAtCompileTime, 1>;
+  using RhsMatrix = Matrix<Scalar, MatrixType::RowsAtCompileTime, Dynamic>;
+  const RealScalar nan = std::numeric_limits<RealScalar>::quiet_NaN();
+  const RealScalar inf = std::numeric_limits<RealScalar>::infinity();
+
+  MatrixType diagNan = MatrixType::Identity(n, n);
+  diagNan(n / 2, n / 2) = Scalar(nan);
+  BunchKaufman<MatrixType, UpLo> bkNan(diagNan);
+  VERIFY_IS_EQUAL(bkNan.info(), NumericalIssue);
+  VERIFY(VectorType(bkNan.solve(VectorType::Ones(n))).hasNaN());
+  VERIFY(VectorType(bkNan.solve(VectorType::Zero(n))).hasNaN());
+  VERIFY(VectorType(bkNan.transpose().solve(VectorType::Zero(n))).hasNaN());
+  VERIFY(RhsMatrix(bkNan.solve(RhsMatrix::Zero(n, 3))).hasNaN());
+
+  MatrixType singular = MatrixType::Ones(n, n);
+  if (n == 1) singular.setZero();
+  BunchKaufman<MatrixType, UpLo> bkSing(singular);
+  VERIFY_IS_EQUAL(bkSing.info(), NumericalIssue);
+  VectorType finiteRhs = VectorType::Ones(n);
+  finiteRhs(n - 1) = Scalar(2);
+  VERIFY(VectorType(bkSing.solve(finiteRhs)).allFinite());
+  for (RealScalar bad : {nan, inf}) {
+    VectorType badRhs = VectorType::Ones(n);
+    badRhs(n - 1) = Scalar(bad);
+    VERIFY(VectorType(bkSing.solve(badRhs)).hasNaN());
+  }
+}
+
+template <typename Scalar>
+void bunchkaufman_nonfinite_solve() {
+  using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
+  for (Index n : {Index(1), Index(10), Index(100)}) {
+    check_bk_nonfinite_solve<MatrixType, Lower>(n);
+    check_bk_nonfinite_solve<MatrixType, Upper>(n);
+  }
+}
+
 // A non-finite pivot has no inertia, so the factorization fails and the matrix is neither semidefinite nor counted in
 // full.
 template <typename MatrixType>
@@ -843,6 +885,11 @@ EIGEN_DECLARE_TEST(bunchkaufman) {
   // Empty-matrix edge case.
   CALL_SUBTEST_5(bunchkaufman(MatrixXd(0, 0)));
   CALL_SUBTEST_5(bunchkaufman_determinant_empty<MatrixXd>());
+
+  // Non-finite solve regressions (deterministic, outside g_repeat).
+  CALL_SUBTEST_5(bunchkaufman_nonfinite_solve<double>());
+  CALL_SUBTEST_6(bunchkaufman_nonfinite_solve<std::complex<double>>());
+  CALL_SUBTEST_8(bunchkaufman_nonfinite_solve<float>());
 
   // Subnormal 2x2 block: the determinant underflows, its log and sign do not.
   CALL_SUBTEST_5(bunchkaufman_determinant_subnormal_block<MatrixXd>());

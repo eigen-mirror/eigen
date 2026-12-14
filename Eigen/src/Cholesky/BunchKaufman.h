@@ -982,10 +982,10 @@ void BunchKaufman<MatrixType, UpLo_>::solveInPlaceD(MatrixBase<Derived>& x) cons
       k += 2;
     } else {
       const RealScalar dk = numext::real(m_matrix.coeff(k, k));
-      if (numext::abs(dk) > tol)
+      if ((numext::isnan)(dk) || numext::abs(dk) > tol)
         x.row(k) /= dk;
       else
-        x.row(k).setZero();
+        x.row(k) -= x.row(k);  // Keeps a NaN or Inf already in the row instead of zeroing it.
       k += 1;
     }
   }
