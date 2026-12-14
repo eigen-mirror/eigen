@@ -265,6 +265,29 @@ static void BM_BlockHouseholder_ApplyLeft(benchmark::State& state) {
 }
 
 // =============================================================================
+// HouseholderSequence adjoint apply to a few right-hand sides: Q^* * B, as in
+// a least-squares solve with several right-hand sides. Args: rows, cols, nrhs.
+// =============================================================================
+
+template <typename Scalar>
+static void BM_HouseholderSequence_AdjointApplyLeftMulti(benchmark::State& state) {
+  const Index rows = state.range(0);
+  const Index cols = state.range(1);
+  const Index nrhs = state.range(2);
+  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+
+  Mat A = Mat::Random(rows, cols);
+  HouseholderQR<Mat> qr(A);
+  Mat B = Mat::Random(rows, nrhs);
+  Mat C(rows, nrhs);
+  for (auto _ : state) {
+    C.noalias() = qr.householderQ().adjoint() * B;
+    benchmark::DoNotOptimize(C.data());
+  }
+  state.SetItemsProcessed(state.iterations());
+}
+
+// =============================================================================
 // Size configurations: chained ->Arg / ->Args macros applied at registration.
 // =============================================================================
 
@@ -298,6 +321,35 @@ static void BM_BlockHouseholder_ApplyLeft(benchmark::State& state) {
   ->Args({256, 256})->Args({512, 512})->Args({1024, 1024}) \
   ->Args({1000, 32})->Args({1000, 100})->Args({10000, 32})->Args({10000, 100})
 
+// Tall with few columns: thin Q of a least-squares or thin-SVD problem (m_length = cols, dst is rows x cols).
+#define THIN_Q_SIZES \
+  RECT_SIZES TALL_THIN_Q_SIZES
+
+#define TALL_THIN_Q_SIZES \
+  ->Args({8000, 8})->Args({160, 16})->Args({1600, 16})->Args({16000, 16}) \
+  ->Args({240, 24})->Args({2400, 24})->Args({3200, 32})->Args({32000, 32}) \
+  ->Args({470, 47})->Args({4700, 47})->Args({47000, 47})->Args({4800, 48})
+
+// Full Q of a tall matrix (m_length = cols, dst is rows x rows).
+#define TALL_FULL_Q_SIZES \
+  ->Args({300, 8})->Args({1000, 8})->Args({200, 20})->Args({1000, 20})->Args({1000, 40})->Args({1000, 100})
+
+// rows, cols, nrhs.
+#define MULTI_RHS_SIZES \
+  ->ArgsProduct({{256}, {256}, {2, 4, 8, 16, 32}}) \
+  ->ArgsProduct({{1024}, {256}, {2, 4, 8, 16, 32}}) \
+  ->ArgsProduct({{12800}, {128}, {2, 4, 8, 16, 32}}) \
+  SHORT_WIDE_RHS_SIZES TALL_NARROW_RHS_SIZES
+
+// Reflectors of at most `rows` coefficients on 48 columns or more: the three triangular products of a block
+// reflector are a large share of its work.
+#define SHORT_WIDE_RHS_SIZES \
+  ->ArgsProduct({{8, 16, 32}, {32}, {64, 256}})
+
+// Eight long reflectors on a few columns, on both sides of the size at which a block reflector starts to pay.
+#define TALL_NARROW_RHS_SIZES \
+  ->ArgsProduct({{1024, 4096}, {8}, {8, 16}})
+
 #define BLOCK_SIZES \
   ->Args({64, 64})->Args({64, 32}) \
   ->Args({128, 128})->Args({128, 32}) \
@@ -314,12 +366,15 @@ BENCHMARK(BM_MakeHouseholderInPlace<float>) VECTOR_SIZES->Name("MakeHouseholderI
 BENCHMARK(BM_MakeHouseholder<float>) VECTOR_SIZES->Name("MakeHouseholder_float");
 BENCHMARK(BM_ApplyHouseholderOnTheLeft<float>) RECT_SIZES->Name("ApplyHouseholderOnTheLeft_float");
 BENCHMARK(BM_ApplyHouseholderOnTheRight<float>) RECT_SIZES->Name("ApplyHouseholderOnTheRight_float");
-BENCHMARK(BM_HouseholderSequence_EvalTo<float>) SQUARE_SIZES_FINE->Name("HouseholderSequence_EvalTo_float");
-BENCHMARK(BM_HouseholderSequence_ApplyLeft<float>) RECT_SIZES->Name("HouseholderSequence_ApplyLeft_float");
+BENCHMARK(BM_HouseholderSequence_EvalTo<float>)
+SQUARE_SIZES_FINE TALL_FULL_Q_SIZES->Name("HouseholderSequence_EvalTo_float");
+BENCHMARK(BM_HouseholderSequence_ApplyLeft<float>) THIN_Q_SIZES->Name("HouseholderSequence_ApplyLeft_float");
 BENCHMARK(BM_HouseholderSequence_ApplyRight<float>)
 RECT_APPLY_RIGHT_SIZES->Name("HouseholderSequence_ApplyRight_float");
 BENCHMARK(BM_HouseholderSequence_AdjointApplyLeft<float>)
 RECT_SIZES->Name("HouseholderSequence_AdjointApplyLeft_float");
+BENCHMARK(BM_HouseholderSequence_AdjointApplyLeftMulti<float>)
+MULTI_RHS_SIZES->Name("HouseholderSequence_AdjointApplyLeftMulti_float");
 BENCHMARK(BM_BlockHouseholder_TriangularFactor<float>) VECTOR_SIZES->Name("BlockHouseholder_TriangularFactor_float");
 BENCHMARK(BM_BlockHouseholder_ApplyLeft<float>) BLOCK_SIZES->Name("BlockHouseholder_ApplyLeft_float");
 
@@ -331,12 +386,15 @@ BENCHMARK(BM_MakeHouseholderInPlace<double>) VECTOR_SIZES->Name("MakeHouseholder
 BENCHMARK(BM_MakeHouseholder<double>) VECTOR_SIZES->Name("MakeHouseholder_double");
 BENCHMARK(BM_ApplyHouseholderOnTheLeft<double>) RECT_SIZES->Name("ApplyHouseholderOnTheLeft_double");
 BENCHMARK(BM_ApplyHouseholderOnTheRight<double>) RECT_SIZES->Name("ApplyHouseholderOnTheRight_double");
-BENCHMARK(BM_HouseholderSequence_EvalTo<double>) SQUARE_SIZES_FINE->Name("HouseholderSequence_EvalTo_double");
-BENCHMARK(BM_HouseholderSequence_ApplyLeft<double>) RECT_SIZES->Name("HouseholderSequence_ApplyLeft_double");
+BENCHMARK(BM_HouseholderSequence_EvalTo<double>)
+SQUARE_SIZES_FINE TALL_FULL_Q_SIZES->Name("HouseholderSequence_EvalTo_double");
+BENCHMARK(BM_HouseholderSequence_ApplyLeft<double>) THIN_Q_SIZES->Name("HouseholderSequence_ApplyLeft_double");
 BENCHMARK(BM_HouseholderSequence_ApplyRight<double>)
 RECT_APPLY_RIGHT_SIZES->Name("HouseholderSequence_ApplyRight_double");
 BENCHMARK(BM_HouseholderSequence_AdjointApplyLeft<double>)
 RECT_SIZES->Name("HouseholderSequence_AdjointApplyLeft_double");
+BENCHMARK(BM_HouseholderSequence_AdjointApplyLeftMulti<double>)
+MULTI_RHS_SIZES->Name("HouseholderSequence_AdjointApplyLeftMulti_double");
 BENCHMARK(BM_BlockHouseholder_TriangularFactor<double>) VECTOR_SIZES->Name("BlockHouseholder_TriangularFactor_double");
 BENCHMARK(BM_BlockHouseholder_ApplyLeft<double>) BLOCK_SIZES->Name("BlockHouseholder_ApplyLeft_double");
 
@@ -348,6 +406,8 @@ BENCHMARK(BM_MakeHouseholderInPlace<std::complex<double>>) VECTOR_SIZES->Name("M
 BENCHMARK(BM_ApplyHouseholderOnTheLeft<std::complex<double>>)
 RECT_SIZES->Name("ApplyHouseholderOnTheLeft_complexdouble");
 BENCHMARK(BM_HouseholderSequence_EvalTo<std::complex<double>>)
-SQUARE_SIZES->Name("HouseholderSequence_EvalTo_complexdouble");
+SQUARE_SIZES TALL_FULL_Q_SIZES->Name("HouseholderSequence_EvalTo_complexdouble");
 BENCHMARK(BM_HouseholderSequence_ApplyLeft<std::complex<double>>)
-SQUARE_SIZES->Name("HouseholderSequence_ApplyLeft_complexdouble");
+SQUARE_SIZES TALL_THIN_Q_SIZES->Name("HouseholderSequence_ApplyLeft_complexdouble");
+BENCHMARK(BM_HouseholderSequence_AdjointApplyLeftMulti<std::complex<double>>)
+MULTI_RHS_SIZES->Name("HouseholderSequence_AdjointApplyLeftMulti_complexdouble");

@@ -249,6 +249,42 @@ void partial_piv_lu_solve_no_malloc() {
   Eigen::internal::set_is_malloc_allowed(false);
 }
 
+// A HouseholderSequence of up to 48 reflectors reaches a fixed-size matrix one reflector at a time, with a workspace
+// of fixed size, however large the matrix is.
+template <typename Scalar>
+void householder_sequence_fixed_size_no_malloc() {
+  using Vectors = Matrix<Scalar, 64, 10>;
+  using Dest = Matrix<Scalar, 64, 50>;
+  using Square = Matrix<Scalar, 64, 64>;
+  const Vectors a = Vectors::Random();
+  const HouseholderQR<Vectors> qr(a);
+  const Dest b = Dest::Random();
+  Dest c = b;
+  c.applyOnTheLeft(qr.householderQ());
+  c.applyOnTheLeft(qr.householderQ().adjoint());
+  Square q;
+  q = qr.householderQ();
+  Eigen::internal::set_is_malloc_allowed(true);
+  VERIFY_IS_APPROX(c, b);
+  VERIFY_IS_APPROX((q.adjoint() * a).template bottomRows<54>().norm() + a.norm(), a.norm());
+  Eigen::internal::set_is_malloc_allowed(false);
+}
+
+// A preallocated JacobiSVD supplies both the destination and workspace when forming Q.
+template <typename MatrixType>
+void householder_sequence_preallocated_no_malloc() {
+  internal::set_is_malloc_allowed(true);
+  const MatrixType a = MatrixType::Random(64, 8);
+  const HouseholderQR<MatrixType> qr(a);
+  MatrixType q(a.rows(), a.rows());
+  typename MatrixType::ColXpr::PlainObject workspace(a.rows());
+  internal::set_is_malloc_allowed(false);
+  qr.householderQ().evalTo(q, workspace);
+  internal::set_is_malloc_allowed(true);
+  VERIFY_IS_APPROX(q.leftCols(a.cols()) * qr.matrixQR().topRows(a.cols()).template triangularView<Upper>(), a);
+  internal::set_is_malloc_allowed(false);
+}
+
 // isOrthogonal() compares dynamic vectors without a temporary, also where it scales them by powers of two.
 template <typename Scalar>
 void is_orthogonal_no_malloc() {
@@ -361,6 +397,9 @@ EIGEN_DECLARE_TEST(nomalloc) {
   CALL_SUBTEST_11(is_orthogonal_no_malloc<bfloat16>());
   CALL_SUBTEST_15(partial_piv_lu_solve_no_malloc<double>());
   CALL_SUBTEST_15(partial_piv_lu_solve_no_malloc<std::complex<float>>());
+  CALL_SUBTEST_16(householder_sequence_preallocated_no_malloc<MatrixXd>());
+  CALL_SUBTEST_16(householder_sequence_fixed_size_no_malloc<double>());
+  CALL_SUBTEST_16(householder_sequence_fixed_size_no_malloc<std::complex<float>>());
 
   CALL_SUBTEST_6(test_reference(Matrix<float, 32, 32>()));
   CALL_SUBTEST_7(test_reference(R1));

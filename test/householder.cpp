@@ -8,6 +8,8 @@
 // with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
+// For block_householder_stack_buffer(), which forbids heap allocation around one call.
+#define EIGEN_RUNTIME_NO_MALLOC
 #include "main.h"
 #include "fp_control.h"
 #include "NonCommutativeScalar.h"
@@ -1989,7 +1991,167 @@ void householder_eval_into_vectors_leading_columns() {
   VERIFY_IS_APPROX(m, expected4);
 }
 
+// A HouseholderSequence applies its reflectors on the left block by block, and
+// internal::use_block_householder_on_the_left() decides for each block whether it goes through a block reflector.
+// The shapes take both paths, mix them within one application, and are checked against dense rank-one updates.
+template <typename Scalar>
+void householder_sequence_left_blocking() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using MatrixX = Matrix<Scalar, Dynamic, Dynamic>;
+  using RowMajorMatrixX = Matrix<Scalar, Dynamic, Dynamic, RowMajor>;
+  using VectorX = Matrix<Scalar, Dynamic, 1>;
+  using Sequence = HouseholderSequence<MatrixX, VectorX>;
+
+  struct Shape {
+    Index rows, length, shift, cols;
+    bool blocked;  // whether the first block applied to a destination with `cols` columns is a block reflector
+  };
+  const Shape shapes[] = {{2000, 13, 0, 13, true},  // tall thin Q, reflector count not a multiple of a packet
+                          {2000, 37, 0, 37, true},  // blocks of 16 and 16 reflectors, then one of 5
+                          {2000, 18, 5, 20, true},  // shifted, with a tail of two reflectors applied one at a time
+                          {64, 60, 0, 3, false},    // many reflectors, few columns
+                          {40, 20, 0, 20, false},   // destination too small
+                          {70, 66, 2, 50, true},    // wide destination, short reflectors
+                          {300, 3, 0, 300, false},  // too few reflectors
+                          {300, 6, 0, 300, true},   // full Q of a tall matrix
+                          {96, 96, 0, 8, false}};   // evaluating the square Q blocks the large corners only
+
+  for (const Shape& shape : shapes) {
+    const Index rows = shape.rows, length = shape.length, shift = shape.shift, cols = shape.cols;
+    const Index width = numext::mini(length, internal::block_householder_width_on_the_left<Scalar>(cols));
+    VERIFY_IS_EQUAL(internal::use_block_householder_on_the_left<Scalar>(width, rows - shift - (length - width), cols),
+                    shape.blocked);
+
+    HouseholderQR<MatrixX> qr(MatrixX::Random(rows - shift, length).eval());
+    MatrixX packed = MatrixX::Random(rows, length);
+    packed.bottomRows(rows - shift) = qr.matrixQR();
+    const VectorX hCoeffs = qr.hCoeffs().conjugate();
+    Sequence hseq(packed, hCoeffs);
+    hseq.setLength(length).setShift(shift);
+
+    // H_k = I - tau_k v_k v_k^*, v_k = [0; 1; packed(k + shift + 1 .. rows - 1, k)]: H = H_0 ... H_{length-1}.
+    auto apply = [&](const MatrixX& mat, bool adjoint) {
+      MatrixX result = mat;
+      VectorX v(rows);
+      for (Index step = 0; step < length; ++step) {
+        const Index k = adjoint ? step : length - step - 1;
+        v.setZero();
+        v(k + shift) = Scalar(1);
+        v.tail(rows - k - shift - 1) = packed.col(k).tail(rows - k - shift - 1);
+        const Scalar tau = adjoint ? numext::conj(hCoeffs(k)) : hCoeffs(k);
+        result -= (tau * v) * (v.adjoint() * result).eval();
+      }
+      return result;
+    };
+
+    // Applying `length` reflectors of `rows` coefficients perturbs the product by at most length * c * rows * eps
+    // relative to its Frobenius norm, with c a small integer (Higham, Accuracy and Stability of Numerical
+    // Algorithms, 2nd ed., Lemma 19.3); the reference carries the same error.
+    const RealScalar relativeBound = RealScalar(4 * length * rows) * NumTraits<RealScalar>::epsilon();
+
+    const MatrixX mat = MatrixX::Random(rows, cols);
+    const RealScalar bound = relativeBound * mat.norm();
+    const MatrixX expected = apply(mat, false);
+    const MatrixX expectedAdjoint = apply(mat, true);
+    MatrixX product = hseq * mat;
+    VERIFY((product - expected).norm() <= bound);
+    product = hseq.adjoint() * mat;
+    VERIFY((product - expectedAdjoint).norm() <= bound);
+    RowMajorMatrixX rowMajor = mat;
+    rowMajor.applyOnTheLeft(hseq);
+    VERIFY((rowMajor - expected).norm() <= bound);
+    rowMajor = mat;
+    rowMajor.applyOnTheLeft(hseq.adjoint());
+    VERIFY((rowMajor - expectedAdjoint).norm() <= bound);
+
+    if (rows <= 300) {
+      const MatrixX identity = MatrixX::Identity(rows, rows);
+      const RealScalar denseBound = relativeBound * identity.norm();
+      MatrixX dense = hseq;
+      VERIFY((dense - apply(identity, false)).norm() <= denseBound);
+      dense = hseq.adjoint();
+      VERIFY((dense - apply(identity, true)).norm() <= denseBound);
+    }
+  }
+}
+
+// Sequences of fewer than 48 reflectors go through block reflectors only where those were measured faster: with
+// packets of 32 bytes or more, and with NEON. long double has no packets.
+void block_householder_min_length() {
+  VERIFY_IS_EQUAL(internal::block_householder_min_length_on_the_left<long double>(), Index(48));
+#if defined(EIGEN_VECTORIZE_AVX) || (defined(EIGEN_VECTORIZE_NEON) && EIGEN_ARCH_ARM64)
+#define EIGEN_TEST_BLOCK_HOUSEHOLDER_MIN_LENGTH 0
+#elif defined(EIGEN_VECTORIZE_SSE) || !defined(EIGEN_VECTORIZE)
+#define EIGEN_TEST_BLOCK_HOUSEHOLDER_MIN_LENGTH 48
+#endif
+#ifdef EIGEN_TEST_BLOCK_HOUSEHOLDER_MIN_LENGTH
+  const Index expected = EIGEN_TEST_BLOCK_HOUSEHOLDER_MIN_LENGTH;
+  VERIFY_IS_EQUAL(internal::block_householder_min_length_on_the_left<float>(), expected);
+  VERIFY_IS_EQUAL(internal::block_householder_min_length_on_the_left<double>(), expected);
+  VERIFY_IS_EQUAL(internal::block_householder_min_length_on_the_left<std::complex<float>>(), expected);
+  VERIFY_IS_EQUAL(internal::block_householder_min_length_on_the_left<std::complex<double>>(), expected);
+#endif
+}
+
+template <typename MatrixType>
+void householder_sequence_empty_destination() {
+#if defined(FE_DIVBYZERO) && defined(FE_INVALID)
+  const HouseholderQR<MatrixType> qr(MatrixType::Random(64, 8));
+  volatile Index zero = 0;
+  MatrixType dst;
+  const int exceptions = fp_exceptions_raised_by(FE_DIVBYZERO | FE_INVALID, [&] {
+    dst.resize(qr.rows(), zero);
+    dst.applyOnTheLeft(qr.householderQ());
+    dst = HouseholderQR<MatrixType>(MatrixType(zero, zero)).householderQ();
+  });
+  if (exceptions >= 0) VERIFY_IS_EQUAL(exceptions, 0);
+  VERIFY_IS_EQUAL(dst.size(), 0);
+#endif
+}
+
+// A block reflector keeps T and its two products in one buffer, which is on the stack up to
+// EIGEN_STACK_ALLOCATION_LIMIT: a small one does not use the heap. Seven reflectors are not a whole number of packets
+// and eight are one for most packet sizes, which selects between the two forms of V^* * mat.
+template <typename Scalar>
+void block_householder_stack_buffer() {
+#if defined(EIGEN_ALLOCA) && !defined(EIGEN_NO_ALLOCA) && EIGEN_STACK_ALLOCATION_LIMIT >= 65536 && \
+    !defined(EIGEN_USE_BLAS)
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using MatrixX = Matrix<Scalar, Dynamic, Dynamic>;
+  const Index rows = 64, cols = 20;
+  for (Index nbVecs : {7, 8}) {
+    const HouseholderQR<MatrixX> qr(MatrixX::Random(rows, nbVecs));
+    const MatrixX& vectors = qr.matrixQR();
+    const typename HouseholderQR<MatrixX>::HCoeffsType& hCoeffs = qr.hCoeffs();
+    const MatrixX mat = MatrixX::Random(rows, cols);
+    // The same error model as in householder_sequence_left_blocking().
+    const RealScalar bound = RealScalar(4 * nbVecs * rows) * NumTraits<RealScalar>::epsilon() * mat.norm();
+    for (bool forward : {true, false}) {
+      // forward: H_0 ... H_{nbVecs-1} * mat, otherwise H_{nbVecs-1} ... H_0 * mat, with H_k = I - hCoeffs(k) v_k v_k^*.
+      MatrixX expected = mat;
+      Matrix<Scalar, 1, Dynamic> workspace(cols);
+      for (Index i = 0; i < nbVecs; ++i) {
+        const Index k = forward ? nbVecs - i - 1 : i;
+        expected.bottomRows(rows - k).applyHouseholderOnTheLeft(vectors.col(k).tail(rows - k - 1), hCoeffs(k),
+                                                                workspace.data());
+      }
+      MatrixX actual = mat;
+      internal::set_is_malloc_allowed(false);
+      internal::apply_block_householder_on_the_left(actual, vectors, hCoeffs, forward);
+      internal::set_is_malloc_allowed(true);
+      VERIFY((actual - expected).norm() <= bound);
+    }
+  }
+#endif
+}
+
 EIGEN_DECLARE_TEST(householder) {
+  CALL_SUBTEST_29(block_householder_min_length());
+  CALL_SUBTEST_29(householder_sequence_empty_destination<MatrixXd>());
+  CALL_SUBTEST_29(block_householder_stack_buffer<float>());
+  CALL_SUBTEST_29(block_householder_stack_buffer<double>());
+  CALL_SUBTEST_29(block_householder_stack_buffer<std::complex<float>>());
+  CALL_SUBTEST_29(block_householder_stack_buffer<std::complex<double>>());
   CALL_SUBTEST_26(householder_ordered_result_types<OnTheLeft>());
   CALL_SUBTEST_26(householder_ordered_result_types<OnTheRight>());
   CALL_SUBTEST_26(householder_real_sequence_complex_matrix<float>(7));
@@ -2082,4 +2244,8 @@ EIGEN_DECLARE_TEST(householder) {
     CALL_SUBTEST_25((householder_right_fixed_columns<std::complex<double>, RowMajor>()));
   }
   CALL_SUBTEST_23(householder_structured_products<double>(1));
+  CALL_SUBTEST_29(householder_sequence_left_blocking<float>());
+  CALL_SUBTEST_29(householder_sequence_left_blocking<double>());
+  CALL_SUBTEST_29(householder_sequence_left_blocking<std::complex<float>>());
+  CALL_SUBTEST_29(householder_sequence_left_blocking<std::complex<double>>());
 }

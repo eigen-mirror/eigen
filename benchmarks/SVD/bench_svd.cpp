@@ -84,7 +84,7 @@ static void BM_BDCSVD(benchmark::State& state) {
     ->Args({4, 4})->Args({8, 8})->Args({16, 16})->Args({32, 32})->Args({64, 64}) \
     ->Args({128, 128})->Args({256, 256})->Args({512, 512})->Args({1024, 1024}) \
     ->Args({100, 4})->Args({1000, 4})->Args({1000, 10})->Args({1000, 100}) \
-    ->Args({10000, 10})->Args({10000, 100})
+    ->Args({10000, 10})->Args({10000, 100})->Args({4000, 40})->Args({40000, 40})
 
 // Complex JacobiSVD above the shapes bench_jacobisvd_rotations covers.
 #define JACOBI_COMPLEX_SIZES ->Args({128, 128})->Args({256, 256})->Args({512, 512})
