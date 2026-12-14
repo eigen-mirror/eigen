@@ -7,6 +7,7 @@
 #endif
 #define EIGEN_DEFAULT_DENSE_INDEX_TYPE int
 #include "main.h"
+#include "exception_test_helpers.h"
 
 #include <Eigen/SparseCore>
 #include <Eigen/SparseLU>
@@ -134,16 +135,12 @@ void sparse_resize_highest_outer_size() {
       SpMat m(3, 3);
       m.insert(1, 1) = 2.0;
       if (compressed) m.makeCompressed();
-      bool threw = false;
-      try {
+      VERIFY(throws_bad_alloc([&] {
         if (conservative)
           m.conservativeResize(rows, cols);
         else
           m.resize(rows, cols);
-      } catch (const std::bad_alloc&) {
-        threw = true;
-      }
-      VERIFY(threw);
+      }));
       VERIFY_IS_EQUAL(m.rows(), 3);
       VERIFY_IS_EQUAL(m.cols(), 3);
       VERIFY_IS_EQUAL(m.isCompressed(), compressed);
@@ -194,13 +191,7 @@ void sparse_wide_assembly_count() {
   SparseMatrix<double, ColMajor, long long> matrix(2, 2);
   VectorX<Index> counts(2);
   counts << NumTraits<Index>::highest(), 1;
-  bool threw = false;
-  try {
-    internal::sparse_allocate_counted_entries(matrix, counts);
-  } catch (const std::bad_alloc&) {
-    threw = true;
-  }
-  VERIFY(threw);
+  VERIFY(throws_bad_alloc([&] { internal::sparse_allocate_counted_entries(matrix, counts); }));
 #endif
 }
 

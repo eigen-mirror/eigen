@@ -306,6 +306,17 @@ bool gemv_matches_long_double(const Lhs& lhs, const Rhs& rhs, double factor) {
   return ok;
 }
 
+// Block sizes chosen by the caller, for calling a level 3 product kernel directly. The product allocates the packing
+// buffers; nc = 0 is for kernels that never read it.
+template <typename Scalar>
+struct fixed_level3_blocking : internal::level3_blocking<Scalar, Scalar> {
+  fixed_level3_blocking(Index mc, Index nc, Index kc) {
+    this->m_mc = mc;
+    this->m_nc = nc;
+    this->m_kc = kc;
+  }
+};
+
 }  // namespace Eigen
 
 #endif  // EIGEN_TEST_PRODUCT_TEST_HELPERS_H

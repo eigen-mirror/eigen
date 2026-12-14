@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "exception_test_helpers.h"
 
 #ifndef EIGEN_NO_DEBUG
 #error This test requires EIGEN_NO_DEBUG.
@@ -9,12 +10,7 @@
 
 template <typename Operation>
 void verify_size_overflow(Operation operation) {
-  try {
-    operation();
-  } catch (const std::bad_alloc&) {
-    return;
-  }
-  VERIFY(false && "dimension product overflow was not rejected");
+  VERIFY(throws_bad_alloc(operation) && "dimension product overflow was not rejected");
 }
 
 EIGEN_DECLARE_TEST(dense_resize_overflow_no_debug) {

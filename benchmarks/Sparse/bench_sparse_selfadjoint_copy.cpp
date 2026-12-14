@@ -11,68 +11,23 @@
 #include <random>
 #include <string>
 #include <vector>
+#include "sparse_bench_matrices.h"
 
 using namespace Eigen;
 
-using Triplets = std::vector<Triplet<double, int>>;
-
-static SparseMatrix<double> fromTriplets(Index n, const Triplets& t) {
-  SparseMatrix<double> m(n, n);
-  m.setFromTriplets(t.begin(), t.end());
-  return m;
-}
-
-// 5-point Laplacian on a k x k grid: 3 entries per vector of a triangle.
-static SparseMatrix<double> laplacian2d(int k) {
-  Triplets t;
-  for (int y = 0; y < k; ++y)
-    for (int x = 0; x < k; ++x) {
-      int i = y * k + x;
-      t.emplace_back(i, i, 4);
-      if (x > 0) t.emplace_back(i, i - 1, -1);
-      if (x + 1 < k) t.emplace_back(i, i + 1, -1);
-      if (y > 0) t.emplace_back(i, i - k, -1);
-      if (y + 1 < k) t.emplace_back(i, i + k, -1);
-    }
-  return fromTriplets(k * k, t);
-}
-
-// Trilinear hexahedra on a k^3 node grid, 3 dof per node: up to 81 entries per vector, in 9 clusters.
-static SparseMatrix<double> hexahedra(int k) {
-  Triplets t;
-  for (int a = 0; a + 1 < k; ++a)
-    for (int b = 0; b + 1 < k; ++b)
-      for (int c = 0; c + 1 < k; ++c) {
-        int dof[24], q = 0;
-        for (int da = 0; da < 2; ++da)
-          for (int db = 0; db < 2; ++db)
-            for (int dc = 0; dc < 2; ++dc)
-              for (int f = 0; f < 3; ++f) dof[q++] = 3 * (((a + da) * k + b + db) * k + c + dc) + f;
-        for (int r : dof)
-          for (int w : dof) t.emplace_back(r, w, 1.0 + (r + w) % 3);
-      }
-  return fromTriplets(3 * k * k * k, t);
-}
-
-// Half-bandwidth b: b + 1 entries per vector of a triangle.
-static SparseMatrix<double> banded(int n, int b) {
-  Triplets t;
-  for (int j = 0; j < n; ++j)
-    for (int i = std::max(0, j - b); i <= std::min(n - 1, j + b); ++i) t.emplace_back(i, j, 1.0 + (i * 7 + j * 3) % 5);
-  return fromTriplets(n, t);
-}
+using SpMat = SparseMatrix<double>;
 
 // A + A^T for A with perCol random entries per column, and a unit diagonal: unstructured.
 static SparseMatrix<double> randomSymmetric(int n, int perCol) {
   std::mt19937 g(1);
   std::uniform_int_distribution<int> d(0, n - 1);
   std::uniform_real_distribution<double> v(-1.0, 1.0);
-  Triplets t;
+  sparse_bench::Triplets<SpMat> t;
   for (int j = 0; j < n; ++j) {
     t.emplace_back(j, j, 1.0);
     for (int q = 0; q < perCol; ++q) t.emplace_back(d(g), j, v(g));
   }
-  SparseMatrix<double> a = fromTriplets(n, t);
+  SparseMatrix<double> a = sparse_bench::fromTriplets<SpMat>(n, n, t);
   return SparseMatrix<double>(SparseMatrix<double>(a.transpose()) + a);
 }
 
@@ -81,9 +36,16 @@ struct SymmetricCase {
   SparseMatrix<double> full;
 };
 static const std::vector<SymmetricCase>& cases() {
-  static const std::vector<SymmetricCase> c = {
-      {"lap2d500", laplacian2d(500)},       {"lap2d100", laplacian2d(100)}, {"band7_1M", banded(1 << 20, 7)},
-      {"band31_256k", banded(1 << 18, 31)}, {"hex16", hexahedra(16)},       {"rand200k_8", randomSymmetric(200000, 4)}};
+  // Entries per vector of a triangle: 3 for the Laplacian, b + 1 for half-bandwidth b, up to 81 in 9 clusters for
+  // the hexahedra.
+  const auto bandValue = [](int i, int j) { return 1.0 + (i * 7 + j * 3) % 5; };
+  const auto hexValue = [](int r, int w) { return 1.0 + (r + w) % 3; };
+  static const std::vector<SymmetricCase> c = {{"lap2d500", sparse_bench::laplacian2d<SpMat>(500)},
+                                               {"lap2d100", sparse_bench::laplacian2d<SpMat>(100)},
+                                               {"band7_1M", sparse_bench::banded<SpMat>(1 << 20, 7, bandValue)},
+                                               {"band31_256k", sparse_bench::banded<SpMat>(1 << 18, 31, bandValue)},
+                                               {"hex16", sparse_bench::hexahedra<SpMat>(16, hexValue)},
+                                               {"rand200k_8", randomSymmetric(200000, 4)}};
   return c;
 }
 

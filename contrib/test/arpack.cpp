@@ -58,15 +58,20 @@ double lambda_exact(int k, double h) {
   return 6.0 * (1.0 - c) / (h * h * (2.0 + c));
 }
 
-// returns all eigenvalues for a given sigma and grid spacing h
-std::vector<double> reference(Index n, Index nev, double sigma, double h) {
-  std::vector<double> all(n);
-  for (int k = 1; k <= n; ++k) all[k - 1] = lambda_exact(k, h);
+// returns the nev entries of all that are closest to sigma, in ascending order
+std::vector<double> nearest_to(std::vector<double> all, Index nev, double sigma) {
   std::sort(all.begin(), all.end(), [&](double a, double b) { return std::abs(a - sigma) < std::abs(b - sigma); });
 
   all.resize(nev);
   std::sort(all.begin(), all.end());
   return all;
+}
+
+// returns the nev exact eigenvalues closest to sigma for a given grid spacing h
+std::vector<double> reference(Index n, Index nev, double sigma, double h) {
+  std::vector<double> all(n);
+  for (int k = 1; k <= n; ++k) all[k - 1] = lambda_exact(k, h);
+  return nearest_to(std::move(all), nev, sigma);
 }
 
 // extraction of largest magnitude eigenvalues
@@ -137,13 +142,13 @@ void test_arpack_sigma_below() {
   }
 }
 
-// extraction of eigenvalues close to sigma, which is inside the spectrum
-//  - LLT matrix solvers fails because the A-sig*M is indefinite
+// extraction of eigenvalues close to sigma, which is inside or above the spectrum
+//  - LLT matrix solvers fails because the A-sig*M is indefinite (inside) or negative definite (above)
 //  - LU matrix solvers works
 //  - checks whether the solver returns success
 //  - checks whether the extracted eigenvalues match w.r.t. theory
 template <class T>
-void test_arpack_sigma_inside() {
+void test_arpack_sigma_indefinite(bool above) {
   const Index n = 200;
   static const double h = 1.0 / (n + 1);
   const Index nev = 6;
@@ -151,8 +156,8 @@ void test_arpack_sigma_inside() {
   const SparseMatrix<double> B = build_laplacian_1d_B_matrix(n, h);
   ArpackGeneralizedSelfAdjointEigenSolver<SparseMatrix<double>, T> solver;
 
-  double sig_val =
-      (lambda_exact(1, h) + lambda_exact(n + 1, h)) / 2.0;  // arbitrary sigma, as long as it is inside the spectrum
+  // arbitrary sigma, as long as it is inside or above the spectrum
+  const double sig_val = above ? lambda_exact(n + 1, h) * 1.5 : (lambda_exact(1, h) + lambda_exact(n + 1, h)) / 2.0;
   std::stringstream sig;
   sig << std::setprecision(8) << sig_val;  // string version
   solver.compute(A, B, nev, sig.str());
@@ -166,40 +171,7 @@ void test_arpack_sigma_inside() {
       VERIFY_IS_APPROX(solver.eigenvalues()[i], ref[i]);
     }
   } else {
-    // A-sig*M is indefinite, the test should fail
-    VERIFY(solver.info() == NumericalIssue);
-  }
-}
-
-// extraction of eigenvalues close to sigma, which is above the spectrum
-//  - LLT matrix solvers fails because the A-sig*M is negative definite
-//  - LU matrix solvers works
-//  - checks whether the solver returns success
-//  - checks whether the extracted eigenvalues match w.r.t. theory
-template <class T>
-void test_arpack_sigma_above() {
-  const Index n = 200;
-  static const double h = 1.0 / (n + 1);
-  const Index nev = 6;
-  const SparseMatrix<double> A = build_laplacian_1d_A_matrix(n, h);
-  const SparseMatrix<double> B = build_laplacian_1d_B_matrix(n, h);
-  ArpackGeneralizedSelfAdjointEigenSolver<SparseMatrix<double>, T> solver;
-
-  double sig_val = lambda_exact(n + 1, h) * 1.5;  // arbitrary sigma, as long as it is above the spectrum
-  std::stringstream sig;
-  sig << std::setprecision(8) << sig_val;  // string version
-  solver.compute(A, B, nev, sig.str());
-
-  EIGEN_IF_CONSTEXPR (handles_indefinite_v<T>) {
-    // works
-    VERIFY(solver.info() == Success);
-
-    std::vector<double> ref = reference(n, nev, sig_val, h);
-    for (int i = 0; i < nev; ++i) {
-      VERIFY_IS_APPROX(solver.eigenvalues()[i], ref[i]);
-    }
-  } else {
-    // A-sig*M is indefinite, the test should fail
+    // A-sig*M is not positive definite, the test should fail
     VERIFY(solver.info() == NumericalIssue);
   }
 }
@@ -274,11 +246,9 @@ void test_arpack_sigma_standard() {
   VERIFY(solver.info() == Success);
 
   // the eigenvalues of tridiag(-1, 2, -1) are 2 - 2 cos(k pi / (n + 1))
-  std::vector<double> ref(n);
-  for (int k = 1; k <= n; ++k) ref[k - 1] = 2.0 - 2.0 * std::cos(k * EIGEN_PI / (n + 1));
-  std::sort(ref.begin(), ref.end(), [&](double a, double b) { return std::abs(a - sig_val) < std::abs(b - sig_val); });
-  ref.resize(nev);
-  std::sort(ref.begin(), ref.end());
+  std::vector<double> all(n);
+  for (int k = 1; k <= n; ++k) all[k - 1] = 2.0 - 2.0 * std::cos(k * EIGEN_PI / (n + 1));
+  const std::vector<double> ref = nearest_to(std::move(all), nev, sig_val);
   for (int i = 0; i < nev; ++i) {
     VERIFY_IS_APPROX(solver.eigenvalues()[i], ref[i]);
   }
@@ -303,13 +273,11 @@ EIGEN_DECLARE_TEST(arpack) {
   // sigma below the spectrum, with SimplicialLLT matrix solver
   CALL_SUBTEST_1(test_arpack_sigma_below<SimplicialLLT<SparseMatrix<double>>>());
 
-  // sigma inside the spectrum, with SimplicialLLT and SparseLU matrix solvers
-  CALL_SUBTEST_1(test_arpack_sigma_inside<SimplicialLLT<SparseMatrix<double>>>());
-  CALL_SUBTEST_1(test_arpack_sigma_inside<SparseLU<SparseMatrix<double>>>());
-
-  // sigma above the spectrum, with SimplicialLLT and SparseLU matrix solvers
-  CALL_SUBTEST_1(test_arpack_sigma_above<SimplicialLLT<SparseMatrix<double>>>());
-  CALL_SUBTEST_1(test_arpack_sigma_above<SparseLU<SparseMatrix<double>>>());
+  // sigma inside and above the spectrum, with SimplicialLLT and SparseLU matrix solvers
+  for (bool above : {false, true}) {
+    CALL_SUBTEST_1(test_arpack_sigma_indefinite<SimplicialLLT<SparseMatrix<double>>>(above));
+    CALL_SUBTEST_1(test_arpack_sigma_indefinite<SparseLU<SparseMatrix<double>>>(above));
+  }
 
   // testing for bad values
   CALL_SUBTEST_1(test_arpack_bad_sigma<SimplicialLLT<SparseMatrix<double>>>());

@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "sparse.h"
+#include "exception_test_helpers.h"
 
 template <typename Scalar, typename StorageIndex>
 void sparse_vector(int rows, int cols) {
@@ -336,14 +337,10 @@ void test_coeff_ref_entry_count_limit() {
   using Narrow = SparseVector<double, 0, signed char>;
   const Index highest = NumTraits<signed char>::highest();
   Narrow v(highest + 1);  // indices 0..highest are all representable, but only `highest` entries are countable
-  bool threw = false;
   Index inserted = 0;
-  try {
+  VERIFY(throws_bad_alloc([&] {
     for (Index i = 0; i <= highest; ++i, ++inserted) v.coeffRef(i) = double(i + 1);
-  } catch (const std::bad_alloc&) {
-    threw = true;
-  }
-  VERIFY(threw);
+  }));
   VERIFY_IS_EQUAL(inserted, highest);
   // The failed insertion leaves the vector intact, and later resizes of the storage still work.
   VERIFY_IS_EQUAL(v.nonZeros(), highest);

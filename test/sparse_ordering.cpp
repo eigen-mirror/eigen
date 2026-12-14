@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "sparse.h"
+#include "exception_test_helpers.h"
 #include <Eigen/OrderingMethods>
 
 template <typename Idx>
@@ -217,25 +218,16 @@ bool colamd_throws_bad_alloc(Index rows) {
   A.makeCompressed();
   PermutationMatrix<Dynamic, Dynamic, OrdIdx> perm;
   COLAMDOrdering<OrdIdx> ord;
-  try {
-    ord(A, perm);
-  } catch (const std::bad_alloc&) {
-    return true;
-  }
-  verify_is_permutation(perm);
-  return false;
+  const bool threw = throws_bad_alloc([&] { ord(A, perm); });
+  if (!threw) verify_is_permutation(perm);
+  return threw;
 }
 
 template <typename Idx>
 bool amd_throws_bad_alloc(const SparseMatrix<double, ColMajor, Idx>& A) {
   PermutationMatrix<Dynamic, Dynamic, Idx> perm;
   AMDOrdering<Idx> ord;
-  try {
-    ord(A, perm);
-  } catch (const std::bad_alloc&) {
-    return true;
-  }
-  return false;
+  return throws_bad_alloc([&] { ord(A, perm); });
 }
 #endif
 
@@ -277,13 +269,7 @@ void test_pattern_offsets_overflow() {
     for (Index j = 0; j < cols; ++j) A.insert(i, j) = 1.0;
   PermutationMatrix<Dynamic, Dynamic, Narrow> perm;
   AMDOrdering<Narrow> amd;
-  bool thrown = false;
-  try {
-    amd(A, perm);
-  } catch (const std::bad_alloc&) {
-    thrown = true;
-  }
-  VERIFY(thrown);
+  VERIFY(throws_bad_alloc([&] { amd(A, perm); }));
 
   const Index n = 250;
   SparseMatrix<double, ColMajor, Narrow> L(n, n);
@@ -292,22 +278,10 @@ void test_pattern_offsets_overflow() {
     for (Index i = j; i < n; ++i) L.insert(i, j) = 1.0;
   VERIFY(L.nonZeros() <= Index(NumTraits<Narrow>::highest()));
   VERIFY(n * n > Index(NumTraits<Narrow>::highest()));
-  thrown = false;
-  try {
-    amd(L.template selfadjointView<Lower>(), perm);
-  } catch (const std::bad_alloc&) {
-    thrown = true;
-  }
-  VERIFY(thrown);
+  VERIFY(throws_bad_alloc([&] { amd(L.template selfadjointView<Lower>(), perm); }));
 
   // A + A^T of the same matrix, through the zero-copy path.
-  thrown = false;
-  try {
-    amd(L, perm);
-  } catch (const std::bad_alloc&) {
-    thrown = true;
-  }
-  VERIFY(thrown);
+  VERIFY(throws_bad_alloc([&] { amd(L, perm); }));
 #endif
 }
 

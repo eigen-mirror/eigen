@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "exception_test_helpers.h"
 
 #if EIGEN_MAX_ALIGN_BYTES > 0
 #define ALIGNMENT EIGEN_MAX_ALIGN_BYTES
@@ -196,14 +197,10 @@ void check_typed_scratch() {
     const std::size_t overhead = alignof(T) - 1 + sizeof(void *);
     const std::size_t max_size = (std::numeric_limits<std::size_t>::max)();
     for (std::size_t bytes : {max_size, max_size - overhead + 1}) {
-      bool threw = false;
-      try {
+      VERIFY(throws_bad_alloc([&] {
         T *raw = internal::scratch_malloc<T>(bytes);
         internal::scratch_free<T>(raw);
-      } catch (const std::bad_alloc &) {
-        threw = true;
-      }
-      VERIFY(threw);
+      }));
     }
   }
 #endif

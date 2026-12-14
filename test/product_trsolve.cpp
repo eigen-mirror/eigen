@@ -17,6 +17,19 @@
 
 #include <cfenv>
 
+// Solves in place with the upper or lower triangle of tri, from the left (tri x = b) or from the right (x tri = b).
+template <typename Tri, typename Rhs>
+void trsolve_in_place(const Tri& tri, bool upper, bool right, Rhs&& x) {
+  if (upper && right)
+    tri.template triangularView<Upper>().template solveInPlace<OnTheRight>(x);
+  else if (upper)
+    tri.template triangularView<Upper>().solveInPlace(x);
+  else if (right)
+    tri.template triangularView<Lower>().template solveInPlace<OnTheRight>(x);
+  else
+    tri.template triangularView<Lower>().solveInPlace(x);
+}
+
 // Coefficients of a Mode triangle that flag every read outside the stored triangle, including the diagonal of a
 // unit triangle.
 template <typename Scalar, int Mode>
@@ -597,16 +610,7 @@ void trsolve_extreme_diagonal(Index n, const Scalar& phase) {
   // -ftrapping-math keeps a division behind the check that guards it, while Clang by default assumes that
   // floating-point operations do not trap and may hoist it (Apple clang 21 does, on an Apple M4).
   const auto solve = [](const Tri& tri, bool upper, bool right, auto& x) {
-    const auto run = [&]() {
-      if (upper && right)
-        tri.template triangularView<Upper>().template solveInPlace<OnTheRight>(x);
-      else if (upper)
-        tri.template triangularView<Upper>().solveInPlace(x);
-      else if (right)
-        tri.template triangularView<Lower>().template solveInPlace<OnTheRight>(x);
-      else
-        tri.template triangularView<Lower>().solveInPlace(x);
-    };
+    const auto run = [&]() { trsolve_in_place(tri, upper, right, x); };
 #if defined(FE_OVERFLOW)
     const int raised = fp_exceptions_raised_by(FE_OVERFLOW, run);
     if (EIGEN_COMP_GNUC_STRICT && !NumTraits<Scalar>::IsComplex && raised >= 0) VERIFY_IS_EQUAL(raised, 0);
@@ -676,14 +680,7 @@ void trsolve_check_diagonal_quotient(const Scalar& d, const Scalar& b, const Sca
       x.col(k).setConstant(b);
     else
       x.row(k).setConstant(b);
-    if (upper && right)
-      tri.template triangularView<Upper>().template solveInPlace<OnTheRight>(x);
-    else if (upper)
-      tri.template triangularView<Upper>().solveInPlace(x);
-    else if (right)
-      tri.template triangularView<Lower>().template solveInPlace<OnTheRight>(x);
-    else
-      tri.template triangularView<Lower>().solveInPlace(x);
+    trsolve_in_place(tri, upper, right, x);
     VERIFY(x.allFinite());
     for (Index i = 0; i < x.rows(); ++i) {
       for (Index j = 0; j < x.cols(); ++j) {
@@ -742,10 +739,7 @@ void trsolve_complex_infinite_rhs() {
     const Mat tri = Mat::Constant(1, 1, d);
     for (bool right : {false, true}) {
       Mat x = right ? Mat::Constant(17, 1, Scalar(inf, 0)) : Mat::Constant(1, 17, Scalar(inf, 0));
-      if (right)
-        tri.template triangularView<Lower>().template solveInPlace<OnTheRight>(x);
-      else
-        tri.template triangularView<Lower>().solveInPlace(x);
+      trsolve_in_place(tri, /*upper=*/false, right, x);
       for (Index j = 0; j < x.cols(); ++j) {
         for (Index i = 0; i < x.rows(); ++i) VERIFY_IS_EQUAL(x(i, j), Scalar(inf, -inf));
       }
@@ -770,10 +764,7 @@ void trsolve_lazy_triangle_evaluated_once() {
     int calls = 0;
     const auto tri = MatrixXd::NullaryExpr(n, n, trsolve_counting_diagonal{&calls});
     MatrixXd x = right ? MatrixXd::Ones(1, n) : MatrixXd::Ones(n, 1);
-    if (right)
-      tri.triangularView<Lower>().solveInPlace<OnTheRight>(x);
-    else
-      tri.triangularView<Lower>().solveInPlace(x);
+    trsolve_in_place(tri, /*upper=*/false, right, x);
     VERIFY(calls <= n * n);
     VERIFY_IS_APPROX(x, MatrixXd::Constant(x.rows(), x.cols(), 0.5));
   }
@@ -803,12 +794,7 @@ Matrix<typename Tri::Scalar, Dynamic, Dynamic> trsolve_single_row_rhs(const Tri&
   using Scalar = typename Tri::Scalar;
   using Rhs = Matrix<Scalar, Dynamic, Dynamic>;
   const Index n = tri.rows();
-  const auto solve = [&](auto& x) {
-    if (upper)
-      tri.template triangularView<Upper>().solveInPlace(x);
-    else
-      tri.template triangularView<Lower>().solveInPlace(x);
-  };
+  const auto solve = [&](auto& x) { trsolve_in_place(tri, upper, /*right=*/false, x); };
   Matrix<Scalar, Dynamic, 1> vector = Matrix<Scalar, Dynamic, 1>::Zero(n);
   vector(k) = value;
   Rhs column = vector;

@@ -116,21 +116,6 @@ void test_zero_rhs() {
   VERIFY_IS_EQUAL(solver.error(), 0.0);
 }
 
-template <typename Scalar>
-SparseMatrix<Scalar> bicgstab_tridiag(Index n, Scalar lower, Scalar diag, Scalar upper) {
-  std::vector<Triplet<Scalar>> triplets;
-  for (Index i = 0; i < n; ++i) {
-    triplets.emplace_back(i, i, diag);
-    if (i + 1 < n) {
-      triplets.emplace_back(i, i + 1, upper);
-      triplets.emplace_back(i + 1, i, lower);
-    }
-  }
-  SparseMatrix<Scalar> A(n, n);
-  A.setFromTriplets(triplets.begin(), triplets.end());
-  return A;
-}
-
 // BiCGSTAB stopped on its recurrence residual, which drifts from b - A x after large intermediate residuals. For float
 // tridiag(-1, 2, -1), n = 200, b = A x_t and maxIterations() = 10 n, 1.5% of the solves reported Success at the default
 // tolerance with a normwise backward error |b - A x| / (|A| |x| + |b|) up to 1.2e3 times the 8 sqrt(n) eps that
@@ -141,28 +126,14 @@ template <typename = void>
 void test_bicgstab_default_tolerance() {
   using SpMat = SparseMatrix<float>;
   const Index n = 200;
-  const SpMat A = bicgstab_tridiag<float>(n, -1, 2, -1);
-  const SparseMatrix<double> Ad = A.cast<double>();
+  const SpMat A = sparse_tridiagonal<SpMat>(n, -1, 2, -1);
   const float eps = NumTraits<float>::epsilon();
-  // Twice the backward error accepted at the default tolerance, with |A|_2 < 4.
-  const double bound = 2 * 8 * numext::sqrt(double(n)) * double(eps);
 
   BiCGSTAB<SpMat> solver(A);
   solver.setMaxIterations(10 * n);
   VERIFY_IS_EQUAL(solver.tolerance(), eps);
-  for (bool genericRhs : {false, true}) {
-    const int solves = genericRhs ? 100 : 400;
-    int successes = 0;
-    for (int k = 0; k < solves; ++k) {
-      const VectorXf b = genericRhs ? VectorXf(VectorXf::Random(n)) : VectorXf(A * VectorXf::Random(n));
-      const VectorXf x = solver.solve(b);
-      if (solver.info() != Success) continue;
-      ++successes;
-      const VectorXd bd = b.cast<double>(), xd = x.cast<double>();
-      VERIFY_LE((bd - Ad * xd).norm(), bound * (4 * xd.norm() + bd.norm()));
-    }
-    VERIFY_GE(successes, solves - solves / 40);
-  }
+  check_sparse_backward_error(solver, A, 400, 400 - 400 / 40, [&] { return VectorXf(A * VectorXf::Random(n)); });
+  check_sparse_backward_error(solver, A, 100, 100 - 100 / 40, [&] { return VectorXf(VectorXf::Random(n)); });
 
   // A right-hand side that is not finite is never accepted.
   VectorXf bnan = VectorXf::Ones(n);
@@ -179,7 +150,7 @@ template <typename = void>
 void test_bicgstab_set_tolerance() {
   using SpMat = SparseMatrix<double>;
   const Index n = 400;
-  const SpMat A = bicgstab_tridiag<double>(n, -1.5, 2, -0.5);
+  const SpMat A = sparse_tridiagonal<SpMat>(n, -1.5, 2, -0.5);
   const double tol = 1e-12;
   BiCGSTAB<SpMat, IdentityPreconditioner> solver(A);
   solver.setMaxIterations(10 * n);

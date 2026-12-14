@@ -10,6 +10,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "fp_control.h"
 #include <limits>
 #include <Eigen/Eigenvalues>
 
@@ -282,9 +283,10 @@ void eigensolver_scale_sweep() {
   using MatrixType = Matrix<RealScalar, Dynamic, Dynamic>;
   const Index n = 6;
   const RealScalar eps = NumTraits<RealScalar>::epsilon();
-  const int minExp = std::numeric_limits<RealScalar>::min_exponent - 1 + std::numeric_limits<RealScalar>::digits / 2;
   const int maxExp = std::numeric_limits<RealScalar>::max_exponent - 6;
   const int step = std::numeric_limits<RealScalar>::digits / 4;
+  const int minExp = scale_sweep_min_exponent<RealScalar>(
+      std::numeric_limits<RealScalar>::min_exponent - 1 + std::numeric_limits<RealScalar>::digits / 2, step);
   MatrixType A0 = RealScalar(0.3) * MatrixType::Random(n, n);
   A0.template topLeftCorner<2, 2>() << RealScalar(0), RealScalar(1.5), RealScalar(-1.5), RealScalar(0);
   A0.template block<2, 2>(2, 2) << RealScalar(1), RealScalar(2), RealScalar(-2), RealScalar(1);

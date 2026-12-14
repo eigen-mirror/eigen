@@ -1795,13 +1795,7 @@ void sparse_reserve_overflow() {
     SpMat m(5, 5);
     m.insert(2, 2) = 1.0;
     if (compressed) m.makeCompressed();
-    bool threw = false;
-    try {
-      m.reserve(sizes);
-    } catch (const std::bad_alloc&) {
-      threw = true;
-    }
-    VERIFY(threw);
+    VERIFY(throws_bad_alloc([&] { m.reserve(sizes); }));
     VERIFY_IS_EQUAL(m.isCompressed(), compressed == 1);
     VERIFY_IS_EQUAL(m.nonZeros(), 1);
     VERIFY_IS_EQUAL(m.coeff(2, 2), 1.0);
@@ -1823,16 +1817,12 @@ void sparse_reserve_overflow() {
     const long long wideSigned = sizeof(Index) < 8 ? (1LL << 32) + 1 : NumTraits<long long>::highest();
     const unsigned long long wideUnsigned = sizeof(Index) < 8 ? (1ULL << 32) + 1 : (1ULL << 63) + 1;
     for (int kind = 0; kind < 2; ++kind) {
-      bool wideThrew = false;
-      try {
+      VERIFY(throws_bad_alloc([&] {
         if (kind == 0)
           w.reserve(std::vector<long long>(1, wideSigned));
         else
           w.reserve(std::vector<unsigned long long>(1, wideUnsigned));
-      } catch (const std::bad_alloc&) {
-        wideThrew = true;
-      }
-      VERIFY(wideThrew);
+      }));
       VERIFY_IS_EQUAL(w.isCompressed(), compressed == 1);
       VERIFY_IS_EQUAL(w.nonZeros(), 1);
       VERIFY_IS_EQUAL(w.coeff(0, 0), 1.0);
@@ -1843,13 +1833,7 @@ void sparse_reserve_overflow() {
   SpMat m(5, 5);
   m.insert(2, 2) = 1.0;
   m.makeCompressed();
-  bool threw = false;
-  try {
-    m.reserve(NumTraits<Index>::highest());
-  } catch (const std::bad_alloc&) {
-    threw = true;
-  }
-  VERIFY(threw);
+  VERIFY(throws_bad_alloc([&] { m.reserve(NumTraits<Index>::highest()); }));
   VERIFY_IS_EQUAL(m.nonZeros(), 1);
   VERIFY_IS_EQUAL(m.coeff(2, 2), 1.0);
 #endif
@@ -1908,13 +1892,7 @@ void sparse_insert_full_index_range() {
     for (Index k = 0; k < highest; ++k) insert(m, k) = double(k + 1);
     VERIFY_IS_EQUAL(m.nonZeros(), highest);
 #ifdef EIGEN_EXCEPTIONS
-    bool threw = false;
-    try {
-      insert(m, highest) = 0.0;
-    } catch (const std::bad_alloc&) {
-      threw = true;
-    }
-    VERIFY(threw);
+    VERIFY(throws_bad_alloc([&] { insert(m, highest) = 0.0; }));
     VERIFY_IS_EQUAL(m.nonZeros(), highest);
 #endif
     VERIFY_IS_EQUAL(coeff(m, 0), 1.0);
@@ -1939,12 +1917,7 @@ void sparse_append_full_index_range() {
     wide.makeCompressed();
     Narrow narrow(n, n);
     insert_by_outer(narrow, 1, 2) = -1.0;
-    bool threw = false;
-    try {
-      narrow = wide;
-    } catch (const std::bad_alloc&) {
-      threw = true;
-    }
+    const bool threw = throws_bad_alloc([&] { narrow = wide; });
     VERIFY_IS_EQUAL(threw, extra == 1);
     if (threw) {
       VERIFY_IS_EQUAL(narrow.nonZeros(), 1);
@@ -1968,12 +1941,7 @@ void sparse_append_full_index_range() {
     const MatrixXd expected = MatrixXd(Wide(lower.template selfadjointView<Lower>())) * d.asDiagonal();
     Narrow narrow(n, n);
     insert_by_outer(narrow, 1, 2) = -1.0;
-    bool threw = false;
-    try {
-      narrow = lower.template selfadjointView<Lower>() * d.asDiagonal();
-    } catch (const std::bad_alloc&) {
-      threw = true;
-    }
+    const bool threw = throws_bad_alloc([&] { narrow = lower.template selfadjointView<Lower>() * d.asDiagonal(); });
     VERIFY_IS_EQUAL(threw, extra == 1);
     if (threw) {
       VERIFY_IS_EQUAL(narrow.nonZeros(), 1);
@@ -1988,18 +1956,14 @@ void sparse_append_full_index_range() {
     Narrow m(n, n);
     m.reserve(2 * highest);
     Index appended = 0;
-    bool threw = false;
-    try {
+    VERIFY(throws_bad_alloc([&] {
       for (Index j = 0; j < n; ++j) {
         m.startVec(j);
         for (Index i = 0; i < n; ++i, ++appended) {
           (unordered ? m.insertBackByOuterInnerUnordered(j, i) : m.insertBackByOuterInner(j, i)) = 1.0;
         }
       }
-    } catch (const std::bad_alloc&) {
-      threw = true;
-    }
-    VERIFY(threw);
+    }));
     VERIFY_IS_EQUAL(appended, highest);
     // The failed append leaves the outer index consistent with the stored entries.
     m.finalize();
@@ -2011,17 +1975,6 @@ void sparse_append_full_index_range() {
 #endif
 }
 
-#ifdef EIGEN_EXCEPTIONS
-// Runs `store` on `x`, which holds the single entry -1, and checks that it throws std::bad_alloc and leaves that entry
-// alone: `entry(x)` reads it.
-template <typename X, typename Entry, typename Store>
-void verify_store_throws(X& x, Entry entry, Store store) {
-  VERIFY(throws_bad_alloc([&] { store(x); }));
-  VERIFY_IS_EQUAL(x.nonZeros(), 1);
-  VERIFY_IS_EQUAL(entry(x), -1.0);
-}
-#endif
-
 // A dimension may exceed the range of StorageIndex, but a stored inner index may not. Copying a matrix with an entry at
 // inner index 250 into signed char indices throws and leaves the destination as it was; the copy succeeds when only
 // the dimension and an outer index exceed 127.
@@ -2032,7 +1985,6 @@ void sparse_copy_narrow_inner_index() {
   using Wide = SparseMatrix<double, SrcOptions, int>;
   constexpr bool DstRowMajor = (DstOptions & RowMajorBit) != 0;
   const Index n = 300;
-  const auto entry = [](const Narrow& x) { return coeff_by_outer(x, 1, 2); };
   const auto row = [](Index outer, Index inner) { return Narrow::IsRowMajor ? outer : inner; };
   const auto col = [](Index outer, Index inner) { return Narrow::IsRowMajor ? inner : outer; };
   for (int fits = 0; fits < 2; ++fits) {
@@ -2059,7 +2011,7 @@ void sparse_copy_narrow_inner_index() {
         assign(narrow);
         VERIFY_IS_EQUAL(MatrixXd(narrow), scale * MatrixXd(source));
       } else {
-        verify_store_throws(narrow, entry, assign);
+        verify_bad_alloc_keeps(narrow, [&] { assign(narrow); });
       }
     }
   }
@@ -2068,7 +2020,7 @@ void sparse_copy_narrow_inner_index() {
   Wide full = MatrixXd::Ones(15, 15).sparseView();
   Narrow narrow(15, 15);
   insert_by_outer(narrow, 1, 2) = -1.0;
-  verify_store_throws(narrow, entry, [&](Narrow& m) { m = std::move(full); });
+  verify_bad_alloc_keeps(narrow, [&] { narrow = std::move(full); });
 
   // All entries in one destination vector, whose own count reaches 128 when the total does.
   for (Index entries = 127; entries <= 128; ++entries) {
@@ -2087,7 +2039,6 @@ void sparse_insert_narrow_inner_index() {
 #ifdef EIGEN_EXCEPTIONS
   using Narrow = SparseMatrix<double, Options, signed char>;
   const Index n = 300;
-  const auto entry = [](const Narrow& x) { return coeff_by_outer(x, 1, 2); };
   for (int compressed = 0; compressed < 2; ++compressed) {
     Narrow m(n, n);
     if (!compressed) {
@@ -2098,16 +2049,15 @@ void sparse_insert_narrow_inner_index() {
     }
     insert_by_outer(m, 1, 2) = -1.0;
     if (compressed) m.makeCompressed();
-    verify_store_throws(m, entry, [](Narrow& x) { insert_by_outer(x, 5, 250) = 1.0; });
-    verify_store_throws(m, entry, [](Narrow& x) { coeffRef_by_outer(x, 5, 250) = 1.0; });
+    verify_bad_alloc_keeps(m, [&] { insert_by_outer(m, 5, 250) = 1.0; });
+    verify_bad_alloc_keeps(m, [&] { coeffRef_by_outer(m, 5, 250) = 1.0; });
     if (!compressed) {
-      verify_store_throws(m, entry, [](Narrow& x) {
-        x.insertBackUncompressed(Narrow::IsRowMajor ? 5 : 250, Narrow::IsRowMajor ? 250 : 5) = 1.0;
-      });
+      verify_bad_alloc_keeps(
+          m, [&] { m.insertBackUncompressed(Narrow::IsRowMajor ? 5 : 250, Narrow::IsRowMajor ? 250 : 5) = 1.0; });
     }
-    verify_store_throws(m, entry, [](Narrow& x) { x += VectorXd::Ones(x.rows()).asDiagonal(); });
-    verify_store_throws(m, entry, [](Narrow& x) { x = VectorXd::Ones(x.rows()).asDiagonal(); });
-    verify_store_throws(m, entry, [](Narrow& x) { x.setIdentity(); });
+    verify_bad_alloc_keeps(m, [&] { m += VectorXd::Ones(m.rows()).asDiagonal(); });
+    verify_bad_alloc_keeps(m, [&] { m = VectorXd::Ones(m.rows()).asDiagonal(); });
+    verify_bad_alloc_keeps(m, [&] { m.setIdentity(); });
     // An outer index beyond the range is not stored.
     insert_by_outer(m, 250, 5) = 3.0;
     VERIFY_IS_EQUAL(coeff_by_outer(m, 250, 5), 3.0);
@@ -2123,7 +2073,7 @@ void sparse_insert_narrow_inner_index() {
     insert_by_outer(m, 1, 2) = -1.0;
     const auto assign = [size](Narrow& x) { x = VectorXd::Ones(size).asDiagonal(); };
     if (size == 128) {
-      verify_store_throws(m, entry, assign);
+      verify_bad_alloc_keeps(m, [&] { assign(m); });
       VERIFY(!m.isCompressed());
     } else {
       assign(m);
@@ -2168,6 +2118,15 @@ void sparse_insert_narrow_inner_index() {
 #endif
 }
 
+// A triplet at (outer, inner) of a matrix with storage order Order.
+template <int Order>
+Triplet<double> outer_inner_triplet(Index outer, Index inner, double value) {
+  return Triplet<double>(int(Order == RowMajor ? outer : inner), int(Order == RowMajor ? inner : outer), value);
+}
+
+// A duplicate combiner that does not commute, which checks the order of combination.
+inline double subtract_values(double a, double b) { return a - b; }
+
 // setFromTriplets(), setFromSortedTriplets() and insertFromTriplets() with an inner coordinate beyond the range of
 // StorageIndex, or with more entries than it, throw before the matrix changes. An outer coordinate beyond it is not
 // stored and does not throw, and neither do duplicate triplets that outnumber it.
@@ -2177,9 +2136,7 @@ void sparse_triplets_narrow_inner_index() {
   using Narrow = SparseMatrix<double, Options, signed char>;
   const Index outerSize = 300, innerSize = 300;
   const auto entry = [](const Narrow& x) { return coeff_by_outer(x, 1, 2); };
-  const auto triplet = [](Index outer, Index inner, double value) {
-    return Triplet<double>(int(Narrow::IsRowMajor ? outer : inner), int(Narrow::IsRowMajor ? inner : outer), value);
-  };
+  const auto triplet = outer_inner_triplet<Options>;
   for (int fits = 0; fits < 2; ++fits) {
     const Index inner = fits ? 100 : 250;
     const std::vector<Triplet<double>> triplets = {triplet(3, 4, 1.0), triplet(5, inner, 2.0), triplet(250, 3, 3.0)};
@@ -2200,7 +2157,7 @@ void sparse_triplets_narrow_inner_index() {
         VERIFY_IS_EQUAL(coeff_by_outer(m, 5, inner), 2.0);
         VERIFY_IS_EQUAL(coeff_by_outer(m, 250, 3), 3.0);
       } else {
-        verify_store_throws(m, entry, store);
+        verify_bad_alloc_keeps(m, [&] { store(m); });
       }
     }
   }
@@ -2210,7 +2167,6 @@ void sparse_triplets_narrow_inner_index() {
   using Wide = SparseMatrix<double, Options, int>;
   std::vector<Triplet<double>> duplicates;
   for (int k = 0; k < 200; ++k) duplicates.push_back(triplet(k % 3 == 2 ? 9 : 1, k % 3 == 1 ? 5 : 2, 1.0 + k));
-  const auto subtract = [](double a, double b) { return a - b; };
   for (int method = 0; method < 3; ++method) {
     Narrow m(16, 16);
     Wide reference(16, 16);
@@ -2220,11 +2176,11 @@ void sparse_triplets_narrow_inner_index() {
       m.setFromTriplets(duplicates.begin(), duplicates.end());
       reference.setFromTriplets(duplicates.begin(), duplicates.end());
     } else if (method == 1) {
-      m.setFromTriplets(duplicates.begin(), duplicates.end(), subtract);
-      reference.setFromTriplets(duplicates.begin(), duplicates.end(), subtract);
+      m.setFromTriplets(duplicates.begin(), duplicates.end(), subtract_values);
+      reference.setFromTriplets(duplicates.begin(), duplicates.end(), subtract_values);
     } else {
-      m.insertFromTriplets(duplicates.begin(), duplicates.end(), subtract);
-      reference.insertFromTriplets(duplicates.begin(), duplicates.end(), subtract);
+      m.insertFromTriplets(duplicates.begin(), duplicates.end(), subtract_values);
+      reference.insertFromTriplets(duplicates.begin(), duplicates.end(), subtract_values);
     }
     VERIFY(m.isCompressed());
     VERIFY_IS_EQUAL(m.nonZeros(), 3);
@@ -2264,7 +2220,6 @@ void sparse_vector_narrow_inner_index() {
 #ifdef EIGEN_EXCEPTIONS
   using Narrow = SparseVector<double, ColMajor, signed char>;
   const Index n = 300;
-  const auto entry = [](const Narrow& x) { return x.coeff(1); };
   for (int fits = 0; fits < 2; ++fits) {
     const Index i = fits ? 100 : 250;
     SparseVector<double, ColMajor, int> wide(n);
@@ -2287,15 +2242,15 @@ void sparse_vector_narrow_inner_index() {
         VERIFY_IS_EQUAL(v.nonZeros(), 1);
         VERIFY_IS_EQUAL(v.coeff(i), variant == 1 ? 4.0 : 2.0);
       } else {
-        verify_store_throws(v, entry, assign);
+        verify_bad_alloc_keeps(v, [&] { assign(v); });
       }
     }
   }
   Narrow v(n);
   v.insert(1) = -1.0;
-  verify_store_throws(v, entry, [](Narrow& x) { x.insert(250) = 1.0; });
-  verify_store_throws(v, entry, [](Narrow& x) { x.coeffRef(250) = 1.0; });
-  verify_store_throws(v, entry, [](Narrow& x) { x.insertBack(250) = 1.0; });
+  verify_bad_alloc_keeps(v, [&] { v.insert(250) = 1.0; });
+  verify_bad_alloc_keeps(v, [&] { v.coeffRef(250) = 1.0; });
+  verify_bad_alloc_keeps(v, [&] { v.insertBack(250) = 1.0; });
   // 257 and 263 narrow to the stored indices 1 and 7.
   v.insert(7) = 2.0;
   VERIFY_IS_EQUAL(v.coeff(257), 0.0);
@@ -2718,13 +2673,7 @@ void sparse_reserve_bad_alloc() {
     SpMat m(3, 3);
     m.insert(1, 1) = 2.0;
     if (compressed) m.makeCompressed();
-    bool threw = false;
-    try {
-      m.reserve(Matrix<Index, Dynamic, 1>::Constant(3, tooMany / 3 + 1));
-    } catch (const std::bad_alloc&) {
-      threw = true;
-    }
-    VERIFY(threw);
+    VERIFY(throws_bad_alloc([&] { m.reserve(Matrix<Index, Dynamic, 1>::Constant(3, tooMany / 3 + 1)); }));
     VERIFY_IS_EQUAL(m.isCompressed(), compressed == 1);
     VERIFY_IS_EQUAL(m.nonZeros(), 1);
     VERIFY_IS_EQUAL(m.coeff(1, 1), std::complex<double>(2.0));
@@ -2741,19 +2690,16 @@ void sparse_reserve_bad_alloc() {
 template <int Order>
 void sparse_wide_outer_triplets() {
   using SpMat = SparseMatrix<double, Order, signed char>;
-  auto triplet = [](int outer, int inner, double value) {
-    return Triplet<double>(Order == RowMajor ? outer : inner, Order == RowMajor ? inner : outer, value);
-  };
+  const auto triplet = outer_inner_triplet<Order>;
   SpMat m(Order == RowMajor ? 300 : 3, Order == RowMajor ? 3 : 300);
   std::vector<Triplet<double>> entries = {triplet(250, 1, 1), triplet(5, 0, 2), triplet(250, 1, 10),
                                           triplet(299, 2, 3)};
-  auto subtract = [](double a, double b) { return a - b; };
   for (bool sorted : {false, true}) {
     if (sorted) {
       std::swap(entries[0], entries[1]);
-      m.setFromSortedTriplets(entries.begin(), entries.end(), subtract);
+      m.setFromSortedTriplets(entries.begin(), entries.end(), subtract_values);
     } else {
-      m.setFromTriplets(entries.begin(), entries.end(), subtract);
+      m.setFromTriplets(entries.begin(), entries.end(), subtract_values);
     }
     VERIFY_IS_EQUAL(m.nonZeros(), 3);
     VERIFY_IS_EQUAL(m.coeff(entries[2].row(), entries[2].col()), -9);
@@ -2777,15 +2723,7 @@ void sparse_assembly_count_boundaries() {
     source.insert(127, 0) = 1;
     if (compressed) source.makeCompressed();
     VERIFY_IS_EQUAL(source.isCompressed(), compressed);
-    const auto checkOverflow = [](const auto& input) {
-      bool threw = false;
-      try {
-        Narrow dest(input);
-      } catch (const std::bad_alloc&) {
-        threw = true;
-      }
-      VERIFY(threw);
-    };
+    const auto checkOverflow = [](const auto& input) { VERIFY(throws_bad_alloc([&] { Narrow dest(input); })); };
     checkOverflow(source);
     checkOverflow(2.0 * source);
   }
@@ -2845,16 +2783,12 @@ void sparse_resize_invalid_sizes() {
       // The requested inner size differs from the current one, so that assigning it before the allocation shows.
       Index rows = SpMat::IsRowMajor ? outer : 4, cols = SpMat::IsRowMajor ? 4 : outer;
       for (bool conservative : {false, true}) {
-        bool threw = false;
-        try {
+        VERIFY(throws_bad_alloc([&] {
           if (conservative)
             m.conservativeResize(rows, cols);
           else
             m.resize(rows, cols);
-        } catch (const std::bad_alloc&) {
-          threw = true;
-        }
-        VERIFY(threw);
+        }));
         VERIFY_IS_EQUAL(m.rows(), 3);
         VERIFY_IS_EQUAL(m.cols(), 3);
         VERIFY_IS_EQUAL(m.isCompressed(), compressed);

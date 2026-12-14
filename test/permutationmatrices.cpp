@@ -13,6 +13,7 @@
 #include "main.h"
 #include <Eigen/Core>
 #include <cstdint>
+#include "transpositions_test_helpers.h"
 
 using namespace std;
 template <typename MatrixType>
@@ -644,26 +645,9 @@ void transposition_structured_products(const Tr& tr) {
 
 template <typename Scalar>
 void transposition_structured_product_cases() {
-  for (Index n : {0, 1, 2, 7, 16}) {
-    Transpositions<Dynamic> dynamic(n);
-    Transpositions<Dynamic, 20, std::int8_t> narrow(n);
-    for (Index i = 0; i < n; ++i) {
-      dynamic.coeffRef(i) = internal::random<int>(0, int(n) - 1);
-      narrow.coeffRef(i) = std::int8_t(dynamic.coeff(i));
-    }
-    transposition_structured_products<Scalar>(dynamic);
-    transposition_structured_products<Scalar>(narrow);
-    const Map<Transpositions<Dynamic>> mapped(dynamic.indices().data(), n);
-    transposition_structured_products<Scalar>(mapped);
-    const TranspositionsWrapper<VectorXi> wrapper(dynamic.indices());
-    transposition_structured_products<Scalar>(wrapper);
-    RowVectorXi row = dynamic.indices().transpose();
-    const TranspositionsWrapper<RowVectorXi> rowWrapper(row);
-    transposition_structured_products<Scalar>(rowWrapper);
-  }
-  Transpositions<5, 5, short> fixed;
-  for (Index i = 0; i < 5; ++i) fixed.coeffRef(i) = internal::random<short>(0, 4);
-  transposition_structured_products<Scalar>(fixed);
+  for (Index n : {0, 1, 2, 7, 16})
+    for_each_transpositions_kind(n, [](const auto& tr) { transposition_structured_products<Scalar>(tr); });
+  transposition_structured_products<Scalar>(random_fixed_transpositions<5>());
 }
 
 // A sequence acts as P on the left of its operand and as P^-1 on the right. For a P that is not its own inverse the
@@ -690,8 +674,23 @@ void transposition_side_asymmetry() {
   VERIFY_IS_EQUAL(Matrix3i(identity * tr.transpose()), P);
 }
 
+// Products of the operand that make() builds, a temporary, with a dense matrix and with the lower triangle of a. Kept
+// past the end of their statement, they must hold copies of the operand; nested by reference they read a dead
+// temporary, which AddressSanitizer reports. The operand acts as leftReference on the left and as rightReference on
+// the right.
+template <typename Dense, typename MakeOperand, typename LeftReference, typename RightReference>
+void check_nested_by_value(const Dense& a, MakeOperand make, const LeftReference& leftReference,
+                           const RightReference& rightReference) {
+  const Dense lower = a.template triangularView<Lower>();
+  const auto dense = make() * a;
+  const auto left = make() * a.template triangularView<Lower>();
+  const auto right = a.template triangularView<Lower>() * make();
+  VERIFY_IS_EQUAL(Dense(dense), Dense(leftReference * a));
+  VERIFY_IS_EQUAL(Dense(left), Dense(leftReference * lower));
+  VERIFY_IS_EQUAL(Dense(right), Dense(lower * rightReference));
+}
+
 // tr.transpose() returns a proxy by value, so a product stored past the end of its statement must hold a copy of it.
-// Nested by reference, the products below read a dead temporary, which AddressSanitizer reports.
 void transposed_sequence_nested_by_value() {
   using Tr = Transpositions<Dynamic>;
   using Proxy = Transpose<TranspositionsBase<Tr>>;
@@ -700,13 +699,8 @@ void transposed_sequence_nested_by_value() {
   tr.indices() << 1, 2, 3, 3;
   const PermutationMatrix<Dynamic> p(tr);
   const MatrixXd a = MatrixXd::Random(4, 4);
-  const MatrixXd lower = a.triangularView<Lower>();
-  const auto dense = tr.transpose() * a;
-  const auto left = tr.transpose() * a.triangularView<Lower>();
-  const auto right = a.triangularView<Lower>() * tr.transpose();
-  VERIFY_IS_EQUAL(MatrixXd(dense), MatrixXd(p.inverse() * a));
-  VERIFY_IS_EQUAL(MatrixXd(left), MatrixXd(p.inverse() * lower));
-  VERIFY_IS_EQUAL(MatrixXd(right), MatrixXd(lower * p));
+  check_nested_by_value(
+      a, [&] { return tr.transpose(); }, p.inverse(), p);
 }
 
 // A Map over the indices of a sequence is often a temporary. Products nest it by value, as does the transpose
@@ -720,17 +714,10 @@ void mapped_sequence_nested_by_value() {
   Transpositions<4> tr;
   tr.indices() = Map<const Vector4i>(indices);
   const Matrix4d a = Matrix4d::Random();
-  const Matrix4d lower = a.triangularView<Lower>();
-  const auto dense = Mapped(indices) * a;
-  const auto left = Mapped(indices) * a.triangularView<Lower>();
-  const auto right = a.triangularView<Lower>() * Mapped(indices);
-  const auto transposedLeft = Mapped(indices).transpose() * a.triangularView<Lower>();
-  const auto transposedRight = a.triangularView<Lower>() * Mapped(indices).transpose();
-  VERIFY_IS_EQUAL(Matrix4d(dense), Matrix4d(tr * a));
-  VERIFY_IS_EQUAL(Matrix4d(left), Matrix4d(tr * lower));
-  VERIFY_IS_EQUAL(Matrix4d(right), Matrix4d(lower * tr));
-  VERIFY_IS_EQUAL(Matrix4d(transposedLeft), Matrix4d(tr.transpose() * lower));
-  VERIFY_IS_EQUAL(Matrix4d(transposedRight), Matrix4d(lower * tr.transpose()));
+  check_nested_by_value(
+      a, [&] { return Mapped(indices); }, tr, tr);
+  check_nested_by_value(
+      a, [&] { return Mapped(indices).transpose(); }, tr.transpose(), tr.transpose());
 }
 
 // Generic code that holds the base class of a sequence gets the same products as code that holds the derived type.

@@ -6,6 +6,7 @@
 #include <random>
 #include <set>
 #include <vector>
+#include "sparse_bench_matrices.h"
 
 using namespace Eigen;
 
@@ -41,42 +42,17 @@ static void BM_SparseTranspose(benchmark::State& state) {
 // Args: {size, density*10000}: 1%, 0.5%, 0.1%, 0.04%
 BENCHMARK(BM_SparseTranspose)->ArgsProduct({{1000, 10000}, {100, 50, 10, 4}});
 
-static SpMat fromTriplets(Index rows, Index cols, const Triplets& t) {
-  SpMat m(rows, cols);
-  m.setFromTriplets(t.begin(), t.end());
-  return m;
-}
-
-// 5-point Laplacian on an n x n grid.
-static SpMat laplacian2d(int n) {
-  Triplets t;
-  for (int y = 0; y < n; ++y)
-    for (int x = 0; x < n; ++x) {
-      int i = y * n + x;
-      t.emplace_back(i, i, 4);
-      if (x > 0) t.emplace_back(i, i - 1, -1);
-      if (x + 1 < n) t.emplace_back(i, i + 1, -1);
-      if (y > 0) t.emplace_back(i, i - n, -1);
-      if (y + 1 < n) t.emplace_back(i, i + n, -1);
-    }
-  return fromTriplets(n * n, n * n, t);
-}
-
-// perCol entries per column in uniformly random rows.
-static SpMat randomColumns(int rows, int cols, int perCol, unsigned seed) {
-  std::mt19937 g(seed);
-  std::uniform_int_distribution<int> row(0, rows - 1);
-  Triplets t;
-  for (int j = 0; j < cols; ++j)
-    for (int q = 0; q < perCol; ++q) t.emplace_back(row(g), j, Scalar(q + 1));
-  return fromTriplets(rows, cols, t);
+// perCol entries per column in uniformly random rows, the q-th valued q + 1.
+static SpMat columnsOfIndex(int rows, int cols, int perCol, unsigned seed) {
+  return sparse_bench::randomColumns<SpMat>(rows, cols, perCol, seed,
+                                            [](std::mt19937&, int q) { return Scalar(q + 1); });
 }
 
 // A storage-order change of matrices whose destination vectors are written close together (banded) or anywhere
 // (random rows, and a stencil times a random prolongator, the result an AMG setup converts).
 static const SpMat& orderChangeCase(int c) {
-  static const SpMat cases[] = {laplacian2d(500), randomColumns(200000, 200000, 8, 1),
-                                SpMat(laplacian2d(500) * randomColumns(250000, 62500, 4, 2))};
+  static const SpMat cases[] = {sparse_bench::laplacian2d<SpMat>(500), columnsOfIndex(200000, 200000, 8, 1),
+                                SpMat(sparse_bench::laplacian2d<SpMat>(500) * columnsOfIndex(250000, 62500, 4, 2))};
   return cases[c];
 }
 

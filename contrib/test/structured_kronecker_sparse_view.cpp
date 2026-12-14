@@ -10,6 +10,7 @@
 #include "main.h"
 
 #include <contrib/Eigen/StructuredMatrices>
+#include "sparse_test_helpers.h"
 #include "structured_test_helpers.h"
 
 using namespace Eigen;
@@ -51,7 +52,7 @@ void check_view(const Op& K) {
     VERIFY(!bool(ref));
   }
   VERIFY_IS_EQUAL(count, M.nonZeros());
-  VERIFY(internal::evaluator<View>(V).nonZerosEstimate() >= count);
+  VERIFY(nonzeros_estimate(V) >= count);
 
   Sparse S;
   S = V;

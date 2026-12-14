@@ -194,13 +194,7 @@ void test_simplicial_cholesky_narrow_index() {
   VERIFY_IS_APPROX(solver.solve(b), VectorXd::Ones(highest));
 #ifdef EIGEN_EXCEPTIONS
   for (Index n : {highest + 1, Index(300)}) {
-    bool threw = false;
-    try {
-      solver.compute(diagonal(n));
-    } catch (const std::bad_alloc&) {
-      threw = true;
-    }
-    VERIFY(threw);
+    VERIFY(throws_bad_alloc([&] { solver.compute(diagonal(n)); }));
     // The solver still holds the factorization of the first matrix.
     VERIFY_IS_EQUAL(solver.rows(), highest);
     VERIFY_IS_APPROX(solver.solve(b), VectorXd::Ones(highest));

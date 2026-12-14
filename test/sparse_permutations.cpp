@@ -33,6 +33,7 @@ static long int nb_temporaries;
 #include <cstdint>
 #include "sparse.h"
 #include "sparse_test_helpers.h"
+#include "transpositions_test_helpers.h"
 #include "MovableScalar.h"
 
 template <typename T>
@@ -45,6 +46,14 @@ bool is_sorted(const T& mat) {
     }
   }
   return true;
+}
+
+// R must have sorted inner indices and hold the same matrix as expected.
+template <typename Dst, typename Expected>
+void verify_sorted_matches(const Dst& R, const Expected& expected) {
+  using DenseMat = Matrix<typename Dst::Scalar, Dynamic, Dynamic>;
+  VERIFY(is_sorted(R));
+  VERIFY_IS_APPROX(DenseMat(R), DenseMat(expected));
 }
 
 template <typename T>
@@ -313,33 +322,28 @@ void sparse_selfadjoint_mixed_index() {
   using DenseMat = Matrix<Scalar, Dynamic, Dynamic>;
   using DstMatrix = SparseMatrix<Scalar, DstOrder, DstIndex>;
   const Index n = internal::random<Index>(1, 20);
-  DenseMat D = (DenseMat::Random(n, n).array().abs() < 0.5).select(DenseMat::Random(n, n), Scalar(0));
+  DenseMat D = random_sparse_dense<DenseMat>(n, n, 0.5);
   D.diagonal() = D.diagonal().real().template cast<Scalar>();
   const SparseMatrix<Scalar, SrcOrder, SrcIndex> A = D.sparseView();
   const DenseMat full = D.template selfadjointView<Lower>();
-  PermutationMatrix<Dynamic, Dynamic, SrcIndex> p(n);
-  p.setIdentity();
-  for (Index i = 0; i < n; ++i) std::swap(p.indices()(i), p.indices()(internal::random<Index>(0, n - 1)));
+  PermutationMatrix<Dynamic, Dynamic, SrcIndex> p;
+  randomPermutationVector(p.indices(), n);
   const DenseMat P = p.toDenseMatrix().template cast<Scalar>();
   const DenseMat twisted = P * full * P.transpose();
 
   DstMatrix R;
-  auto check = [&](const DenseMat& expected) {
-    VERIFY(is_sorted(R));
-    VERIFY_IS_APPROX(DenseMat(R), expected);
-  };
   R = A.template selfadjointView<Lower>();
-  check(full);
+  verify_sorted_matches(R, full);
   R = (Scalar(2) * A).template selfadjointView<Lower>();
-  check(Scalar(2) * full);
+  verify_sorted_matches(R, Scalar(2) * full);
   R += A.template selfadjointView<Lower>();
-  check(Scalar(3) * full);
+  verify_sorted_matches(R, Scalar(3) * full);
   R -= (Scalar(2) * A).template selfadjointView<Lower>();
-  check(full);
+  verify_sorted_matches(R, full);
   R = A.template selfadjointView<Lower>().twistedBy(p);
-  check(twisted);
+  verify_sorted_matches(R, twisted);
   R = A.twistedBy(p);
-  check(P * D * P.transpose());
+  verify_sorted_matches(R, P * D * P.transpose());
 
   // A triangle-to-triangle copy does not sort the inner indices.
   R.resize(n, n);
@@ -350,22 +354,6 @@ void sparse_selfadjoint_mixed_index() {
   R.template selfadjointView<Upper>() = A.template selfadjointView<Lower>().twistedBy(p);
   VERIFY_IS_APPROX(DenseMat(R), DenseMat(twisted.template triangularView<Upper>()));
 }
-
-#ifdef EIGEN_EXCEPTIONS
-template <typename DstMatrix, typename Assign>
-void verify_bad_alloc_keeps(DstMatrix& dst, Assign assign) {
-  const MatrixXd before = dst;
-  bool threw = false;
-  try {
-    assign();
-  } catch (const std::bad_alloc&) {
-    threw = true;
-  }
-  VERIFY(threw);
-  VERIFY_IS_EQUAL(dst.rows(), before.rows());
-  VERIFY((MatrixXd(dst).array() == before.array()).all());
-}
-#endif
 
 // Selfadjoint copies into a destination with a narrower StorageIndex. The entry count and every stored inner index must
 // fit it, or std::bad_alloc is thrown and the destination keeps its contents. The dimension may exceed its range.
@@ -649,21 +637,15 @@ void verify_full_copy_throws(const Src& src) {
   for (int direct = 0; direct < 3; ++direct) {
     Dst dst(2, 2);
     dst.insert(1, 0) = 3.0;
-    bool threw = false;
-    try {
+    verify_bad_alloc_keeps(dst, [&] {
       if (direct == 1)
         internal::symm_to_fullsymm<Mode, false>(src, dst);
       else if (direct == 2)
         internal::permute_symm_to_fullsymm<Mode, false>(src, dst, nullptr);
       else
         dst = src.template selfadjointView<Mode>();
-    } catch (const std::bad_alloc&) {
-      threw = true;
-    }
-    VERIFY(threw);
+    });
     VERIFY_IS_EQUAL(dst.rows(), 2);
-    VERIFY_IS_EQUAL(dst.nonZeros(), 1);
-    VERIFY_IS_EQUAL(dst.coeff(1, 0), 3.0);
   }
 #else
   EIGEN_UNUSED_VARIABLE(src);
@@ -726,53 +708,45 @@ void sparse_permutation_products() {
   using DenseMat = Matrix<double, Dynamic, Dynamic>;
   using Perm = PermutationMatrix<Dynamic, Dynamic, int>;
   const Index n = internal::random<Index>(1, 20);
-  DenseMat D = (DenseMat::Random(n, n).array().abs() < 0.3).select(DenseMat::Random(n, n), 0.0);
+  DenseMat D = random_sparse_dense<DenseMat>(n, n, 0.3);
   SrcMatrix A = D.sparseView();
-  Perm p(n), q(n);
-  p.setIdentity();
-  q.setIdentity();
-  for (Index i = 0; i < n; ++i) {
-    std::swap(p.indices()(i), p.indices()(internal::random<Index>(0, n - 1)));
-    std::swap(q.indices()(i), q.indices()(internal::random<Index>(0, n - 1)));
-  }
+  Perm p, q;
+  randomPermutationVector(p.indices(), n);
+  randomPermutationVector(q.indices(), n);
   const DenseMat P = p.toDenseMatrix().cast<double>(), Q = q.toDenseMatrix().cast<double>();
   DstMatrix R;
-  auto check = [&](const DenseMat& expected) {
-    VERIFY(is_sorted(R));
-    VERIFY_IS_APPROX(DenseMat(R), expected);
-  };
 
   R = p * A;
-  check(P * D);
+  verify_sorted_matches(R, P * D);
   R = A * q;
-  check(D * Q);
+  verify_sorted_matches(R, D * Q);
   R = p.inverse() * A;
-  check(P.transpose() * D);
+  verify_sorted_matches(R, P.transpose() * D);
   R = A * q.transpose();
-  check(D * Q.transpose());
+  verify_sorted_matches(R, D * Q.transpose());
   R = p * A * q;
-  check(P * D * Q);
+  verify_sorted_matches(R, P * D * Q);
   R = (p * A) * q;
-  check(P * D * Q);
+  verify_sorted_matches(R, P * D * Q);
   R = p * (A * q);
-  check(P * D * Q);
+  verify_sorted_matches(R, P * D * Q);
   R = p * A * p.transpose();
-  check(P * D * P.transpose());
+  verify_sorted_matches(R, P * D * P.transpose());
   R = p.inverse() * A * q.inverse();
-  check(P.transpose() * D * Q.transpose());
+  verify_sorted_matches(R, P.transpose() * D * Q.transpose());
   R = p.transpose() * (A * p);
-  check(P.transpose() * D * P);
+  verify_sorted_matches(R, P.transpose() * D * P);
   R = (p * A) * p.inverse();
-  check(P * D * P.transpose());
+  verify_sorted_matches(R, P * D * P.transpose());
   R = (p * A * q) * p.inverse();
-  check(P * D * Q * P.transpose());
+  verify_sorted_matches(R, P * D * Q * P.transpose());
   R = p * (2.0 * A) * q;
-  check(P * (2.0 * D) * Q);
+  verify_sorted_matches(R, P * (2.0 * D) * Q);
   R = (A * q).eval() * p;
-  check(D * Q * P);
+  verify_sorted_matches(R, D * Q * P);
 
   R = A.twistedBy(p);
-  check(P * D * P.transpose());
+  verify_sorted_matches(R, P * D * P.transpose());
 }
 
 // Checks a sparse-permutation product nested in other expressions, which traverse it in the storage order that
@@ -786,39 +760,35 @@ void check_nested_permutation_product(const Xpr& xpr, const DenseMat& expected) 
   VERIFY_IS_EQUAL(xpr.rows(), rows);
   VERIFY_IS_EQUAL(xpr.cols(), cols);
   DstMatrix R;
-  auto check = [&](const DenseMat& reference) {
-    VERIFY(is_sorted(R));
-    VERIFY_IS_APPROX(DenseMat(R), reference);
-  };
 
   R = xpr + xpr;
-  check(expected + expected);
+  verify_sorted_matches(R, expected + expected);
   R = Scalar(2) * xpr;
-  check(Scalar(2) * expected);
+  verify_sorted_matches(R, Scalar(2) * expected);
   R = xpr.transpose();
-  check(expected.transpose());
+  verify_sorted_matches(R, expected.transpose());
   R = xpr.cwiseProduct(xpr);
-  check(expected.cwiseProduct(expected));
+  verify_sorted_matches(R, expected.cwiseProduct(expected));
 
   DenseMat upper = expected;
   for (Index j = 0; j < cols; ++j) upper.col(j).tail(rows - numext::mini(rows, j + 1)).setZero();
   R = xpr.template triangularView<Upper>();
-  check(upper);
+  verify_sorted_matches(R, upper);
 
   const Index r0 = internal::random<Index>(0, rows - 1), c0 = internal::random<Index>(0, cols - 1);
   const Index nr = internal::random<Index>(1, rows - r0), nc = internal::random<Index>(1, cols - c0);
   R = xpr.block(r0, c0, nr, nc);
-  check(expected.block(r0, c0, nr, nc));
+  verify_sorted_matches(R, expected.block(r0, c0, nr, nc));
   R = xpr.col(c0);
-  check(expected.col(c0));
+  verify_sorted_matches(R, expected.col(c0));
   R = xpr.row(r0);
-  check(expected.row(r0));
+  verify_sorted_matches(R, expected.row(r0));
 
   const DenseVec left = DenseVec::Random(rows), right = DenseVec::Random(cols);
   R = left.asDiagonal() * xpr;
-  check(left.asDiagonal() * expected);
+  verify_sorted_matches(R, left.asDiagonal() * expected);
   R = xpr * right.asDiagonal();
-  check(expected * right.asDiagonal());
+  verify_sorted_matches(R, expected * right.asDiagonal());
 
   VERIFY_IS_EQUAL(bool(internal::traits<Xpr>::Flags & RowMajorBit),
                   bool(internal::evaluator<Xpr>::Flags & RowMajorBit));
@@ -836,7 +806,7 @@ void sparse_permutation_nesting() {
   using DenseMat = Matrix<double, Dynamic, Dynamic>;
   using Perm = PermutationMatrix<Dynamic, Dynamic, int>;
   const Index n = internal::random<Index>(1, 20);
-  DenseMat D = (DenseMat::Random(n, n).array().abs() < 0.3).select(DenseMat::Random(n, n), 0.0);
+  DenseMat D = random_sparse_dense<DenseMat>(n, n, 0.3);
   const SparseType A = D.sparseView();
   VectorXi pi, qi;
   randomPermutationVector(pi, n);
@@ -987,19 +957,12 @@ void sparse_permutation_narrow_destination() {
       for (int side = 0; side < 2; ++side) {
         Narrow dst(2, 2);
         dst.insert(1, 0) = 3.0;
-        bool threw = false;
-        try {
+        verify_bad_alloc_keeps(dst, [&] {
           if (side == 0)
             dst = A * p;
           else
             dst = p * A;
-        } catch (const std::bad_alloc&) {
-          threw = true;
-        }
-        VERIFY(threw);
-        VERIFY_IS_EQUAL(dst.rows(), 2);
-        VERIFY_IS_EQUAL(dst.nonZeros(), 1);
-        VERIFY_IS_EQUAL(dst.coeff(1, 0), 3.0);
+        });
       }
 #endif
     }
@@ -1064,51 +1027,37 @@ void sparse_transposition_products(const Tr& tr) {
   using DstMatrix = SparseMatrix<Scalar, DstOrder>;
   using DenseMat = Matrix<Scalar, Dynamic, Dynamic>;
   const Index n = tr.size();
-  const DenseMat D = (DenseMat::Random(n, n).array().abs() < 0.3).select(DenseMat::Random(n, n), Scalar(0));
+  const DenseMat D = random_sparse_dense<DenseMat>(n, n, 0.3);
   const SrcMatrix A = D.sparseView();
   DstMatrix R;
-  auto check = [&](const DenseMat& expected) {
-    VERIFY(is_sorted(R));
-    VERIFY_IS_APPROX(DenseMat(R), expected);
-  };
   VERIFY((std::is_same<decltype(tr * A), SrcMatrix>::value));
   VERIFY((std::is_same<decltype(A * tr.transpose()), SrcMatrix>::value));
 
   R = tr * A;
-  check(tr * D);
+  verify_sorted_matches(R, tr * D);
   R = A * tr;
-  check(D * tr);
+  verify_sorted_matches(R, D * tr);
   R = tr.transpose() * A;
-  check(tr.transpose() * D);
+  verify_sorted_matches(R, tr.transpose() * D);
   R = A * tr.inverse();
-  check(D * tr.inverse());
+  verify_sorted_matches(R, D * tr.inverse());
   R = tr * A * tr.transpose();
-  check(tr * D * tr.transpose());
+  verify_sorted_matches(R, tr * D * tr.transpose());
   R = tr.adjoint() * (A * tr);
-  check(tr.adjoint() * (D * tr).eval());
+  verify_sorted_matches(R, tr.adjoint() * (D * tr).eval());
   R = tr * (Scalar(2) * A);
-  check(tr * (Scalar(2) * D).eval());
+  verify_sorted_matches(R, tr * (Scalar(2) * D).eval());
   R = (tr * A) + A * tr;
-  check(DenseMat(tr * D) + DenseMat(D * tr));
+  verify_sorted_matches(R, DenseMat(tr * D) + DenseMat(D * tr));
   VERIFY_IS_APPROX(DenseMat(tr * A), DenseMat(tr * D));
 }
 
 template <typename Scalar, int SrcOrder, int DstOrder>
 void sparse_transposition_product_cases() {
-  for (Index n : {Index(0), Index(1), Index(7), Index(20)}) {
-    Transpositions<Dynamic> dynamic(n);
-    Transpositions<Dynamic, 20, std::int8_t> narrow(n);
-    for (Index i = 0; i < n; ++i) {
-      dynamic.coeffRef(i) = internal::random<int>(0, int(n) - 1);
-      narrow.coeffRef(i) = std::int8_t(dynamic.coeff(i));
-    }
-    sparse_transposition_products<Scalar, SrcOrder, DstOrder>(dynamic);
-    sparse_transposition_products<Scalar, SrcOrder, DstOrder>(narrow);
-    const Map<Transpositions<Dynamic>> mapped(dynamic.indices().data(), n);
-    sparse_transposition_products<Scalar, SrcOrder, DstOrder>(mapped);
-    const TranspositionsWrapper<VectorXi> wrapper(dynamic.indices());
-    sparse_transposition_products<Scalar, SrcOrder, DstOrder>(wrapper);
-  }
+  // n = 20 fills the bounded kind to its capacity.
+  for (Index n : {Index(0), Index(1), Index(7), Index(20)})
+    for_each_transpositions_kind<false, 20>(
+        n, [](const auto& tr) { sparse_transposition_products<Scalar, SrcOrder, DstOrder>(tr); });
 }
 
 // Generic code that holds the base class of a sequence gets the same sparse products as the derived type.
@@ -1118,7 +1067,7 @@ void sparse_transposition_base_operand(const TranspositionsBase<Derived>& base) 
   const Derived& tr = base.derived();
   const Index n = base.size();
   using DenseMat = MatrixXd;
-  const DenseMat D = (DenseMat::Random(n, n).array().abs() < 0.3).select(DenseMat::Random(n, n), 0.0);
+  const DenseMat D = random_sparse_dense<DenseMat>(n, n, 0.3);
   const Sparse A = D.sparseView();
   const auto transposed = base.transpose();
   VERIFY((std::is_same<decltype(base * A), Sparse>::value));

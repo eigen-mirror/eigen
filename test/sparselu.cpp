@@ -296,13 +296,7 @@ void test_sparselu_narrow_index() {
   VERIFY_IS_EQUAL(atLimit.cols(), highest - 1);
 #ifdef EIGEN_EXCEPTIONS
   for (Index n : {Index(300), highest}) {
-    bool threw = false;
-    try {
-      lu.compute(diagonal(n));
-    } catch (const std::bad_alloc&) {
-      threw = true;
-    }
-    VERIFY(threw);
+    VERIFY(throws_bad_alloc([&] { lu.compute(diagonal(n)); }));
     // The solver still holds the factorization of the first matrix.
     VERIFY_IS_EQUAL(lu.cols(), 8);
     VERIFY_IS_EQUAL(lu.info(), Success);

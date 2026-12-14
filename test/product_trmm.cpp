@@ -275,13 +275,7 @@ void trmm_panel_boundaries() {
 // public products above never slice a diagonal block into horizontal panels there; a hand-set blocking does.
 template <typename Scalar, int Mode, int LhsOrder>
 void trmm_wide_depth_blocks() {
-  struct Blocking : internal::level3_blocking<Scalar, Scalar> {
-    Blocking(Index mc, Index nc, Index kc) {
-      this->m_mc = mc;
-      this->m_nc = nc;
-      this->m_kc = kc;
-    }
-  };
+  using Blocking = fixed_level3_blocking<Scalar>;
   using Kernel = internal::product_triangular_matrix_matrix<Scalar, Index, Mode, true, LhsOrder, false, ColMajor, false,
                                                             ColMajor, 1>;
   using Lhs = Matrix<Scalar, Dynamic, Dynamic, LhsOrder>;
@@ -311,13 +305,7 @@ void trmm_wide_depth_blocks() {
 // the block size does not fit Index.
 template <typename Scalar>
 void trmm_blocks_up_to_largest_index() {
-  struct Blocking : internal::level3_blocking<Scalar, Scalar> {
-    Blocking(Index mc, Index kc) {
-      this->m_mc = mc;
-      this->m_nc = 1;
-      this->m_kc = kc;
-    }
-  };
+  using Blocking = fixed_level3_blocking<Scalar>;
   using LeftLower = internal::product_triangular_matrix_matrix<Scalar, Index, Lower, true, ColMajor, false, ColMajor,
                                                                false, ColMajor, 1>;
   using LeftUpper = internal::product_triangular_matrix_matrix<Scalar, Index, Upper, true, ColMajor, false, ColMajor,
@@ -336,13 +324,13 @@ void trmm_blocks_up_to_largest_index() {
   // faults. Linux backs pages that are only read with its zero page: they take address space, but no memory.
   const test::GuardPageBuffer buffer(std::size_t(n) * sizeof(Scalar));
   const Scalar* column = buffer.place_at_end<Scalar>(std::size_t(n));
-  Blocking rowBlocks(block, 1);
+  Blocking rowBlocks(block, 1, 1);
   LeftLower::run(n, 0, 1, column, n, &one, 1, &res, 1, n, one, rowBlocks);
   RightLower::run(n, 0, 1, column, n, &one, 1, &res, 1, n, one, rowBlocks);
 
   // Depth blocks of a product without rows or columns access no coefficient: a 0 x n upper trapezoid times n x 0, and
   // 0 x n times an n x 0 lower trapezoid.
-  Blocking depthBlocks(1, block);
+  Blocking depthBlocks(1, 1, block);
   LeftUpper::run(0, 0, n, &one, 1, &one, n, &res, 1, 1, one, depthBlocks);
   RightLower::run(0, 0, n, &one, 1, &one, n, &res, 1, 1, one, depthBlocks);
   VERIFY_IS_EQUAL(res, Scalar(0));

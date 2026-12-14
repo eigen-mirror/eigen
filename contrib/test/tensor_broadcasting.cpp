@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "exception_test_helpers.h"
 
 #include <Eigen/Tensor>
 
@@ -359,13 +360,10 @@ static void test_broadcast_size_overflow() {
   const auto rejected = [](const auto& input, const array<long long, 2>& factors) {
     const auto expr = input.broadcast(factors);
     DefaultDevice device;
-    try {
+    return throws_bad_alloc([&] {
       TensorEvaluator<const decltype(expr), DefaultDevice> evaluator(expr, device);
       EIGEN_UNUSED_VARIABLE(evaluator);
-    } catch (const std::bad_alloc&) {
-      return true;
-    }
-    return false;
+    });
   };
   const Tensor<float, 2, Layout, int> unit(1, 1);
   VERIFY(!rejected(unit, {{(std::numeric_limits<int>::max)(), 1}}));

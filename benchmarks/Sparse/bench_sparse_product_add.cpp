@@ -11,65 +11,28 @@
 #include <random>
 #include <string>
 #include <vector>
+#include "sparse_bench_matrices.h"
 using namespace Eigen;
 using SpMat = SparseMatrix<double, ColMajor, int>;
 using SpMatR = SparseMatrix<double, RowMajor, int>;
 using Trip = Triplet<double, int>;
+using sparse_bench::fromTriplets;
+using sparse_bench::hexahedra;
+using sparse_bench::laplacian2d;
 
-static SpMat fromTriplets(Index r, Index c, std::vector<Trip>& t) {
-  SpMat m(r, c);
-  m.setFromTriplets(t.begin(), t.end());
-  return m;
-}
-static SpMat lap2d(int k) {
-  std::vector<Trip> t;
-  for (int a = 0; a < k; ++a)
-    for (int b = 0; b < k; ++b) {
-      int n = a * k + b;
-      t.emplace_back(n, n, 4.0);
-      if (a) t.emplace_back(n, n - k, -1.0);
-      if (a + 1 < k) t.emplace_back(n, n + k, -1.0);
-      if (b) t.emplace_back(n, n - 1, -1.0);
-      if (b + 1 < k) t.emplace_back(n, n + 1, -1.0);
-    }
-  return fromTriplets(k * k, k * k, t);
-}
-static SpMat randmat(int rows, int cols, int perCol, unsigned seed) {
-  std::mt19937 g(seed);
-  std::uniform_int_distribution<int> d(0, rows - 1);
+// Random values in [-1, 1].
+static SpMat randomValues(int rows, int cols, int perCol, unsigned seed) {
   std::uniform_real_distribution<double> v(-1.0, 1.0);
-  std::vector<Trip> t;
-  for (int j = 0; j < cols; ++j)
-    for (int q = 0; q < perCol; ++q) t.emplace_back(d(g), j, v(g));
-  return fromTriplets(rows, cols, t);
+  return sparse_bench::randomColumns<SpMat>(rows, cols, perCol, seed, [&](std::mt19937& g, int) { return v(g); });
 }
-static SpMat banded(int n, int bw) {
-  std::vector<Trip> t;
-  for (int j = 0; j < n; ++j)
-    for (int i = std::max(0, j - bw); i <= std::min(n - 1, j + bw); ++i) t.emplace_back(i, j, 1.0 + (i + j) % 3);
-  return fromTriplets(n, n, t);
+static SpMat bandedValues(int n, int bw) {
+  return sparse_bench::banded<SpMat>(n, bw, [](int i, int j) { return 1.0 + (i + j) % 3; });
 }
-// Trilinear hexahedra on a k^3 node grid, 3 dof per node: 81 entries per interior column, in 9 clusters.
-static SpMat fehex(int k) {
-  std::vector<Trip> t;
-  for (int a = 0; a + 1 < k; ++a)
-    for (int b = 0; b + 1 < k; ++b)
-      for (int e = 0; e + 1 < k; ++e) {
-        int dof[24];
-        int q = 0;
-        for (int da = 0; da < 2; ++da)
-          for (int db = 0; db < 2; ++db)
-            for (int de = 0; de < 2; ++de)
-              for (int f = 0; f < 3; ++f) dof[q++] = 3 * (((a + da) * k + b + db) * k + e + de) + f;
-        for (int r : dof)
-          for (int w : dof) t.emplace_back(r, w, 1.0);
-      }
-  return fromTriplets(3 * k * k * k, 3 * k * k * k, t);
-}
+
 static SpMat identity(int n, double value) {
   std::vector<Trip> t;
   for (int k = 0; k < n; ++k) t.emplace_back(k, k, value);
-  return fromTriplets(n, n, t);
+  return fromTriplets<SpMat>(n, n, t);
 }
 
 // D = C + A * B. The addend C has the pattern of an operand (a shifted operator, M + K^2), of the product itself (a
@@ -83,33 +46,33 @@ struct AddCase {
 static std::vector<AddCase>& addcases() {
   static std::vector<AddCase> c;
   if (c.empty()) {
-    SpMat L = lap2d(500);
+    SpMat L = laplacian2d<SpMat>(500);
     c.push_back({"lap2d500^2+L", L, L, L});
     c.push_back({"lap2d500^2+L^2", L, L, SpMat(L * L)});
-    SpMat H = fehex(16);
+    SpMat H = hexahedra<SpMat>(16);
     c.push_back({"fehex16^2+H", H, H, H});
-    SpMat Bd = banded(200000, 4);
+    SpMat Bd = bandedValues(200000, 4);
     c.push_back({"band200k_9^2+B", Bd, Bd, Bd});
-    SpMat R = randmat(200000, 200000, 8, 1);
+    SpMat R = randomValues(200000, 200000, 8, 1);
     c.push_back({"rand200k_8^2+R", R, R, R});
     // Galerkin products of algebraic multigrid: R A and A P, added to an operand-shaped matrix.
-    SpMat P = randmat(250000, 62500, 4, 6);
+    SpMat P = randomValues(250000, 62500, 4, 6);
     SpMat Pt = P.transpose();
     c.push_back({"RtA_lap+Rt", Pt, L, Pt});
     c.push_back({"AP_lap+P", L, P, P});
-    SpMat S = randmat(20000, 20000, 60, 7);
+    SpMat S = randomValues(20000, 20000, 60, 7);
     c.push_back({"rand20k_60^2+S", S, S, S});
     // Normal equations with Tikhonov regularization, A^T A + lambda I.
-    SpMat N = randmat(20000, 5000, 8, 8);
+    SpMat N = randomValues(20000, 5000, 8, 8);
     c.push_back({"normal20000x5000_8+I", SpMat(N.transpose()), N, identity(5000, 0.1)});
     // Mid-size and small products, whose marker and tables stay in cache.
-    SpMat M = randmat(1000, 1000, 6, 9);
+    SpMat M = randomValues(1000, 1000, 6, 9);
     c.push_back({"rand1000_6^2+M", M, M, M});
-    SpMat Ls = lap2d(100);
+    SpMat Ls = laplacian2d<SpMat>(100);
     c.push_back({"lap2d100^2+L", Ls, Ls, Ls});
-    c.push_back(
-        {"narrow400_2x7+rand2", randmat(400, 5000, 2, 10), randmat(5000, 20000, 7, 11), randmat(400, 20000, 2, 12)});
-    c.push_back({"rand200k_8^2+R^2+N", R, R, SpMat(SpMat(R * R) + randmat(200000, 200000, 1, 13))});
+    c.push_back({"narrow400_2x7+rand2", randomValues(400, 5000, 2, 10), randomValues(5000, 20000, 7, 11),
+                 randomValues(400, 20000, 2, 12)});
+    c.push_back({"rand200k_8^2+R^2+N", R, R, SpMat(SpMat(R * R) + randomValues(200000, 200000, 1, 13))});
     c.push_back({"fehex16^2+H^2", H, H, SpMat(H * H)});
     SpMat cut = L * L;
     Index last = cut.outerSize() - 1;

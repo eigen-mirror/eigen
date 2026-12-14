@@ -16,6 +16,7 @@
 #define EIGEN_RUNTIME_NO_MALLOC
 
 #include "main.h"
+#include "exception_test_helpers.h"
 #include "fp_control.h"
 #include "tridiag_test_matrices.h"
 #include <Eigen/SVD>
@@ -253,14 +254,9 @@ void bdcsvd_small_input_full_unitary(Index rows, Index cols) {
   const RealScalar bound = RealScalar(16 * (std::max)(rows, cols)) * NumTraits<RealScalar>::epsilon();
   const auto verify = [&](const BDCSVD<MatrixType, Options>& svd, const MatrixType& a) {
     VERIFY_IS_EQUAL(svd.info(), Success);
-    const auto& u = svd.matrixU();
-    const auto& v = svd.matrixV();
-    VERIFY_IS_EQUAL(u.cols(), rows > cols ? rows : n);
-    VERIFY_IS_EQUAL(v.cols(), cols > rows ? cols : n);
-    VERIFY((a - u.leftCols(n) * svd.singularValues().asDiagonal() * v.leftCols(n).adjoint()).norm() <=
-           bound * a.norm());
-    VERIFY((u.adjoint() * u - Mat::Identity(u.cols(), u.cols())).norm() <= bound);
-    VERIFY((v.adjoint() * v - Mat::Identity(v.cols(), v.cols())).norm() <= bound);
+    VERIFY_IS_EQUAL(svd.matrixU().cols(), rows > cols ? rows : n);
+    VERIFY_IS_EQUAL(svd.matrixV().cols(), cols > rows ? cols : n);
+    svd_check_backward_error(a, svd.matrixU(), svd.singularValues(), svd.matrixV(), bound);
   };
   const MatrixType a = MatrixType::Random(rows, cols);
   BDCSVD<MatrixType, Options> svd(rows, cols);
@@ -319,12 +315,7 @@ void bdcsvd_default_switch_sizes() {
         VERIFY_IS_EQUAL(svd.info(), Success);
         // Backward error and loss of orthogonality stay within 16 m eps.
         const RealScalar bound = RealScalar(16 * m) * NumTraits<RealScalar>::epsilon();
-        const RealScalar residual =
-            (a - svd.matrixU() * svd.singularValues().asDiagonal() * svd.matrixV().adjoint()).norm();
-        VERIFY(residual <= bound * a.norm());
-        const Mat identity = Mat::Identity(n, n);
-        VERIFY((svd.matrixU().adjoint() * svd.matrixU() - identity).norm() <= bound);
-        VERIFY((svd.matrixV().adjoint() * svd.matrixV() - identity).norm() <= bound);
+        svd_check_backward_error(a, svd.matrixU(), svd.singularValues(), svd.matrixV(), bound);
         // Both are backward stable, and ||sigma(A + E) - sigma(A)||_2 <= ||E||_F (Mirsky).
         const JacobiSVD<Mat> reference(a);
         VERIFY((svd.singularValues() - reference.singularValues()).norm() <= bound * a.norm());
@@ -346,11 +337,7 @@ void bdcsvd_default_switch_sizes() {
     svd.compute(diagonal, superdiagonal);
     VERIFY_IS_EQUAL(svd.info(), Success);
     const RealScalar bound = RealScalar(16 * n) * NumTraits<RealScalar>::epsilon();
-    VERIFY((b - svd.matrixU() * svd.singularValues().asDiagonal() * svd.matrixV().adjoint()).norm() <=
-           bound * b.norm());
-    const Mat identity = Mat::Identity(n, n);
-    VERIFY((svd.matrixU().adjoint() * svd.matrixU() - identity).norm() <= bound);
-    VERIFY((svd.matrixV().adjoint() * svd.matrixV() - identity).norm() <= bound);
+    svd_check_backward_error(b, svd.matrixU(), svd.singularValues(), svd.matrixV(), bound);
     BDCSVD<Mat> valuesOnly;
     valuesOnly.compute(diagonal, superdiagonal);
     VERIFY_IS_EQUAL(valuesOnly.info(), Success);
@@ -409,6 +396,17 @@ void bdcsvd_rank_at_default_switch_sizes() {
 #endif
 
 #if defined(EIGEN_TEST_PART_65) || defined(EIGEN_TEST_PART_ALL)
+#ifdef EIGEN_EXCEPTIONS
+// Whether f() throws std::bad_alloc while allocation is forbidden, so that the refusal precedes every allocation.
+template <typename F>
+bool throws_bad_alloc_without_malloc(F&& f) {
+  internal::set_is_malloc_allowed(false);
+  const bool threw = throws_bad_alloc(f);
+  internal::set_is_malloc_allowed(true);
+  return threw;
+}
+#endif
+
 // The divide-and-conquer buffers have sizes that are products of diagSize. The largest, the 3 * (diagSize + 1)^2
 // workspace, outgrows Index while every matrix of the decomposition still fits, and a wrapped product must not become
 // its size: such a diagSize is refused before anything is allocated. half keeps the byte size of the matrices
@@ -418,15 +416,7 @@ void bdcsvd_allocation_size_overflow() {
 #ifdef EIGEN_EXCEPTIONS
   const auto refuses = [](Index diagSize, bool compU, bool compV) {
     internal::bdcsvd_impl<half> impl;
-    bool threw = false;
-    internal::set_is_malloc_allowed(false);
-    try {
-      impl.allocate(diagSize, compU, compV);
-    } catch (const std::bad_alloc&) {
-      threw = true;
-    }
-    internal::set_is_malloc_allowed(true);
-    return threw;
+    return throws_bad_alloc_without_malloc([&] { impl.allocate(diagSize, compU, compV); });
   };
   const Index maxSize = NumTraits<Index>::highest();
   // The smallest n = diagSize + 1 whose workspace does not fit, and the largest n such that an n x n matrix fits.
@@ -455,20 +445,9 @@ void bdcsvd_output_size_overflow() {
   const Index n = Index(std::sqrt(static_cast<double>(maxSize))) + 1;
   VERIFY(n > maxSize / n && n - 1 <= maxSize / (n - 1));
   // Only the dimension that is n has a square output that does not fit.
-  const auto refuses = [](auto construct) {
-    // The check precedes every allocation, so it throws here whatever the memory of this machine.
-    bool threw = false;
-    internal::set_is_malloc_allowed(false);
-    try {
-      construct();
-    } catch (const std::bad_alloc&) {
-      threw = true;
-    }
-    internal::set_is_malloc_allowed(true);
-    return threw;
-  };
-  VERIFY(refuses([&] { BDCSVD<MatrixXd, ComputeFullU> svd(n, 1); }));
-  VERIFY(refuses([&] { BDCSVD<MatrixXd, ComputeFullV> svd(1, n); }));
+  // The check precedes every allocation, so it throws here whatever the memory of this machine.
+  VERIFY(throws_bad_alloc_without_malloc([&] { BDCSVD<MatrixXd, ComputeFullU> svd(n, 1); }));
+  VERIFY(throws_bad_alloc_without_malloc([&] { BDCSVD<MatrixXd, ComputeFullV> svd(1, n); }));
 #endif
 }
 #endif

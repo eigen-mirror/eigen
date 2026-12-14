@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "exception_test_helpers.h"
 
 #include <Eigen/Tensor>
 
@@ -11,15 +12,6 @@
 
 EIGEN_DECLARE_TEST(tensor_size_overflow_no_debug) {
 #ifdef EIGEN_EXCEPTIONS
-  const auto throws_bad_alloc = [](auto operation) {
-    try {
-      operation();
-    } catch (const std::bad_alloc&) {
-      return true;
-    }
-    return false;
-  };
-
   using TensorType = Tensor<float, 2, ColMajor, unsigned>;
   // Unchecked unsigned multiplication would wrap to two coefficients.
   const unsigned extent = (std::numeric_limits<unsigned>::max)() / 2 + 2;

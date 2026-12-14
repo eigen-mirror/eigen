@@ -781,13 +781,7 @@ void test_block_sparse_resize_bad_alloc() {
   const Index huge = NumTraits<Index>::highest() / Index(sizeof(typename BSM::StorageIndex));
   BSM A(3, 3);
   A.setIdentity();
-  bool threw = false;
-  try {
-    A.resize(BSM::IsRowMajor ? huge : 2, BSM::IsRowMajor ? 2 : huge);
-  } catch (const std::bad_alloc&) {
-    threw = true;
-  }
-  VERIFY(threw);
+  VERIFY(throws_bad_alloc([&] { A.resize(BSM::IsRowMajor ? huge : 2, BSM::IsRowMajor ? 2 : huge); }));
   VERIFY_IS_EQUAL(A.blockRows(), 3);
   VERIFY_IS_EQUAL(A.blockCols(), 3);
   VERIFY_IS_EQUAL(A.nonZeroBlocks(), 0);
@@ -821,11 +815,6 @@ WideBlockTriplet narrow_block_at(Index outer, Index inner, double v) {
 }
 
 template <typename BSM>
-double narrow_block_coeff(const BSM& m, Index outer, Index inner) {
-  return BSM::IsRowMajor ? m.coeff(outer, inner) : m.coeff(inner, outer);
-}
-
-template <typename BSM>
 BSM narrow_block_matrix(Index outerSize, Index innerSize, const std::vector<WideBlockTriplet>& triplets) {
   BSM m(BSM::IsRowMajor ? outerSize : innerSize, BSM::IsRowMajor ? innerSize : outerSize);
   m.setFromTriplets(triplets.begin(), triplets.end());
@@ -841,11 +830,11 @@ void test_block_sparse_narrow_assembly() {
   triplets.push_back(narrow_block_at<BSM>(250, 3, 2.0));
   const BSM a = narrow_block_matrix<BSM>(300, 300, triplets);
   VERIFY_IS_EQUAL(a.nonZeroBlocks(), 2);
-  VERIFY_IS_EQUAL(narrow_block_coeff(a, 3, 4), 200.0);
-  VERIFY_IS_EQUAL(narrow_block_coeff(a, 250, 3), 2.0);
+  VERIFY_IS_EQUAL(coeff_by_outer(a, 3, 4), 200.0);
+  VERIFY_IS_EQUAL(coeff_by_outer(a, 250, 3), 2.0);
 
   BSM m = narrow_block_matrix<BSM>(300, 300, {narrow_block_at<BSM>(1, 1, -1.0)});
-  const auto unchanged = [&m]() { return m.nonZeroBlocks() == 1 && narrow_block_coeff(m, 1, 1) == -1.0; };
+  const auto unchanged = [&m]() { return m.nonZeroBlocks() == 1 && coeff_by_outer(m, 1, 1) == -1.0; };
   std::vector<WideBlockTriplet> beyond = {narrow_block_at<BSM>(5, 200, 1.0)};
   VERIFY(throws_bad_alloc([&]() { m.setFromTriplets(beyond.begin(), beyond.end()); }));
   VERIFY(unchanged());
@@ -874,7 +863,7 @@ void test_block_sparse_narrow_diagonal() {
   BSM m;
   m.setFromOuterInner(300, 300, 1, outer.data(), inner.data());
   m.valuePtr()[0] = 1.0;
-  VERIFY_IS_EQUAL(narrow_block_coeff(m, 258, 2), 1.0);
+  VERIFY_IS_EQUAL(coeff_by_outer(m, 258, 2), 1.0);
   VERIFY_IS_EQUAL(m.diagonal(), VectorXd(VectorXd::Zero(300)));
 }
 
@@ -905,7 +894,7 @@ void test_block_sparse_narrow_results() {
   VERIFY(throws_bad_alloc([&]() { BSM f = farFull.eval(); }));
   const BSM near = narrow_block_matrix<BSM>(300, 300, {narrow_block_at<BSM>(100, 5, 1.0)});
   const BSM t = near.transpose();
-  VERIFY_IS_EQUAL(narrow_block_coeff(t, 5, 100), 1.0);
+  VERIFY_IS_EQUAL(coeff_by_outer(t, 5, 100), 1.0);
 
   // 101 stored blocks of a triangle make 201 in the full matrix.
   std::vector<WideBlockTriplet> lower;
@@ -939,10 +928,9 @@ void test_block_sparse_narrow_from_sparse() {
   VERIFY_IS_EQUAL(m.nonZeroBlocks(), 1);
   VERIFY_IS_EQUAL(int(m.innerIndexPtr()[0]), 0);
   // toSparse() would store the zeros of the block at inner indices beyond the range, so read coefficients instead.
-  const auto at = [&m](Index inner) { return BSM::IsRowMajor ? m.coeff(0, inner) : m.coeff(inner, 0); };
-  VERIFY_IS_EQUAL(at(5), 1.0);
-  VERIFY_IS_EQUAL(at(120), 2.0);
-  VERIFY_IS_EQUAL(at(InnerBlock + 5), 0.0);
+  VERIFY_IS_EQUAL(coeff_by_outer(m, 0, 5), 1.0);
+  VERIFY_IS_EQUAL(coeff_by_outer(m, 0, 120), 2.0);
+  VERIFY_IS_EQUAL(coeff_by_outer(m, 0, InnerBlock + 5), 0.0);
 }
 #endif
 

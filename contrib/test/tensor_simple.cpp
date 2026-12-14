@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "exception_test_helpers.h"
 
 #include <Eigen/Tensor>
 
@@ -332,13 +333,7 @@ static void test_resize_bad_alloc() {
 
   PtrdiffTensor tensor(3, 5);
   tensor.setConstant(1.f);
-  bool threw = false;
-  try {
-    tensor.resize(too_large, 1);
-  } catch (const std::bad_alloc&) {
-    threw = true;
-  }
-  VERIFY(threw);
+  VERIFY(throws_bad_alloc([&] { tensor.resize(too_large, 1); }));
   VERIFY_IS_EQUAL(tensor.dimension(0), std::ptrdiff_t(0));
   VERIFY_IS_EQUAL(tensor.dimension(1), std::ptrdiff_t(0));
   VERIFY_IS_EQUAL(tensor.size(), std::ptrdiff_t(0));
@@ -354,13 +349,7 @@ static void test_resize_bad_alloc() {
   PtrdiffTensor source(1, 1);
   source.setConstant(3.f);
   const Eigen::array<std::ptrdiff_t, 2> broadcasts{{too_large, 1}};
-  threw = false;
-  try {
-    tensor = source.broadcast(broadcasts);
-  } catch (const std::bad_alloc&) {
-    threw = true;
-  }
-  VERIFY(threw);
+  VERIFY(throws_bad_alloc([&] { tensor = source.broadcast(broadcasts); }));
   VERIFY_IS_EQUAL(tensor.size(), std::ptrdiff_t(15));
   VERIFY_IS_EQUAL(tensor(4, 2), 2.f);
 #endif
@@ -372,15 +361,6 @@ static void test_size_overflow() {
 #ifdef EIGEN_EXCEPTIONS
   // 4 * wraps_to_4 == 4 modulo 2^(bits of Index): the wrapped product is a small, valid allocation size.
   const Index wraps_to_4 = (Index(1) << (8 * sizeof(Index) - 2)) + 1;
-
-  const auto throws_bad_alloc = [](const auto& make_tensor) {
-    try {
-      make_tensor();
-    } catch (const std::bad_alloc&) {
-      return true;
-    }
-    return false;
-  };
 
   VERIFY(throws_bad_alloc([&] { Tensor<float, 2> tensor(wraps_to_4, 4); }));
   VERIFY(throws_bad_alloc([&] { Tensor<float, 2, RowMajor> tensor(4, wraps_to_4); }));

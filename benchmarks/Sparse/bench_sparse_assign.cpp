@@ -43,18 +43,5 @@ static void BM_SparseAssignNarrowIndex(benchmark::State& state) {
   state.SetItemsProcessed(state.iterations() * a.nonZeros());
 }
 
-// The other storage order: the counting transpose.
-static void BM_SparseAssignOrderChange(benchmark::State& state) {
-  const SparseMatrix<double> a = banded<int>(int(state.range(0)));
-  SparseMatrix<double, RowMajor> result;
-  for (auto _ : state) {
-    result = a;
-    benchmark::DoNotOptimize(result.valuePtr());
-    benchmark::ClobberMemory();
-  }
-  state.SetItemsProcessed(state.iterations() * a.nonZeros());
-}
-
 BENCHMARK(BM_SparseAssignScaled)->Arg(2000)->Arg(20000)->Arg(200000);
 BENCHMARK(BM_SparseAssignNarrowIndex)->Arg(2000)->Arg(20000)->Arg(200000);
-BENCHMARK(BM_SparseAssignOrderChange)->Arg(2000)->Arg(20000)->Arg(200000);

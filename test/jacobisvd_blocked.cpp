@@ -6,10 +6,10 @@
 #include <Eigen/SVD>
 #include <random>
 #include "fp_control.h"
+#include "svd_test_helpers.h"
 
 template <typename MatrixType>
 void jacobisvd_blocked(const MatrixType& input) {
-  using Scalar = typename MatrixType::Scalar;
   using RealScalar = typename MatrixType::RealScalar;
   const Index n = input.rows();
   MatrixType matrix = input;
@@ -25,11 +25,7 @@ void jacobisvd_blocked(const MatrixType& input) {
     valuesOnly.compute(matrix);
     VERIFY_IS_EQUAL(svd.info(), Success);
     VERIFY_IS_EQUAL(valuesOnly.info(), Success);
-    const MatrixType reconstructed =
-        svd.matrixU() * svd.singularValues().template cast<Scalar>().asDiagonal() * svd.matrixV().adjoint();
-    VERIFY_LE((matrix - reconstructed).norm(), tolerance * matrix.norm());
-    VERIFY_LE((svd.matrixU().adjoint() * svd.matrixU() - MatrixType::Identity(n, n)).norm(), tolerance);
-    VERIFY_LE((svd.matrixV().adjoint() * svd.matrixV() - MatrixType::Identity(n, n)).norm(), tolerance);
+    svd_check_backward_error(matrix, svd.matrixU(), svd.singularValues(), svd.matrixV(), tolerance);
     VERIFY_LE((valuesOnly.singularValues() - svd.singularValues()).norm(), tolerance * matrix.norm());
   }
 }
@@ -38,7 +34,6 @@ void jacobisvd_blocked(const MatrixType& input) {
 // Householder factor of the QR preconditioner afterwards.
 template <typename MatrixType, int QRPreconditioner>
 void jacobisvd_blocked_thin_unitary(Index rows, Index cols) {
-  using Scalar = typename MatrixType::Scalar;
   using RealScalar = typename MatrixType::RealScalar;
   const Index n = (std::min)(rows, cols);
   const RealScalar tolerance = RealScalar(64 * n) * NumTraits<RealScalar>::epsilon();
@@ -54,11 +49,7 @@ void jacobisvd_blocked_thin_unitary(Index rows, Index cols) {
     VERIFY_IS_EQUAL(svd.matrixU().cols(), n);
     VERIFY_IS_EQUAL(svd.matrixV().rows(), cols);
     VERIFY_IS_EQUAL(svd.matrixV().cols(), n);
-    const MatrixType reconstructed =
-        svd.matrixU() * svd.singularValues().template cast<Scalar>().asDiagonal() * svd.matrixV().adjoint();
-    VERIFY_LE((matrix - reconstructed).norm(), tolerance * matrix.norm());
-    VERIFY_LE((svd.matrixU().adjoint() * svd.matrixU() - MatrixType::Identity(n, n)).norm(), tolerance);
-    VERIFY_LE((svd.matrixV().adjoint() * svd.matrixV() - MatrixType::Identity(n, n)).norm(), tolerance);
+    svd_check_backward_error(matrix, svd.matrixU(), svd.singularValues(), svd.matrixV(), tolerance);
     VERIFY_LE((svd.singularValues() - full.singularValues()).norm(), tolerance * matrix.norm());
   }
 }
@@ -81,11 +72,7 @@ void jacobisvd_blocked_rank_one_complex(Index n) {
     const MatrixType m = u * MatrixType::Ones(1, 2 * n);
     const JacobiSVD<MatrixType, ComputeThinU | ComputeThinV> svd(m);
     VERIFY_IS_EQUAL(svd.info(), Success);
-    const MatrixType reconstructed =
-        svd.matrixU() * svd.singularValues().template cast<Scalar>().asDiagonal() * svd.matrixV().adjoint();
-    VERIFY_LE((m - reconstructed).norm(), tolerance * m.norm());
-    VERIFY_LE((svd.matrixU().adjoint() * svd.matrixU() - MatrixType::Identity(n, n)).norm(), tolerance);
-    VERIFY_LE((svd.matrixV().adjoint() * svd.matrixV() - MatrixType::Identity(n, n)).norm(), tolerance);
+    svd_check_backward_error(m, svd.matrixU(), svd.singularValues(), svd.matrixV(), tolerance);
   }
 }
 

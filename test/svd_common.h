@@ -22,6 +22,7 @@
 #endif
 
 #include "svd_fill.h"
+#include "svd_test_helpers.h"
 #include "solverbase.h"
 
 // 2^k x, exactly: through the representation where the library scales that way (float, double), else by a power of

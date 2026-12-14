@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "product_test_helpers.h"
 
 template <typename Scalar, int Size, int OtherSize>
 void symm(int size = Size, int othersize = OtherSize) {
@@ -346,16 +347,6 @@ void symm_packers_and_rowmajor_operands() {
   }
 }
 
-// A depth block chosen by the caller; the packing buffers are allocated by the product.
-template <typename Scalar>
-struct symm_depth_blocking : internal::level3_blocking<Scalar, Scalar> {
-  symm_depth_blocking(Index mc, Index kc) {
-    this->m_mc = mc;
-    this->m_nc = 0;
-    this->m_kc = kc;
-  }
-};
-
 // Matrix * selfadjoint with a depth block kc that is not a multiple of nr (e.g. from tiny cache sizes: the
 // blocking clamps its depth to 1). The packed panels must stay within the buffers sized for the depth block.
 template <typename Scalar, int Order>
@@ -366,7 +357,7 @@ void symm_right_depth_block(Index kc, Index rows, Index n) {
   make_stored_triangle<Mat>(n, stored, full);
   const ColMat a = ColMat::Random(rows, n);
   ColMat c = ColMat::Zero(rows, n);
-  symm_depth_blocking<Scalar> blocking(rows, kc);
+  fixed_level3_blocking<Scalar> blocking(rows, 0, kc);
   internal::product_selfadjoint_matrix<Scalar, Index, ColMajor, false, false, Order, true, false, ColMajor, 1>::run(
       rows, n, a.data(), a.outerStride(), stored.data(), stored.outerStride(), c.data(), 1, c.outerStride(), Scalar(1),
       blocking);

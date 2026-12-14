@@ -13,6 +13,7 @@
 #define EIGEN_STACK_ALLOCATION_LIMIT 0
 #define EIGEN_RUNTIME_NO_MALLOC
 #include "main.h"
+#include "exception_test_helpers.h"
 #include <Eigen/SVD>
 #include <cfenv>
 #include <random>
@@ -535,23 +536,11 @@ void jacobisvd_failed_reallocation() {
   const typename SVDType::SingularValuesType wideValues = SVDType(wide).singularValues();
 
   SVDType svd(tall);
-  bool threw = false;
-  try {
-    svd.compute(MatrixType::Zero(huge, 4));
-  } catch (const std::bad_alloc&) {
-    threw = true;
-  }
-  VERIFY(threw);
+  VERIFY(throws_bad_alloc([&] { svd.compute(MatrixType::Zero(huge, 4)); }));
   VERIFY_IS_APPROX(svd.compute(tall).singularValues(), tallValues);
 
   svd.compute(wide);
-  threw = false;
-  try {
-    svd.compute(MatrixType::Zero(4, huge));
-  } catch (const std::bad_alloc&) {
-    threw = true;
-  }
-  VERIFY(threw);
+  VERIFY(throws_bad_alloc([&] { svd.compute(MatrixType::Zero(4, huge)); }));
   VERIFY_IS_APPROX(svd.compute(wide).singularValues(), wideValues);
 #endif
 }

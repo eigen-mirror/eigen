@@ -346,28 +346,25 @@ void check_storage_order_change_from_storage() {
 // be computed from size(). Below, n is the number of bits of Index.
 void check_block_nonzeros_estimate() {
   using MatrixType = SparseMatrix<double, ColMajor, Index>;
-  auto estimate = [](const auto& xpr) {
-    return internal::evaluator<std::decay_t<decltype(xpr)>>(xpr).nonZerosEstimate();
-  };
   const Index quarter = Index(1) << (8 * sizeof(Index) - 2);
 
   // A.size() == 2^n wraps to 0.
   MatrixType A(quarter / 2, 8);
   for (Index j = 0; j < 8; ++j) A.insert(A.rows() - 1 - j, j) = double(j + 1);
   A.makeCompressed();
-  VERIFY_IS_EQUAL(estimate(A.block(0, 2, A.rows(), 4)), Index(4));
-  VERIFY_IS_EQUAL(estimate(A.block(0, 0, A.rows(), 8)), Index(8));
+  VERIFY_IS_EQUAL(nonzeros_estimate(A.block(0, 2, A.rows(), 4)), Index(4));
+  VERIFY_IS_EQUAL(nonzeros_estimate(A.block(0, 0, A.rows(), 8)), Index(8));
   const auto At = A.transpose();
-  VERIFY_IS_EQUAL(estimate(At.block(2, 0, 4, A.rows())), Index(4));
+  VERIFY_IS_EQUAL(nonzeros_estimate(At.block(2, 0, 4, A.rows())), Index(4));
 
   // B.size() == 2^n - 1 wraps to -1 and the block's size() == 2^(n-1) to the lowest Index: their quotient traps.
   MatrixType B(NumTraits<Index>::highest() / 3 * 2 + 1, 3);
   for (Index j = 0; j < 3; ++j) B.insert(j, j) = 1;
-  VERIFY_IS_EQUAL(estimate(B.topLeftCorner(quarter, 2)), Index(1));  // 3 * 2^(n-1) / (2^n - 1)
+  VERIFY_IS_EQUAL(nonzeros_estimate(B.topLeftCorner(quarter, 2)), Index(1));  // 3 * 2^(n-1) / (2^n - 1)
 
   // A block of an empty expression has no non-zeros.
   SparseMatrix<double> E(0, 3);
-  VERIFY_IS_EQUAL(estimate(E.block(0, 1, 0, 2)), Index(0));
+  VERIFY_IS_EQUAL(nonzeros_estimate(E.block(0, 1, 0, 2)), Index(0));
 }
 
 // The vector across the inner vectors: a row of a column-major matrix, a column of a row-major one.

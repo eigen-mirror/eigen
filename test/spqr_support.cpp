@@ -8,7 +8,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #define EIGEN_NO_DEBUG_SMALL_PRODUCT_BLOCKS
-#include "sparse.h"
+#include "sparse_solver.h"
 #include <Eigen/SPQRSupport>
 
 template <typename MatrixType, typename DenseMat>
@@ -209,18 +209,7 @@ void test_spqr_solve_bounded_destination() {
   VERIFY_IS_EQUAL(solver.info(), Success);
   VERIFY_IS_EQUAL(solver.rank(), A.cols());
 
-  const Matrix<double, Dynamic, 1, ColMajor, 4, 1> boundedVector = solver.solve(b);
-  VERIFY_IS_EQUAL(solver.info(), Success);
-  VERIFY_IS_APPROX(boundedVector, refX);
-
-  const Matrix<double, 4, 1> fixedVector = solver.solve(b);
-  VERIFY_IS_APPROX(fixedVector, refX);
-
-  // A block of a fixed-size vector inherits the vector's bound.
-  Matrix<double, 5, 1> padded = Matrix<double, 5, 1>::Ones();
-  padded.head(A.cols()) = solver.solve(b);
-  VERIFY_IS_APPROX(padded.head(A.cols()), refX);
-  VERIFY_IS_EQUAL(padded(4), 1.0);
+  check_solve_bounded_destination<4>(solver, b, refX);
 }
 
 // A matrix that never stored an entry has no index and value arrays. It is a valid matrix of rank 0.

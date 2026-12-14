@@ -7,7 +7,7 @@
 // This Source Code Form is subject to the terms of the Mozilla
 // Public License v. 2.0. If a copy of the MPL was not distributed
 // SPDX-License-Identifier: MPL-2.0
-#include "sparse.h"
+#include "sparse_solver.h"
 #include <Eigen/SparseQR>
 
 template <typename MatrixType, typename DenseMat>
@@ -388,22 +388,10 @@ void test_sparseqr_solve_bounded_destination() {
   VERIFY_IS_EQUAL(solver.info(), Success);
   VERIFY_IS_EQUAL(solver.rank(), cols);
 
-  const Matrix<Scalar, Dynamic, 1, ColMajor, 4, 1> boundedVector = solver.solve(b.col(0));
-  VERIFY_IS_EQUAL(solver.info(), Success);
-  VERIFY_IS_APPROX(boundedVector, refX.col(0));
+  check_solve_bounded_destination<3>(solver, b.col(0), refX.col(0));
 
   const Matrix<Scalar, Dynamic, Dynamic, RowMajor, 4, 2> boundedMatrix = solver.solve(b);
   VERIFY_IS_APPROX(boundedMatrix, refX);
-
-  const Matrix<Scalar, 3, 1> fixedVector = solver.solve(b.col(0));
-  VERIFY_IS_APPROX(fixedVector, refX.col(0));
-
-  // A block of a fixed-size vector inherits the vector's bound.
-  Matrix<Scalar, 5, 1> padded = Matrix<Scalar, 5, 1>::Ones();
-  padded.head(cols) = solver.solve(b.col(0));
-  VERIFY_IS_APPROX(padded.head(cols), refX.col(0));
-  VERIFY_IS_EQUAL(padded(3), Scalar(1));
-  VERIFY_IS_EQUAL(padded(4), Scalar(1));
 }
 
 // SparseQR numbers rows and columns with StorageIndex. A dimension beyond its range used to wrap, and analyzePattern()
@@ -426,13 +414,7 @@ void test_sparseqr_narrow_index() {
       continue;
     }
 #ifdef EIGEN_EXCEPTIONS
-    bool threw = false;
-    try {
-      qr.compute(A);
-    } catch (const std::bad_alloc&) {
-      threw = true;
-    }
-    VERIFY(threw);
+    VERIFY(throws_bad_alloc([&] { qr.compute(A); }));
     // The solver still holds the factorization of the first matrix.
     VERIFY_IS_EQUAL(qr.cols(), highest);
     VERIFY_IS_EQUAL(qr.rank(), 4);

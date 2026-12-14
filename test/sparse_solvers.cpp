@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "sparse.h"
+#include "exception_test_helpers.h"
 
 template <typename Scalar>
 void initSPD(double density, Matrix<Scalar, Dynamic, Dynamic>& refMat, SparseMatrix<Scalar>& sparseMat) {
@@ -309,12 +310,7 @@ bool sparse_triangular_solve_throws_bad_alloc(Index n) {
   SparseMatrix<double, ColMajor, RhsStorageIndex> rhs(1, 1), res(1, 1);
   uint8_t mark = 0;
   double xwork = 0.0;
-  try {
-    internal::reach_solve_columns<false, false>(lhs, rhs, res, &mark, &xwork, n);
-  } catch (const std::bad_alloc&) {
-    return true;
-  }
-  return false;
+  return throws_bad_alloc([&] { internal::reach_solve_columns<false, false>(lhs, rhs, res, &mark, &xwork, n); });
 #else
   EIGEN_UNUSED_VARIABLE(n);
   return true;

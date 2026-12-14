@@ -7,36 +7,13 @@
 #include <benchmark/benchmark.h>
 #include <random>
 #include <numeric>
+#include "sparse_bench_matrices.h"
 using namespace Eigen;
 using I = int;
 using SpMat = SparseMatrix<double, ColMajor, I>;
 using SpMatR = SparseMatrix<double, RowMajor, I>;
-using Trip = Triplet<double, I>;
-static SpMat randmat(I rows, I cols, int perCol, unsigned seed) {
-  std::mt19937 g(seed);
-  std::uniform_int_distribution<I> d(0, rows - 1);
-  std::vector<Trip> t;
-  for (I j = 0; j < cols; ++j)
-    for (int q = 0; q < perCol; ++q) t.emplace_back(d(g), j, 1.0);
-  SpMat m(rows, cols);
-  m.setFromTriplets(t.begin(), t.end());
-  return m;
-}
-static SpMat lap2d(I k) {
-  std::vector<Trip> t;
-  for (I a = 0; a < k; ++a)
-    for (I b = 0; b < k; ++b) {
-      I n = a * k + b;
-      t.emplace_back(n, n, 4.0);
-      if (a) t.emplace_back(n, n - k, -1.0);
-      if (a + 1 < k) t.emplace_back(n, n + k, -1.0);
-      if (b) t.emplace_back(n, n - 1, -1.0);
-      if (b + 1 < k) t.emplace_back(n, n + 1, -1.0);
-    }
-  SpMat m(k * k, k * k);
-  m.setFromTriplets(t.begin(), t.end());
-  return m;
-}
+using sparse_bench::laplacian2d;
+using sparse_bench::randomColumns;
 // Relabel the rows by a random permutation: columns become unsorted.
 static SpMat scramble(SpMat m, unsigned seed) {
   std::vector<I> p(m.rows());
@@ -53,12 +30,12 @@ struct Case {
 static std::vector<Case>& cases() {
   static std::vector<Case> c;
   if (c.empty()) {
-    c.push_back({"lap2d1000_perm", scramble(lap2d(1000), 1)});
-    c.push_back({"rand1M_8", scramble(randmat(1000000, 1000000, 8, 2), 3)});
-    c.push_back({"rand100k_60", scramble(randmat(100000, 100000, 60, 4), 5)});
-    c.push_back({"rand20k_1000", scramble(randmat(20000, 20000, 1000, 6), 7)});
-    c.push_back({"tall2M_2k_500", scramble(randmat(2000000, 2000, 500, 8), 9)});
-    c.push_back({"wide2k_2M_2", scramble(randmat(2000, 2000000, 2, 10), 11)});
+    c.push_back({"lap2d1000_perm", scramble(laplacian2d<SpMat>(1000), 1)});
+    c.push_back({"rand1M_8", scramble(randomColumns<SpMat>(1000000, 1000000, 8, 2), 3)});
+    c.push_back({"rand100k_60", scramble(randomColumns<SpMat>(100000, 100000, 60, 4), 5)});
+    c.push_back({"rand20k_1000", scramble(randomColumns<SpMat>(20000, 20000, 1000, 6), 7)});
+    c.push_back({"tall2M_2k_500", scramble(randomColumns<SpMat>(2000000, 2000, 500, 8), 9)});
+    c.push_back({"wide2k_2M_2", scramble(randomColumns<SpMat>(2000, 2000000, 2, 10), 11)});
   }
   return c;
 }

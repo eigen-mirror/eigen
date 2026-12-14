@@ -13,6 +13,7 @@
 #ifdef EIGEN_TEST_PART_1
 
 #include "sparse.h"
+#include "exception_test_helpers.h"
 #include <Eigen/SparseExtra>
 #include <Eigen/KroneckerProduct>
 #include "structured_test_helpers.h"
@@ -112,12 +113,7 @@ void check_kronecker_compressed_results() {
 #ifdef EIGEN_EXCEPTIONS
 template <typename Dest, typename Lhs, typename Rhs>
 bool kronecker_product_throws_bad_alloc(Dest& dst, const Lhs& a, const Rhs& b) {
-  try {
-    dst = kroneckerProduct(a, b);
-  } catch (const std::bad_alloc&) {
-    return true;
-  }
-  return false;
+  return throws_bad_alloc([&] { dst = kroneckerProduct(a, b); });
 }
 #endif
 

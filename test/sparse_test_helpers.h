@@ -15,6 +15,8 @@
 
 #include <Eigen/SparseCore>
 
+#include "exception_test_helpers.h"
+
 namespace Eigen {
 
 template <typename T, std::enable_if_t<(T::Flags & RowMajorBit) != 0, int> = 0>
@@ -70,6 +72,19 @@ std::array<RealScalar, 7> extreme_scales() {
            std::numeric_limits<RealScalar>::denorm_min() * RealScalar(64)}};
 }
 
+// The entry-count estimate that the evaluator of a sparse expression reports.
+template <typename Xpr>
+Index nonzeros_estimate(const Xpr& xpr) {
+  return internal::evaluator<Xpr>(xpr).nonZerosEstimate();
+}
+
+// A dense matrix whose coefficients are zero except for a fraction density of random ones, for sparseView().
+template <typename DenseMat>
+DenseMat random_sparse_dense(Index rows, Index cols, typename NumTraits<typename DenseMat::Scalar>::Real density) {
+  return (DenseMat::Random(rows, cols).array().abs() < density)
+      .select(DenseMat::Random(rows, cols), typename DenseMat::Scalar(0));
+}
+
 template <typename MatrixType>
 void init_sparse_diagonal(MatrixType& matrix) {
   using Scalar = typename MatrixType::Scalar;
@@ -110,14 +125,16 @@ struct single_pass_triplet_iterator {
 };
 
 #ifdef EIGEN_EXCEPTIONS
-template <typename F>
-bool throws_bad_alloc(F f) {
-  try {
-    f();
-  } catch (const std::bad_alloc&) {
-    return true;
-  }
-  return false;
+// assign() must throw std::bad_alloc and leave dst, a sparse matrix or vector of double, as it was.
+template <typename Dst, typename Assign>
+void verify_bad_alloc_keeps(Dst& dst, Assign&& assign) {
+  const MatrixXd before = dst;
+  const Index nonZeros = dst.nonZeros();
+  VERIFY(throws_bad_alloc(assign));
+  VERIFY_IS_EQUAL(dst.rows(), before.rows());
+  VERIFY_IS_EQUAL(dst.cols(), before.cols());
+  VERIFY_IS_EQUAL(dst.nonZeros(), nonZeros);
+  VERIFY_IS_EQUAL(MatrixXd(dst), before);
 }
 
 // Assigns xpr to a Dst that holds -1 at (0, 0). With throws, the assignment must throw std::bad_alloc and leave that
@@ -126,11 +143,10 @@ template <typename Dst, typename Xpr>
 void verify_sparse_assignment(bool throws, const Xpr& xpr, const MatrixXd& expected) {
   Dst dst(expected.rows(), expected.cols());
   dst.insert(0, 0) = -1.0;
-  VERIFY_IS_EQUAL(throws_bad_alloc([&] { dst = xpr; }), throws);
   if (throws) {
-    VERIFY_IS_EQUAL(dst.nonZeros(), 1);
-    VERIFY_IS_EQUAL(dst.coeff(0, 0), -1.0);
+    verify_bad_alloc_keeps(dst, [&] { dst = xpr; });
   } else {
+    VERIFY(!throws_bad_alloc([&] { dst = xpr; }));
     VERIFY_IS_EQUAL(MatrixXd(dst), expected);
   }
 }
