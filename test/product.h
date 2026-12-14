@@ -237,16 +237,18 @@ void product(const MatrixType& m) {
   res.noalias() -= square - m1 * m2.transpose();
   VERIFY_IS_APPROX(res, square - m1 * m2.transpose());
 
-  // Row-major vs col-major GEMV: different accumulation orders produce
-  // rounding differences bounded by O(sqrt(n)) * epsilon per inner product.
-  // tm1.transpose() * v1 has inner dimension rows; v1^T * tm1 has inner dim cols.
-  {
-    RealScalar gemv_tol = (std::max)(get_test_precision(m1),
-                                     numext::sqrt(RealScalar((std::max)(rows, cols))) * NumTraits<Scalar>::epsilon());
-    tm1 = m1;
-    VERIFY(verifyIsApprox(tm1.transpose() * v1, m1.transpose() * v1, gemv_tol));
-    VERIFY(verifyIsApprox(v1.transpose() * tm1, v1.transpose() * m1, gemv_tol));
-  }
+  // Keep the relative check for well-conditioned products. Near cancellation, allow an
+  // absolute error of epsilon * ||m1||_F * ||v1||, shared by both orientations.
+  tm1 = m1;
+  const double eps = double(NumTraits<Scalar>::epsilon());
+  const double gemv_tol = (std::max)(double(get_test_precision(m1)), numext::sqrt(double(rows)) * eps);
+  const double gemv_floor = eps * frobenius_norm_in_double(m1) * frobenius_norm_in_double(v1);
+  const auto check_gemv = [&](const auto& actual, const auto& expected) {
+    const auto ref = expected.eval();
+    return verify_within_product_bound(actual, ref, (std::max)(gemv_floor, gemv_tol * frobenius_norm_in_double(ref)));
+  };
+  VERIFY(check_gemv(tm1.transpose() * v1, m1.transpose() * v1));
+  VERIFY(check_gemv(v1.transpose() * tm1, v1.transpose() * m1));
 
   // test submatrix and matrix/vector product
   // Row-by-row vs full GEMM: different evaluation strategies can differ

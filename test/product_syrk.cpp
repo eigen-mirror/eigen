@@ -11,6 +11,50 @@
 #include "main.h"
 #include "product_test_helpers.h"
 
+template <int UpLo, typename Dst, typename Derived>
+void verifyRankUpdate(const MatrixBase<Dst>& dst, const MatrixBase<Derived>& u, typename Dst::Scalar alpha) {
+  using Scalar = typename Dst::Scalar;
+  using ReferenceScalar = std::conditional_t<std::is_same<Scalar, bfloat16>::value, float, Scalar>;
+  const auto& v = u.template cast<ReferenceScalar>();
+  const typename Dst::PlainObject product = (ReferenceScalar(alpha) * v * v.adjoint()).template cast<Scalar>();
+  const typename Dst::PlainObject expected = product.template triangularView<UpLo>();
+  EIGEN_IF_CONSTEXPR (std::is_same<Scalar, bfloat16>::value) {
+    // Long dot products can accumulate in bfloat16 even though the reference accumulates in float.
+    VERIFY(verifyProductUpdateCoeffwise(dst, expected, alpha, u, u.adjoint(),
+                                        Dst::PlainObject::Zero(dst.rows(), dst.cols()), 1));
+    // Bound the aggregate error as well as the individual rounding errors.
+    const double tolerance = (std::max)(double(get_test_precision(dst)),
+                                        numext::sqrt(double(u.cols())) * double(NumTraits<Scalar>::epsilon()));
+    VERIFY(verify_within_product_bound(dst, expected, tolerance * frobenius_norm_in_double(expected)));
+  } else {
+    VERIFY_IS_APPROX(dst, expected);
+  }
+  constexpr int untouched = UpLo == Lower ? StrictlyUpper : StrictlyLower;
+  VERIFY((dst.template triangularView<untouched>().toDenseMatrix().array() == Scalar(0)).all());
+}
+
+// The diagonal can dominate a normwise check and hide missing off-diagonal blocks.
+// Keep every partial sum within [-256, 256], where bfloat16 represents every integer exactly.
+template <int UpLo>
+void syrk_exact_bfloat16() {
+  using MatrixType = Matrix<bfloat16, Dynamic, Dynamic>;
+  const Index n = 160;
+  for (Index k : {128, 320}) {
+    MatrixType u = MatrixType::Ones(n, k);
+    u.bottomRows(n / 2).setConstant(bfloat16(-1));
+    if (k == 320) {
+      for (Index j = 0; j < k; j += 5) u.col(j).setZero();
+    }
+    MatrixType dst = MatrixType::Zero(n, n);
+    dst.template selfadjointView<UpLo>().rankUpdate(u);
+    const bfloat16 count(k == 320 ? 256 : 128);
+    MatrixType expected = MatrixType::Constant(n, n, count);
+    expected.topRightCorner(n / 2, n / 2).setConstant(-count);
+    expected.bottomLeftCorner(n / 2, n / 2).setConstant(-count);
+    VERIFY_IS_CWISE_EQUAL(dst, expected.template triangularView<UpLo>().toDenseMatrix());
+  }
+}
+
 template <typename MatrixType>
 void syrk(const MatrixType& m) {
   using Scalar = typename MatrixType::Scalar;
@@ -34,53 +78,46 @@ void syrk(const MatrixType& m) {
 
   Scalar s1 = internal::random<Scalar>();
 
-  // A long bfloat16 dot product can lose accuracy even when the rank update is accurate.
-  const auto expectedRankUpdate = [&](const auto& u) -> MatrixType {
-    using ReferenceScalar = std::conditional_t<std::is_same<Scalar, bfloat16>::value, float, Scalar>;
-    const auto& v = u.template cast<ReferenceScalar>();
-    return (ReferenceScalar(s1) * v * v.adjoint()).template cast<Scalar>();
-  };
-
   Index c = internal::random<Index>(0, cols - 1);
 
   m2.setZero();
-  VERIFY_IS_APPROX((m2.template selfadjointView<Lower>().rankUpdate(rhs2, s1)._expression()),
-                   (expectedRankUpdate(rhs2).template triangularView<Lower>().toDenseMatrix()));
+  m2.template selfadjointView<Lower>().rankUpdate(rhs2, s1);
+  verifyRankUpdate<Lower>(m2, rhs2, s1);
   m2.setZero();
   VERIFY(verifyProduct((m2.template triangularView<Lower>() += s1 * rhs2 * rhs22.adjoint()).nestedExpression(),
                        (s1 * rhs2 * rhs22.adjoint()).eval().template triangularView<Lower>().toDenseMatrix(), s1 * rhs2,
                        rhs22.adjoint()));
 
   m2.setZero();
-  VERIFY_IS_APPROX(m2.template selfadjointView<Upper>().rankUpdate(rhs2, s1)._expression(),
-                   expectedRankUpdate(rhs2).template triangularView<Upper>().toDenseMatrix());
+  m2.template selfadjointView<Upper>().rankUpdate(rhs2, s1);
+  verifyRankUpdate<Upper>(m2, rhs2, s1);
   m2.setZero();
   VERIFY(verifyProduct((m2.template triangularView<Upper>() += s1 * rhs22 * rhs2.adjoint()).nestedExpression(),
                        (s1 * rhs22 * rhs2.adjoint()).eval().template triangularView<Upper>().toDenseMatrix(),
                        s1 * rhs22, rhs2.adjoint()));
 
   m2.setZero();
-  VERIFY_IS_APPROX(m2.template selfadjointView<Lower>().rankUpdate(rhs1.adjoint(), s1)._expression(),
-                   expectedRankUpdate(rhs1.adjoint()).template triangularView<Lower>().toDenseMatrix());
+  m2.template selfadjointView<Lower>().rankUpdate(rhs1.adjoint(), s1);
+  verifyRankUpdate<Lower>(m2, rhs1.adjoint(), s1);
   m2.setZero();
   VERIFY(verifyProduct((m2.template triangularView<Lower>() += s1 * rhs11.adjoint() * rhs1).nestedExpression(),
                        (s1 * rhs11.adjoint() * rhs1).eval().template triangularView<Lower>().toDenseMatrix(),
                        s1 * rhs11.adjoint(), rhs1));
 
   m2.setZero();
-  VERIFY_IS_APPROX(m2.template selfadjointView<Upper>().rankUpdate(rhs1.adjoint(), s1)._expression(),
-                   expectedRankUpdate(rhs1.adjoint()).template triangularView<Upper>().toDenseMatrix());
+  m2.template selfadjointView<Upper>().rankUpdate(rhs1.adjoint(), s1);
+  verifyRankUpdate<Upper>(m2, rhs1.adjoint(), s1);
   VERIFY(verifyProduct((m2.template triangularView<Upper>() = s1 * rhs1.adjoint() * rhs11).nestedExpression(),
                        (s1 * rhs1.adjoint() * rhs11).eval().template triangularView<Upper>().toDenseMatrix(),
                        s1 * rhs1.adjoint(), rhs11));
 
   m2.setZero();
-  VERIFY_IS_APPROX(m2.template selfadjointView<Lower>().rankUpdate(rhs3.adjoint(), s1)._expression(),
-                   expectedRankUpdate(rhs3.adjoint()).template triangularView<Lower>().toDenseMatrix());
+  m2.template selfadjointView<Lower>().rankUpdate(rhs3.adjoint(), s1);
+  verifyRankUpdate<Lower>(m2, rhs3.adjoint(), s1);
 
   m2.setZero();
-  VERIFY_IS_APPROX(m2.template selfadjointView<Upper>().rankUpdate(rhs3.adjoint(), s1)._expression(),
-                   expectedRankUpdate(rhs3.adjoint()).template triangularView<Upper>().toDenseMatrix());
+  m2.template selfadjointView<Upper>().rankUpdate(rhs3.adjoint(), s1);
+  verifyRankUpdate<Upper>(m2, rhs3.adjoint(), s1);
 
   m2.setZero();
   VERIFY_IS_APPROX((m2.template selfadjointView<Lower>().rankUpdate(m1.col(c), s1)._expression()),
@@ -163,11 +200,11 @@ void syrk(const MatrixType& m) {
     using VectorX = Matrix<Scalar, Dynamic, 1>;
     const VectorX scaledCol = -(s2 * m1.col(c)), conjCol = (s2 * m1.col(c)).conjugate();
     m2.setZero();
-    VERIFY_IS_APPROX((m2.template selfadjointView<Lower>().rankUpdate(s2 * rhs2, s1)._expression()),
-                     (expectedRankUpdate(scaled2).template triangularView<Lower>().toDenseMatrix()));
+    m2.template selfadjointView<Lower>().rankUpdate(s2 * rhs2, s1);
+    verifyRankUpdate<Lower>(m2, scaled2, s1);
     rm2.setZero();
-    VERIFY_IS_APPROX((rm2.template selfadjointView<Upper>().rankUpdate(rhs2 * s2, s1)._expression()),
-                     (expectedRankUpdate(scaled2).template triangularView<Upper>().toDenseMatrix()));
+    rm2.template selfadjointView<Upper>().rankUpdate(rhs2 * s2, s1);
+    verifyRankUpdate<Upper>(rm2, scaled2, s1);
     m2.setZero();
     VERIFY_IS_APPROX((m2.template selfadjointView<Upper>().rankUpdate(-(s2 * m1.col(c)), s1)._expression()),
                      ((s1 * scaledCol * scaledCol.adjoint()).eval().template triangularView<Upper>().toDenseMatrix()));
@@ -183,8 +220,8 @@ void syrk(const MatrixType& m) {
     MatrixX buffer(2 * rows, 2 * cols);
     Map<MatrixType, 0, Stride<Dynamic, 2> > map1(buffer.data(), rows, cols, Stride<Dynamic, 2>(2 * rows, 2));
     buffer.setZero();
-    VERIFY_IS_APPROX((map1.template selfadjointView<Lower>().rankUpdate(rhs2, s1)._expression()),
-                     (expectedRankUpdate(rhs2).template triangularView<Lower>().toDenseMatrix()));
+    map1.template selfadjointView<Lower>().rankUpdate(rhs2, s1);
+    verifyRankUpdate<Lower>(map1, rhs2, s1);
     buffer.setZero();
     VERIFY_IS_APPROX(
         (map1.template selfadjointView<Upper>().rankUpdate(rhs2.col(0), s1)._expression()),
@@ -261,6 +298,8 @@ void syrk_empty_update(Index size) {
 EIGEN_DECLARE_TEST(product_syrk) {
   using RowMajorMatrixXd EIGEN_UNUSED = Matrix<double, Dynamic, Dynamic, RowMajor>;
 
+  CALL_SUBTEST_5(syrk_exact_bfloat16<Lower>());
+  CALL_SUBTEST_5(syrk_exact_bfloat16<Upper>());
   for (int i = 0; i < g_repeat; i++) {
     int s;
     s = internal::random<int>(1, EIGEN_TEST_MAX_SIZE);
