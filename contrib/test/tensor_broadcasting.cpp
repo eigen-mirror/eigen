@@ -359,9 +359,10 @@ static void test_broadcast_size_overflow() {
   Tensor<float, 2, Layout, int> tensor(2, 2);
   const auto rejected = [](const auto& input, const array<long long, 2>& factors) {
     const auto expr = input.broadcast(factors);
+    using Evaluator = TensorEvaluator<decltype(expr), DefaultDevice>;
     DefaultDevice device;
     return throws_bad_alloc([&] {
-      TensorEvaluator<const decltype(expr), DefaultDevice> evaluator(expr, device);
+      Evaluator evaluator(expr, device);
       EIGEN_UNUSED_VARIABLE(evaluator);
     });
   };
