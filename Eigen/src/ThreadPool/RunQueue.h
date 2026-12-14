@@ -229,15 +229,13 @@ class RunQueue {
   }
 
   EIGEN_ALWAYS_INLINE unsigned CalculateSize(unsigned front, unsigned back) const {
-    int size = (front & kMask2) - (back & kMask2);
-    // Fix overflow.
-    if (EIGEN_PREDICT_FALSE(size < 0)) size += 2 * kSize;
+    unsigned size = (front - back) & kMask2;
     // Order of modification in push/pop is crafted to make the queue look
     // larger than it is during concurrent modifications. E.g. push can
     // increment size before the corresponding pop has decremented it.
     // So the computed size can be up to kSize + 1, fix it.
-    if (EIGEN_PREDICT_FALSE(size > static_cast<int>(kSize))) size = kSize;
-    return static_cast<unsigned>(size);
+    if (EIGEN_PREDICT_FALSE(size > kSize)) size = kSize;
+    return size;
   }
 
   RunQueue(const RunQueue&) = delete;

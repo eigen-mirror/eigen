@@ -185,9 +185,9 @@ void test_empty_runqueue() {
   });
   while (!done) {
     VERIFY(!q.Empty());
-    int size = q.Size();
-    VERIFY_GE(size, 1);
-    VERIFY_LE(size, 2);
+    const unsigned size = q.Size();
+    VERIFY_GE(size, 1u);
+    VERIFY_LE(size, 2u);
   }
   VERIFY_IS_EQUAL(1, q.PopFront());
   mutator.join();
