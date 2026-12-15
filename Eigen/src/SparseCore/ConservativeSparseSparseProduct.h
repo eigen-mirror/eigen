@@ -532,7 +532,7 @@ class sparse_product_addend {
     ei_declare_aligned_stack_constructed_variable(bool, added, Sums::kFlags ? widest : 0, 0);
     Sums sums(sumBuffer, added);
     for (Index j = 0; j < outerSize; ++j) {
-      Index begin = outer[j], end = outer[j + 1];
+      const Index begin = convert_index<Index>(outer[j]), end = convert_index<Index>(outer[j + 1]);
       for (Index p = begin; p < end; ++p) {
         if (p > begin && inner[p - 1] >= inner[p]) return j;
         position[inner[p]] = StorageIndex(p - begin);
@@ -540,8 +540,8 @@ class sparse_product_addend {
       sums.start(end - begin);
       for (RhsIterator rhsIt(rhsEval, j); rhsIt; ++rhsIt) {
         RhsScalar y = m_scale(rhsIt.value());
-        for (LhsIterator lhsIt(lhsEval, rhsIt.index()); lhsIt; ++lhsIt) {
-          Index q = position[lhsIt.index()];
+        for (LhsIterator lhsIt(lhsEval, convert_index<Index>(rhsIt.index())); lhsIt; ++lhsIt) {
+          const Index q = convert_index<Index>(position[lhsIt.index()]);
           if (q < 0) return j;
           sums.template add<Product>(q, lhsIt.value(), y);
         }
@@ -583,7 +583,7 @@ void check_sparse_product_inner_indices(const Lhs& lhs, const evaluator<Lhs>& lh
   if (lhs.innerSize() - 1 <= maxStored) return;
   Matrix<uint8_t, Dynamic, 1> read = Matrix<uint8_t, Dynamic, 1>::Zero(lhs.outerSize());
   for (Index j = 0; j < cols; ++j)
-    for (typename evaluator<Rhs>::InnerIterator it(rhsEval, j); it; ++it) read[it.index()] = 1;
+    for (typename evaluator<Rhs>::InnerIterator it(rhsEval, j); it; ++it) read[convert_index<Index>(it.index())] = 1;
   for (Index k = 0; k < lhs.outerSize(); ++k) {
     if (!read[k]) continue;
     for (typename evaluator<Lhs>::InnerIterator it(lhsEval, k); it; ++it)

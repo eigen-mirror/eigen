@@ -232,6 +232,14 @@ class AccelerateImpl : public SparseSolverBase<AccelerateImpl<MatrixType_, UpLo_
   // of an uncompressed matrix. This Ref refers to a compressed matrix in place and copies an uncompressed one.
   using CompressedMatrixRef = Ref<const MatrixType, StandardCompressedFormat>;
 
+  // Reject unsupported dimensions before compression or any change to an existing factorization.
+  bool checkDimensions(const MatrixType& a) {
+    if (a.rows() <= NumTraits<int>::highest() && a.cols() <= NumTraits<int>::highest()) return true;
+    m_info = InvalidInput;
+    m_isInitialized = true;  // info() must also be available after a failed first call.
+    return false;
+  }
+
   // A views the storage of a and columnStarts and must not outlive them.
   template <typename T>
   void buildAccelSparseMatrix(const Ref<const SparseMatrix<T>, StandardCompressedFormat>& a, AccelSparseMatrix& A,
@@ -314,7 +322,7 @@ class AccelerateImpl : public SparseSolverBase<AccelerateImpl<MatrixType_, UpLo_
   }
 
   mutable ComputationInfo m_info;
-  Index m_nRows, m_nCols;
+  Index m_nRows = 0, m_nCols = 0;
   std::unique_ptr<SymbolicFactorization, SymbolicFactorizationDeleter> m_symbolicFactorization;
   std::unique_ptr<NumericFactorization, NumericFactorizationDeleter> m_numericFactorization;
   SparseKind_t m_sparseKind;
@@ -325,10 +333,8 @@ class AccelerateImpl : public SparseSolverBase<AccelerateImpl<MatrixType_, UpLo_
 /** Computes the symbolic and numeric decomposition of matrix \a a */
 template <typename MatrixType_, int UpLo_, SparseFactorization_t Solver_, bool EnforceSquare_>
 void AccelerateImpl<MatrixType_, UpLo_, Solver_, EnforceSquare_>::compute(const MatrixType& a) {
+  if (!checkDimensions(a)) return;
   EIGEN_IF_CONSTEXPR (EnforceSquare_) eigen_assert(a.rows() == a.cols());
-
-  m_nRows = a.rows();
-  m_nCols = a.cols();
 
   AccelSparseMatrix A{};
   std::vector<long> columnStarts;
@@ -336,6 +342,8 @@ void AccelerateImpl<MatrixType_, UpLo_, Solver_, EnforceSquare_>::compute(const 
   const CompressedMatrixRef compressed(a);
   buildAccelSparseMatrix(compressed, A, columnStarts);
 
+  m_nRows = a.rows();
+  m_nCols = a.cols();
   doAnalysis(A);
 
   if (m_symbolicFactorization) doFactorization(A);
@@ -351,10 +359,8 @@ void AccelerateImpl<MatrixType_, UpLo_, Solver_, EnforceSquare_>::compute(const 
  */
 template <typename MatrixType_, int UpLo_, SparseFactorization_t Solver_, bool EnforceSquare_>
 void AccelerateImpl<MatrixType_, UpLo_, Solver_, EnforceSquare_>::analyzePattern(const MatrixType& a) {
+  if (!checkDimensions(a)) return;
   EIGEN_IF_CONSTEXPR (EnforceSquare_) eigen_assert(a.rows() == a.cols());
-
-  m_nRows = a.rows();
-  m_nCols = a.cols();
 
   AccelSparseMatrix A{};
   std::vector<long> columnStarts;
@@ -362,6 +368,8 @@ void AccelerateImpl<MatrixType_, UpLo_, Solver_, EnforceSquare_>::analyzePattern
   const CompressedMatrixRef compressed(a);
   buildAccelSparseMatrix(compressed, A, columnStarts);
 
+  m_nRows = a.rows();
+  m_nCols = a.cols();
   doAnalysis(A);
 
   m_isInitialized = true;
@@ -376,6 +384,7 @@ void AccelerateImpl<MatrixType_, UpLo_, Solver_, EnforceSquare_>::analyzePattern
  */
 template <typename MatrixType_, int UpLo_, SparseFactorization_t Solver_, bool EnforceSquare_>
 void AccelerateImpl<MatrixType_, UpLo_, Solver_, EnforceSquare_>::factorize(const MatrixType& a) {
+  if (!checkDimensions(a)) return;
   eigen_assert(m_symbolicFactorization && "You must first call analyzePattern()");
   eigen_assert(m_nRows == a.rows() && m_nCols == a.cols());
 
@@ -394,7 +403,8 @@ template <typename MatrixType_, int UpLo_, SparseFactorization_t Solver_, bool E
 template <typename Rhs, typename Dest>
 void AccelerateImpl<MatrixType_, UpLo_, Solver_, EnforceSquare_>::_solve_impl(const MatrixBase<Rhs>& b,
                                                                               MatrixBase<Dest>& x) const {
-  if (!m_numericFactorization) {
+  if (!m_numericFactorization || b.rows() > NumTraits<int>::highest() || b.cols() > NumTraits<int>::highest() ||
+      x.rows() > NumTraits<int>::highest() || x.cols() > NumTraits<int>::highest()) {
     m_info = InvalidInput;
     return;
   }

@@ -451,7 +451,8 @@ struct sparse_vector_assign_selector<Dest, Src, SVA_Inner> {
     eigen_internal_assert(src.innerSize() == src.size());
     using SrcEvaluatorType = internal::evaluator<Src>;
     SrcEvaluatorType srcEval(src);
-    for (typename SrcEvaluatorType::InnerIterator it(srcEval, 0); it; ++it) dst.insert(it.index()) = it.value();
+    for (typename SrcEvaluatorType::InnerIterator it(srcEval, 0); it; ++it)
+      dst.insert(internal::convert_index<Index>(it.index())) = it.value();
   }
 };
 

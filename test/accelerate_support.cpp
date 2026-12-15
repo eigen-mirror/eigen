@@ -284,7 +284,33 @@ void run_tests() {
   test_accelerate_uncompressed<Scalar, AccelerateQR<MatrixType> >();
 }
 
+void test_accelerate_oversized_dimensions() {
+  if (NumTraits<Index>::highest() <= NumTraits<int>::highest()) return;
+
+  using MatrixType = SparseMatrix<double, ColMajor>;
+  MatrixType identity(2, 2);
+  identity.setIdentity();
+  using Solver = AccelerateQR<MatrixType>;
+  // A single column keeps the outer index array small even with more than INT_MAX rows.
+  const MatrixType oversized(static_cast<Index>(static_cast<long long>(NumTraits<int>::highest()) + 1), 1);
+  Solver solver(oversized);
+  VERIFY_IS_EQUAL(solver.info(), InvalidInput);
+
+  solver.compute(identity);
+  VERIFY_IS_EQUAL(solver.info(), Success);
+  const Vector2d rhs(1, 2);
+  for (auto operation : {&Solver::compute, &Solver::analyzePattern, &Solver::factorize}) {
+    (solver.*operation)(oversized);
+    VERIFY_IS_EQUAL(solver.info(), InvalidInput);
+    VERIFY_IS_EQUAL(solver.rows(), identity.rows());
+    VERIFY_IS_EQUAL(solver.cols(), identity.cols());
+    VERIFY_IS_APPROX(solver.solve(rhs), rhs);
+    VERIFY_IS_EQUAL(solver.info(), Success);
+  }
+}
+
 EIGEN_DECLARE_TEST(accelerate_support) {
   CALL_SUBTEST_1(run_tests<float>());
   CALL_SUBTEST_2(run_tests<double>());
+  CALL_SUBTEST_2(test_accelerate_oversized_dimensions());
 }

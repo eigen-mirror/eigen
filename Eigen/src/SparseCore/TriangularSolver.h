@@ -222,7 +222,7 @@ void reach_insert_column(Res& res, Index col, StorageIndex* xi, Index top, Index
   // the solution outgrows the rhs (fill-in) and then shifts the columns already stored.
   res.startVec(col);
   for (Index k = top; k < n; ++k) {
-    StorageIndex j = xi[Descending ? top + n - 1 - k : k];
+    const Index j = convert_index<Index>(xi[Descending ? top + n - 1 - k : k]);
     if (!numext::is_exactly_zero(xwork[j])) res.insertBackByOuterInner(col, j) = xwork[j];
     xwork[j] = Scalar(0);
     mark[j] = 0;
@@ -243,7 +243,7 @@ void reach_solve_columns(const Lhs& lhs, const Rhs& other, Res& res, uint8_t* ma
   for (Index col = 0; col < other.cols(); ++col) {
     const StorageIndex* outer = other.outerIndexPtr();  // null for a SparseVector (single column)
     const StorageIndex* nnz = other.innerNonZeroPtr();  // null when compressed
-    Index p = outer ? outer[col] : 0;
+    const Index p = outer ? convert_index<Index>(outer[col]) : 0;
     Index bCount = outer ? (nnz ? Index(nnz[col]) : Index(outer[col + 1]) - p) : other.nonZeros();
     const StorageIndex* roots = other.innerIndexPtr() + p;  // the column's stored indices
     const Scalar* vals = other.valuePtr() + p;

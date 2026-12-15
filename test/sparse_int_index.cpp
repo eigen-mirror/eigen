@@ -59,10 +59,13 @@ struct sparselu_buffer_sizes : internal::SparseLUImpl<float, int> {
     GlobalLU_t glu;
     const Index highest = NumTraits<Index>::highest();
     const Index n = 20000, fillratio = 20, panel_size = 16;
+    // A 1-by-1 problem needs 9 index and 2 scalar slots for the panel, 10 index slots for column metadata,
+    // 10 index slots for L, 1 index and 2 scalar slots for U and LU, and one extra byte.
+    VERIFY_IS_EQUAL(lu.memInit(1, 1, 1, -1, fillratio, 1, glu), Index(30 * sizeof(Index) + 4 * sizeof(float) + 1));
     // From highest / fillratio nonzeros on, fillratio * (annz + 1) does not fit Index.
     for (Index annz : {highest / fillratio - 1, highest / fillratio, highest}) {
       // lwork = -1 computes the initial sizes without allocating the buffers.
-      lu.memInit(n, n, annz, -1, fillratio, panel_size, glu);
+      VERIFY_IS_EQUAL(lu.memInit(n, n, annz, -1, fillratio, panel_size, glu), highest);
       VERIFY(glu.nzlmax > highest / 4 - fillratio);
       VERIFY_IS_EQUAL(glu.nzumax, n * n);
       VERIFY_IS_EQUAL(glu.nzlumax, n * n);
@@ -188,6 +191,10 @@ void sparse_dense_product_openmp_scratch_gate() {
 
 void sparse_wide_assembly_count() {
 #ifdef EIGEN_EXCEPTIONS
+  // Check a wide input before narrowing it to Index, even if the storage index would hold it.
+  const long long pastIndex = static_cast<long long>(NumTraits<Index>::highest()) + 1;
+  VERIFY(throws_bad_alloc([&] { internal::sparse_stored_index<long long>(pastIndex); }));
+
   SparseMatrix<double, ColMajor, long long> matrix(2, 2);
   VectorX<Index> counts(2);
   counts << NumTraits<Index>::highest(), 1;

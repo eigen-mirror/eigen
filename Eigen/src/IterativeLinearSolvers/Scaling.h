@@ -70,8 +70,8 @@ class IterScaling {
    * \sa LeftScaling() RightScaling()
    */
   void compute(const MatrixType& mat) {
-    int m = mat.rows();
-    int n = mat.cols();
+    const Index m = mat.rows();
+    const Index n = mat.cols();
     eigen_assert((m > 0 && m == n) && "Please give a non - empty matrix");
     m_left.resize(m);
     m_right.resize(n);
@@ -86,30 +86,30 @@ class IterScaling {
       // Get the maximum value in each row and column
       Dr.setZero();
       Dc.setZero();
-      for (int k = 0; k < m_matrix.outerSize(); ++k) {
+      for (Index k = 0; k < m_matrix.outerSize(); ++k) {
         for (typename MatrixType::InnerIterator it(m_matrix, k); it; ++it) {
           if (Dr(it.row()) < numext::abs(it.value())) Dr(it.row()) = numext::abs(it.value());
 
           if (Dc(it.col()) < numext::abs(it.value())) Dc(it.col()) = numext::abs(it.value());
         }
       }
-      for (int i = 0; i < m; ++i) {
+      for (Index i = 0; i < m; ++i) {
         Dr(i) = numext::sqrt(Dr(i));
       }
-      for (int i = 0; i < n; ++i) {
+      for (Index i = 0; i < n; ++i) {
         Dc(i) = numext::sqrt(Dc(i));
       }
       // Save the scaling factors
-      for (int i = 0; i < m; ++i) {
+      for (Index i = 0; i < m; ++i) {
         m_left(i) /= Dr(i);
       }
-      for (int i = 0; i < n; ++i) {
+      for (Index i = 0; i < n; ++i) {
         m_right(i) /= Dc(i);
       }
       // Scale the rows and the columns of the matrix
       DrRes.setZero();
       DcRes.setZero();
-      for (int k = 0; k < m_matrix.outerSize(); ++k) {
+      for (Index k = 0; k < m_matrix.outerSize(); ++k) {
         for (typename MatrixType::InnerIterator it(m_matrix, k); it; ++it) {
           it.valueRef() = it.value() / (Dr(it.row()) * Dc(it.col()));
           // Accumulate the norms of the row and column vectors

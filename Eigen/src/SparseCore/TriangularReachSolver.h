@@ -66,14 +66,15 @@ Index triangular_reach(const StorageIndex* outerIndexPtr, const StorageIndex* in
     xi[0] = root;
     while (head >= 0) {
       WorkIndex j = xi[head];
-      Index colBeg = outerIndexPtr[j];
-      Index colEnd = innerNonZeroPtr ? outerIndexPtr[j] + innerNonZeroPtr[j] : outerIndexPtr[j + 1];
+      const Index colBeg = convert_index<Index>(outerIndexPtr[j]);
+      const Index colEnd = innerNonZeroPtr ? colBeg + convert_index<Index>(innerNonZeroPtr[j])
+                                           : convert_index<Index>(outerIndexPtr[j + 1]);
       if (!mark[j]) {
         mark[j] = 1;
         pstack[head] = WorkIndex(colBeg);
       }
       bool done = true;
-      for (Index p = pstack[head]; p < colEnd; ++p) {
+      for (Index p = convert_index<Index>(pstack[head]); p < colEnd; ++p) {
         StorageIndex i = innerIndexPtr[p];
         if (Upper ? (i >= j) : (i <= j)) continue;  // out of triangle, or the diagonal
         if (mark[i]) continue;                      // already visited
@@ -115,15 +116,16 @@ void triangular_solve_over_reach(const StorageIndex* outerIndexPtr, const Storag
                                  Index top, Index n, RhsScalar* x) {
   for (Index k = top; k < n; ++k) {
     WorkIndex j = xi[k];
-    Index colBeg = outerIndexPtr[j];
-    Index colEnd = innerNonZeroPtr ? outerIndexPtr[j] + innerNonZeroPtr[j] : outerIndexPtr[j + 1];
+    const Index colBeg = convert_index<Index>(outerIndexPtr[j]);
+    const Index colEnd = innerNonZeroPtr ? colBeg + convert_index<Index>(innerNonZeroPtr[j])
+                                         : convert_index<Index>(outerIndexPtr[j + 1]);
     RhsScalar xj;
     Index offBeg, offEnd;
     EIGEN_IF_CONSTEXPR (Upper) {
       // e = one past the last in-triangle entry (index <= j)
       Index e = colEnd;
       if (e > colBeg && innerIndexPtr[e - 1] > j)  // wrong-side (below-diagonal) tail: skip it
-        e = std::upper_bound(innerIndexPtr + colBeg, innerIndexPtr + colEnd, j) - innerIndexPtr;
+        e = convert_index<Index>(std::upper_bound(innerIndexPtr + colBeg, innerIndexPtr + colEnd, j) - innerIndexPtr);
       bool hasDiag = e > colBeg && innerIndexPtr[e - 1] == j;
       offBeg = colBeg;
       offEnd = hasDiag ? e - 1 : e;  // drop the diagonal slot from the update iff it is stored
@@ -137,7 +139,7 @@ void triangular_solve_over_reach(const StorageIndex* outerIndexPtr, const Storag
       // s = first in-triangle entry (index >= j)
       Index s = colBeg;
       if (s < colEnd && innerIndexPtr[s] < j)  // wrong-side (above-diagonal) head: skip it
-        s = std::lower_bound(innerIndexPtr + colBeg, innerIndexPtr + colEnd, j) - innerIndexPtr;
+        s = convert_index<Index>(std::lower_bound(innerIndexPtr + colBeg, innerIndexPtr + colEnd, j) - innerIndexPtr);
       bool hasDiag = s < colEnd && innerIndexPtr[s] == j;
       offBeg = hasDiag ? s + 1 : s;  // drop the diagonal slot from the update iff it is stored
       offEnd = colEnd;

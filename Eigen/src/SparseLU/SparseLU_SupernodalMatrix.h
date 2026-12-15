@@ -189,9 +189,8 @@ class MappedSuperNodalMatrix<Scalar, StorageIndex>::InnerIterator {
 template <typename Scalar, typename Index_>
 template <typename Dest>
 void MappedSuperNodalMatrix<Scalar, Index_>::solveInPlace(MatrixBase<Dest>& X) const {
-  /* Explicit type conversion as the Index type of MatrixBase<Dest> may be wider than Index */
-  Index n = int(X.rows());
-  Index nrhs = Index(X.cols());
+  const Index n = X.rows();
+  const Index nrhs = X.cols();
   const Scalar* Lval = valuePtr();                                           // Nonzero values
   Matrix<Scalar, Dynamic, Dest::ColsAtCompileTime, ColMajor> work(n, nrhs);  // working vector
   work.setZero();
@@ -244,8 +243,8 @@ void MappedSuperNodalMatrix<Scalar, Index_>::solveInPlace(MatrixBase<Dest>& X) c
 template <typename Scalar, typename Index_>
 template <bool Conjugate, typename Dest>
 void MappedSuperNodalMatrix<Scalar, Index_>::solveTransposedInPlace(MatrixBase<Dest>& X) const {
-  Index n = int(X.rows());
-  Index nrhs = Index(X.cols());
+  const Index n = X.rows();
+  const Index nrhs = X.cols();
   const Scalar* Lval = valuePtr();                                           // Nonzero values
   Matrix<Scalar, Dynamic, Dest::ColsAtCompileTime, ColMajor> work(n, nrhs);  // working vector
   work.setZero();

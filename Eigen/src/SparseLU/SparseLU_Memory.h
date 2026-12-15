@@ -137,9 +137,9 @@ Index SparseLUImpl<Scalar, StorageIndex>::expand(VectorType& vec, Index& length,
  * \param glu persistent data to facilitate multiple factors (may be deleted later).
  * \param fillratio estimated ratio of fill in the factors
  * \param panel_size Size of a panel
- * \return an estimated size of the required memory if lwork = -1; otherwise, return the size of actually allocated
- * memory when allocation failed, and 0 on success \note Unlike SuperLU, this routine does not support successive
- * factorization with the same pattern and the same row permutation
+ * \return the estimated byte count, capped at the largest Index, if lwork = -1; otherwise, the size of actually
+ * allocated memory when allocation failed, and 0 on success \note Unlike SuperLU, this routine does not support
+ * successive factorization with the same pattern and the same row permutation
  */
 template <typename Scalar, typename StorageIndex>
 Index SparseLUImpl<Scalar, StorageIndex>::memInit(Index m, Index n, Index annz, Index lwork, Index fillratio,
@@ -156,12 +156,24 @@ Index SparseLUImpl<Scalar, StorageIndex>::memInit(Index m, Index n, Index annz, 
   glu.nzlmax = lfillratio * annz1 / 4;  // estimated  nnz in L factor
   // Return the estimated size to the user if necessary
   if (lwork == emptyIdxLU) {
-    Index tempSpace;
-    tempSpace = (2 * panel_size + 4 + LUNoMarker) * m * sizeof(Index) + (panel_size + 1) * m * sizeof(Scalar);
-    Index estimated_size;
-    estimated_size = (5 * n + 5) * sizeof(Index) + tempSpace + (glu.nzlmax + glu.nzumax) * sizeof(Index) +
-                     (glu.nzlumax + glu.nzumax) * sizeof(Scalar) + n;
-    return estimated_size;
+    // A byte estimate can exceed Index even when every individual buffer length fits.
+    const Index limit = NumTraits<Index>::highest();
+    Index bytes = n;
+    const auto add = [&](Index count, Index width, Index elementSize) {
+      if (count == 0 || width == 0) return;
+      if (count > (limit - bytes) / elementSize / width)
+        bytes = limit;
+      else
+        bytes += count * width * elementSize;
+    };
+    add(m, panel_size, 2 * sizeof(Index) + sizeof(Scalar));
+    add(m, 1, (4 + LUNoMarker) * sizeof(Index) + sizeof(Scalar));
+    add(n, 5, sizeof(Index));
+    add(1, 5, sizeof(Index));
+    add(glu.nzlmax, 1, sizeof(Index));
+    add(glu.nzumax, 1, sizeof(Index) + sizeof(Scalar));
+    add(glu.nzlumax, 1, sizeof(Scalar));
+    return bytes;
   }
 
   // Setup the required space

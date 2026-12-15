@@ -617,9 +617,9 @@ void SparseQR<MatrixType, OrderingType>::factorize(const MatrixType& mat) {
         if (canStoreReplacementBasis) {
           replacementBasis.resize(activeRows, requiredReplacementCount);
           StorageIndex replacementCount = 0;
-          const StorageIndex maxLookAheadCandidateColumns =
-              (std::min)(n - col - 1, requiredReplacementCount + StorageIndex(PivotLookAheadMaxExtraCandidateColumns));
-          StorageIndex inspectedCandidateCount = 0;
+          const Index maxLookAheadCandidateColumns =
+              Index(requiredReplacementCount) + PivotLookAheadMaxExtraCandidateColumns;
+          Index inspectedCandidateCount = 0;
           StorageIndex candidateCol = col + 1;
 
           // A small pivot is safe to skip only if later columns can still
