@@ -751,7 +751,7 @@ class PlainObjectBase : public internal::dense_xpr_base<Derived>::type {
                         internal::copy_whole_plain_array<Scalar, MaxSizeAtCompileTime>::value) {
       // _set stays usable in constant expressions; the storage copy is not.
       if (!internal::is_constant_evaluated()) {
-        m_storage = other.PlainObjectBase::m_storage;
+        m_storage = static_cast<const PlainObjectBase&>(other).m_storage;
         return this->derived();
       }
     }
