@@ -631,8 +631,7 @@ void householder_small_tail() {
 
       vector.makeHouseholder(essential, tau, beta);
 
-      Vector2f householder;
-      householder << 1.0f, essential;
+      const Vector2f householder(1.0f, essential[0]);
       const Matrix2f transform = Matrix2f::Identity() - tau * householder * householder.transpose();
       VERIFY_IS_APPROX(transform.transpose() * transform, Matrix2f::Identity());
       const Vector2d transformed = transform.cast<double>() * vector.cast<double>();

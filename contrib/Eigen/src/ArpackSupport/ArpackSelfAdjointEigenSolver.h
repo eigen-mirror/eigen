@@ -383,8 +383,8 @@ ArpackGeneralizedSelfAdjointEigenSolver<MatrixType, MatrixSolver, BisSPD>::compu
 
   if (eigs_sigma.length() == 2 && isalpha(static_cast<unsigned char>(eigs_sigma[0])) &&
       isalpha(static_cast<unsigned char>(eigs_sigma[1]))) {
-    eigs_sigma[0] = toupper(static_cast<unsigned char>(eigs_sigma[0]));
-    eigs_sigma[1] = toupper(static_cast<unsigned char>(eigs_sigma[1]));
+    eigs_sigma[0] = static_cast<char>(toupper(static_cast<unsigned char>(eigs_sigma[0])));
+    eigs_sigma[1] = static_cast<char>(toupper(static_cast<unsigned char>(eigs_sigma[1])));
 
     const std::string key = eigs_sigma.substr(0, 2);
     if (key != "LA" && key != "SA" && key != "SM" && key != "LM" && key != "BE") {

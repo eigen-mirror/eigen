@@ -318,7 +318,7 @@ class BDCSVD : public SVDBase<BDCSVD<MatrixType_, Options_> > {
   // An input with diagSize() below directJacobiSize() goes to JacobiSVD without bidiagonalization.
   static constexpr int defaultDirectJacobiSize(bool computesUnitary) {
     // The size the option was introduced with: it buys relative accuracy, not speed.
-    if (Options & int(PreconditionSquareMatrix)) return 16;
+    if ((Options & int(PreconditionSquareMatrix)) != 0) return 16;
     // JacobiSVD stays in complex arithmetic, and the bidiagonal is real. At 4 columns only double precision gains
     // from that.
     if (NumTraits<Scalar>::IsComplex) return internal::is_same<RealScalar, double>::value ? 4 : 5;

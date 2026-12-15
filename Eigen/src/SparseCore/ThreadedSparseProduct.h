@@ -287,6 +287,7 @@ class ThreadedSparseProduct {
     // analyzePattern() would be silently ignored. The ThreadPool path is
     // bound to the partition built for a specific T at analyzePattern() time.
 #ifdef EIGEN_HAS_OPENMP
+    EIGEN_UNUSED_VARIABLE(part);
     const int T = target_thread_count();
 #else
     const int T = static_cast<int>(part.size()) - 1;

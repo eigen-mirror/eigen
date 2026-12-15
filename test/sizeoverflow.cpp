@@ -62,7 +62,8 @@ EIGEN_DECLARE_TEST(sizeoverflow) {
   triggerMatrixBadAlloc<MatrixXd>(times_itself_gives_0, times_itself_gives_0);
 
   // rows * cols wraps to 16 coefficients, a size that the checks in Memory.h accept.
-  const Index times_4_gives_16 = (Index(1) << (8 * sizeof(Index) - 2)) + 4;
+  Index times_4_gives_16 = (Index(1) << (8 * sizeof(Index) - 2)) + 4;
+  EIGEN_OPTIMIZATION_BARRIER(times_4_gives_16);
   VERIFY(UIndex(UIndex(times_4_gives_16) * 4) == 16);
   triggerMatrixBadAlloc<MatrixXd>(4, times_4_gives_16);
   triggerMatrixBadAlloc<MatrixXd>(times_4_gives_16, 4);

@@ -747,7 +747,8 @@ void test_ksum_fixed() {
 template <typename = void>
 void test_ksum_dimension_overflow() {
 #ifdef EIGEN_EXCEPTIONS
-  const Index n = Index((std::numeric_limits<std::make_unsigned_t<Index>>::max)() / 3) + 1;
+  Index n = Index((std::numeric_limits<std::make_unsigned_t<Index>>::max)() / 3) + 1;
+  EIGEN_OPTIMIZATION_BARRIER(n);
   bool threw = false;
   try {
     const MatrixXd K = makeKroneckerSum(MatrixXd::Ones(3, 3), MatrixXd::Identity(n, n));
