@@ -813,12 +813,13 @@ class PlainObjectBase : public internal::dense_xpr_base<Derived>::type {
     m_storage.data()[0] = val0;
   }
 
-  // We have a 1x1 matrix/array => the argument is interpreted as the value of the unique coefficient (case where scalar
-  // type match the index type)
-  template <typename T, std::enable_if_t<(!std::is_same<Index, Scalar>::value) && (std::is_same<Index, T>::value) &&
-                                             Base::SizeAtCompileTime == 1 && std::is_convertible<T, Scalar>::value,
+  // Convert an index or an integer coefficient explicitly when the scalar type differs.
+  template <typename T, std::enable_if_t<Base::SizeAtCompileTime == 1 && !std::is_same<T, Scalar>::value &&
+                                             (std::is_same<Index, T>::value ||
+                                              (std::is_integral<T>::value && std::is_integral<Scalar>::value)) &&
+                                             std::is_convertible<T, Scalar>::value,
                                          int> = 0>
-  EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE void _init1(const Index& val0) {
+  EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE void _init1(const T& val0) {
     EIGEN_STATIC_ASSERT_VECTOR_SPECIFIC_SIZE(PlainObjectBase, 1)
     m_storage.data()[0] = Scalar(val0);
   }

@@ -363,7 +363,7 @@ class bucket_sorter {
       StorageIndex i = StorageIndex(m_key[q] >> kPositionBits);
       Index p = Index(m_key[q] & Key(kCapacity - 1));
       if (count > first && indices[count - 1] == i) {
-        values[count - 1] += srcValues[p];
+        sparse_add_assign(values[count - 1], srcValues[p]);
       } else {
         indices[count] = i;
         values[count] = move_if_assignable(srcValues[p]);
@@ -429,7 +429,7 @@ Index merge_buckets(StorageIndex* bucketIndices, Scalar* bucketValues, StorageIn
           if (inserted)
             value = move_if_assignable(bucketValues[p]);
           else
-            value += bucketValues[p];
+            sparse_add_assign(value, bucketValues[p]);
         }
         Index distinct = acc.compact();
         std::copy(workspace.table.indexPtr(), workspace.table.indexPtr() + distinct, indices + count);
@@ -461,7 +461,7 @@ Index merge_buckets(StorageIndex* bucketIndices, Scalar* bucketValues, StorageIn
       Index q = count;
       while (q > first && indices[q - 1] > i) --q;
       if (q > first && indices[q - 1] == i) {
-        values[q - 1] += bucketValues[p];
+        sparse_add_assign(values[q - 1], bucketValues[p]);
         continue;
       }
       for (Index t = count; t > q; --t) {

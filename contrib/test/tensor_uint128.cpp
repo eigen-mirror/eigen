@@ -149,8 +149,9 @@ void test_misc2() {
   int64_t incr = internal::random<int64_t>(1, 100);
   for (int64_t log_div = 0; log_div < 63; ++log_div) {
     for (int64_t divider = 1; divider <= 1000000 * incr; divider += incr) {
-      uint64_t expected = (static_cast<uint128_t>(1) << (64 + log_div)) / static_cast<uint128_t>(divider) -
-                          (static_cast<uint128_t>(1) << 64) + 1;
+      uint64_t expected =
+          static_cast<uint64_t>((static_cast<uint128_t>(1) << (64 + log_div)) / static_cast<uint128_t>(divider) -
+                                (static_cast<uint128_t>(1) << 64) + 1);
       uint64_t shift = 1ULL << log_div;
 
       TensorUInt128<uint64_t, uint64_t> result =

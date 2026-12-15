@@ -135,7 +135,7 @@ void selfadjoint_l1norm_integer() {
     // Random() spans the whole range; keep the column sums representable.
     MatrixType m = (MatrixType::Random(n, n) / Scalar(NumTraits<Scalar>::highest() / 16)).eval();
     m = m.template selfadjointView<Lower>();
-    Scalar ref = m.template cast<int>().cwiseAbs().colwise().sum().maxCoeff();
+    const int ref = m.template cast<int>().cwiseAbs().colwise().sum().maxCoeff();
     VERIFY_IS_EQUAL(m.template selfadjointView<Lower>().l1Norm(), ref);
     VERIFY_IS_EQUAL(m.template selfadjointView<Upper>().l1Norm(), ref);
   }

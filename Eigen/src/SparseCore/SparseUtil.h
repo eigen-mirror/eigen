@@ -51,6 +51,14 @@ class SparseSymmetricPermutationProduct;
 
 namespace internal {
 
+// Sparse duplicate reduction uses += for custom scalars and logical OR for bool.
+template <typename Scalar, typename Value>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void sparse_add_assign(Scalar& dst, Value&& value) {
+  dst += std::forward<Value>(value);
+}
+
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void sparse_add_assign(bool& dst, bool value) { dst = dst || value; }
+
 // Retain the existing evaluation order for products declared commutative.
 template <typename LhsScalar, typename RhsScalar, bool Reverse,
           bool Commutative = functor_is_commutative<scalar_product_op<LhsScalar, RhsScalar>>::value>
@@ -62,6 +70,15 @@ struct sparse_scalar_product_op {
   template <typename Acc>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void accumulate(Acc& acc, const LhsScalar& lhs, const RhsScalar& rhs) const {
     acc += lhs * rhs;
+  }
+};
+
+template <bool Reverse>
+struct sparse_scalar_product_op<bool, bool, Reverse, true> {
+  EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE bool operator()(bool lhs, bool rhs) const { return lhs && rhs; }
+  template <typename Acc>
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void accumulate(Acc& acc, bool lhs, bool rhs) const {
+    internal::sparse_add_assign(acc, lhs && rhs);
   }
 };
 

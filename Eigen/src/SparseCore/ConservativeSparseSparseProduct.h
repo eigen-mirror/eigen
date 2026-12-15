@@ -423,7 +423,7 @@ class sparse_product_addend {
       }
       template <typename Scalar>
       EIGEN_ALWAYS_INLINE void addTo(Scalar& value) const {
-        value += m_it.value();
+        sparse_add_assign(value, m_it.value());
       }
       EIGEN_ALWAYS_INLINE typename Dst::Scalar value() const { return m_it.value(); }
 

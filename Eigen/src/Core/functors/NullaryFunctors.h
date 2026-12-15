@@ -21,6 +21,8 @@ namespace internal {
 template <typename Scalar>
 struct scalar_constant_op {
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE scalar_constant_op(const Scalar& other) : m_other(other) {}
+  template <typename T, std::enable_if_t<std::is_integral<T>::value && std::is_integral<Scalar>::value, int> = 0>
+  EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE scalar_constant_op(T other) : m_other(static_cast<Scalar>(other)) {}
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Scalar operator()() const { return m_other; }
   template <typename PacketType>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE PacketType packetOp() const {
