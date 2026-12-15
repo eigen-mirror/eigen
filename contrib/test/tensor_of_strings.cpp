@@ -165,7 +165,7 @@ static void check_block_access_of_materializing_operations() {
   const Tensor<Scalar, 5> t5;
   const Eigen::array<Eigen::Index, 2> indices{{1, 1}};
   const Eigen::array<bool, 2> reversed{{false, true}};
-  const Eigen::array<std::pair<Eigen::Index, Eigen::Index>, 2> paddings;
+  const Eigen::array<std::pair<Eigen::Index, Eigen::Index>, 2> paddings{};
   const DefaultGenerator<Scalar> generator;
 
   STATIC_CHECK((block_access<decltype(t.shuffle(indices))>() == Expected));
