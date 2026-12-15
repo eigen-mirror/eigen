@@ -30,12 +30,15 @@ template <typename Lhs, typename Rhs, typename Res>
 static bool gemm_result_ok(const Lhs& a, const Rhs& b, const Res& c) {
   for (Index i : {Index(0), a.rows() / 2, a.rows() - 1}) {
     for (Index j : {Index(0), b.cols() / 2, b.cols() - 1}) {
-      Scalar expected(0), scale(0);
+      Scalar expected(0);
+      NumTraits<Scalar>::Real scale(0);
       for (Index p = 0; p < a.cols(); ++p) {
         expected += a(i, p) * b(p, j);
-        scale += numext::abs(a(i, p) * b(p, j));
+        scale += numext::abs(a(i, p)) * numext::abs(b(p, j));
       }
-      if (!(numext::abs(c(i, j) - expected) <= 8 * a.cols() * NumTraits<Scalar>::epsilon() * scale)) return false;
+      if (!(numext::isfinite)(scale) ||
+          !(numext::abs(c(i, j) - expected) <= 8 * a.cols() * NumTraits<Scalar>::epsilon() * scale))
+        return false;
     }
   }
   return true;
@@ -46,7 +49,7 @@ static bool gemm_result_ok(const Lhs& a, const Rhs& b, const Res& c) {
 // column-major.
 template <int RhsOrder, bool Assign>
 static void eigen_gemm(benchmark::State& state, Index m, Index n, Index p, Index stride) {
-  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+  using Mat = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
   using Rhs = Matrix<Scalar, Dynamic, Dynamic, RhsOrder>;
   auto outer = [stride](Index inner) { return stride ? stride : inner; };
   const Index rhs_inner = RhsOrder == ColMajor ? p : n, rhs_outer = RhsOrder == ColMajor ? n : p;
@@ -74,8 +77,8 @@ static void eigen_gemm(benchmark::State& state, Index m, Index n, Index p, Index
     benchmark::ClobberMemory();
   }
   state.counters["GFLOPS"] =
-      benchmark::Counter(2.0 * double(m) * double(n) * double(p), benchmark::Counter::kIsIterationInvariantRate,
-                         benchmark::Counter::kIs1000);
+      benchmark::Counter((NumTraits<Scalar>::IsComplex ? 8.0 : 2.0) * double(m) * double(n) * double(p),
+                         benchmark::Counter::kIsIterationInvariantRate, benchmark::Counter::kIs1000);
 }
 
 // range(0): the size of all three dimensions; range(1): the outer stride.
@@ -109,4 +112,5 @@ BENCHMARK(BM_EigenGemmSmallShape)
     ->ArgsProduct({{16, 32}, {256, 1024}, {16, 32}, {0, 4096}})
     // Single packets and both sides of an eight-column block boundary.
     ->ArgsProduct({{2, 4, 8, 16}, {32}, {32, 128, 256}, {0}})
-    ->ArgsProduct({{4, 8, 16}, {7, 8, 9, 13, 15, 17}, {64}, {0}});
+    ->ArgsProduct({{4, 8, 16}, {7, 8, 9, 13, 15, 17}, {64}, {0}})
+    ->ArgsProduct({{7, 8, 9, 12, 16}, {4, 8, 12}, {16, 32}, {0}});

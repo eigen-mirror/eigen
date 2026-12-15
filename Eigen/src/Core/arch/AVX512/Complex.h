@@ -489,6 +489,52 @@ inline void pstoreuSegment<std::complex<double>, Packet4cd>(std::complex<double>
                         from.v);
 }
 
+// Doubly fused, as for Packet4cf and Packet2cd, so that a product rounds alike at every packet width.
+template <>
+EIGEN_STRONG_INLINE Packet8cf pmadd(const Packet8cf& a, const Packet8cf& b, const Packet8cf& c) {
+  __m512 a_odd = _mm512_movehdup_ps(a.v);
+  __m512 a_even = _mm512_moveldup_ps(a.v);
+  __m512 b_swap = _mm512_permute_ps(b.v, _MM_SHUFFLE(2, 3, 0, 1));
+  return Packet8cf(_mm512_fmaddsub_ps(a_even, b.v, _mm512_fmaddsub_ps(a_odd, b_swap, c.v)));
+}
+template <>
+EIGEN_STRONG_INLINE Packet8cf pmsub(const Packet8cf& a, const Packet8cf& b, const Packet8cf& c) {
+  __m512 a_odd = _mm512_movehdup_ps(a.v);
+  __m512 a_even = _mm512_moveldup_ps(a.v);
+  __m512 b_swap = _mm512_permute_ps(b.v, _MM_SHUFFLE(2, 3, 0, 1));
+  return Packet8cf(_mm512_fmaddsub_ps(a_even, b.v, _mm512_fmsubadd_ps(a_odd, b_swap, c.v)));
+}
+template <>
+EIGEN_STRONG_INLINE Packet8cf pnmadd(const Packet8cf& a, const Packet8cf& b, const Packet8cf& c) {
+  return pmadd(a, pnegate(b), c);
+}
+template <>
+EIGEN_STRONG_INLINE Packet8cf pnmsub(const Packet8cf& a, const Packet8cf& b, const Packet8cf& c) {
+  return pmsub(a, pnegate(b), c);
+}
+template <>
+EIGEN_STRONG_INLINE Packet4cd pmadd(const Packet4cd& a, const Packet4cd& b, const Packet4cd& c) {
+  __m512d a_odd = _mm512_permute_pd(a.v, 0xFF);
+  __m512d a_even = _mm512_movedup_pd(a.v);
+  __m512d b_swap = _mm512_permute_pd(b.v, 0x55);
+  return Packet4cd(_mm512_fmaddsub_pd(a_even, b.v, _mm512_fmaddsub_pd(a_odd, b_swap, c.v)));
+}
+template <>
+EIGEN_STRONG_INLINE Packet4cd pmsub(const Packet4cd& a, const Packet4cd& b, const Packet4cd& c) {
+  __m512d a_odd = _mm512_permute_pd(a.v, 0xFF);
+  __m512d a_even = _mm512_movedup_pd(a.v);
+  __m512d b_swap = _mm512_permute_pd(b.v, 0x55);
+  return Packet4cd(_mm512_fmaddsub_pd(a_even, b.v, _mm512_fmsubadd_pd(a_odd, b_swap, c.v)));
+}
+template <>
+EIGEN_STRONG_INLINE Packet4cd pnmadd(const Packet4cd& a, const Packet4cd& b, const Packet4cd& c) {
+  return pmadd(a, pnegate(b), c);
+}
+template <>
+EIGEN_STRONG_INLINE Packet4cd pnmsub(const Packet4cd& a, const Packet4cd& b, const Packet4cd& c) {
+  return pmsub(a, pnegate(b), c);
+}
+
 #ifdef EIGEN_VECTORIZE_AVX512VL
 
 // The 256- and 128-bit packets declare has_packet_segment in AVX/Complex.h.
