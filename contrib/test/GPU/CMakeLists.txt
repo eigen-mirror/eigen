@@ -36,6 +36,15 @@ endif()
 function(ei_add_gpu_test test_name)
   cmake_parse_arguments(ARG "" "" "EXTRA_LIBS;EXTRA_INCLUDES;EXTRA_DEFINES;EXTRA_FLAGS" ${ARGN})
 
+  # The GPU headers call cuBLASLt directly (GpuContext::cublasLtHandle), so a
+  # test that links cuBLAS needs cuBLASLt too. CMake 3.23 and later make
+  # CUDA::cublas depend on CUDA::cublasLt; with 3.18 to 3.22 (Ubuntu 22.04 ships
+  # 3.22.1) nothing names it, and the link fails with "DSO missing from command
+  # line".
+  if("CUDA::cublas" IN_LIST ARG_EXTRA_LIBS AND TARGET CUDA::cublasLt)
+    list(APPEND ARG_EXTRA_LIBS CUDA::cublasLt)
+  endif()
+
   # Delegate to ei_add_test. The third arg is a semicolon-separated library
   # list; CUDA::cudart_static is always needed for any host test that
   # touches a device-allocated buffer.

@@ -398,24 +398,13 @@ build:linux:x86-64:nvhpc-26.1:default:contrib:
 
 # ---- CUDA 11.8 + oldest supported compilers ---------------------------------
 # 11.8 is the oldest toolkit that knows sm_89, so gcc can cover the default
-# T4/L4 architecture set. CUDA 11.x images are Ubuntu 20.04 only, which lacks
-# clang-14 and cmake >= 3.17; the before_scripts add the Kitware and LLVM apt
-# repos.
+# T4/L4 architecture set. The 11.8.0 image is used on Ubuntu 22.04, whose
+# archive has gcc-10, clang-14 and cmake 3.22 (Eigen requires 3.18+), so no
+# extra apt repositories are needed. NVIDIA publishes no 24.04 image of 11.8.
 
 build:linux:cuda-11.8:gcc-10:
   extends: .build:linux:cuda
-  image: nvidia/cuda:11.8.0-devel-ubuntu20.04
-  before_script:
-    # Ubuntu 20.04 has cmake 3.16; Eigen requires 3.17+. Pull a newer
-    # cmake from Kitware's official apt repo for focal.
-    - apt-get update -y > /dev/null
-    - apt-get install -y --no-install-recommends wget gnupg ca-certificates > /dev/null
-    - wget -qO - https://apt.kitware.com/keys/kitware-archive-latest.asc
-        | gpg --dearmor -o /usr/share/keyrings/kitware-archive-keyring.gpg
-    - echo 'deb [signed-by=/usr/share/keyrings/kitware-archive-keyring.gpg] https://apt.kitware.com/ubuntu/ focal main'
-        > /etc/apt/sources.list.d/kitware.list
-    - apt-get update -y > /dev/null
-    - . ci/scripts/common.linux.before_script.sh
+  image: nvidia/cuda:11.8.0-devel-ubuntu22.04
   variables:
     EIGEN_CI_INSTALL: gcc-10 g++-10
     EIGEN_CI_C_COMPILER: gcc-10
@@ -423,23 +412,6 @@ build:linux:cuda-11.8:gcc-10:
 
 build:linux:cuda-11.8:clang-14:
   extends: build:linux:cuda-11.8:gcc-10
-  before_script:
-    # Ubuntu 20.04 lacks clang-14 and has cmake 3.16. Add both the LLVM
-    # apt repo (for clang-14) and Kitware's apt repo (for cmake >= 3.17)
-    # before running common.linux.before_script.sh, which apt-installs
-    # cmake + the requested compiler.
-    - apt-get update -y > /dev/null
-    - apt-get install -y --no-install-recommends wget gnupg ca-certificates > /dev/null
-    - wget -qO - https://apt.llvm.org/llvm-snapshot.gpg.key
-        | gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
-    - echo 'deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] http://apt.llvm.org/focal/ llvm-toolchain-focal-14 main'
-        > /etc/apt/sources.list.d/llvm-14.list
-    - wget -qO - https://apt.kitware.com/keys/kitware-archive-latest.asc
-        | gpg --dearmor -o /usr/share/keyrings/kitware-archive-keyring.gpg
-    - echo 'deb [signed-by=/usr/share/keyrings/kitware-archive-keyring.gpg] https://apt.kitware.com/ubuntu/ focal main'
-        > /etc/apt/sources.list.d/kitware.list
-    - apt-get update -y > /dev/null
-    - . ci/scripts/common.linux.before_script.sh
   variables:
     EIGEN_CI_INSTALL: clang-14
     EIGEN_CI_C_COMPILER: clang-14
