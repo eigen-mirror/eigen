@@ -32,6 +32,18 @@
     when: always
 
 ##### x86-64 ###################################################################
+# Test jobs that build their own tree instead of taking a build job's
+# (test:linux:lapack, test:linux:blas).  They compile through ccache like the
+# build jobs, each with a pool of its own; without it every compile ran
+# uncached.  Their tests stay off the pass cache, so the ccache pool replaces
+# the pass-cache stanza of .test:linux.
+.test:linux:own-tree:
+  extends: [ .test:linux, .ccache:linux ]
+  needs: []
+  script:
+    - . ci/scripts/build.linux.script.sh
+    - . ci/scripts/test.linux.script.sh
+
 .test:linux:x86-64:
   extends: .test:linux
   variables:
@@ -1033,8 +1045,7 @@ test:linux:buildsystem:
 # Retrying LAPACK_Test_Summary reruns every driver through its fixture, and a
 # retry that passes exits 42, which .test:linux allows to fail.
 test:linux:lapack:
-  extends: .test:linux
-  needs: []
+  extends: .test:linux:own-tree
   variables:
     EIGEN_CI_TARGET_ARCH: x86_64
     EIGEN_CI_CROSS_TARGET_TRIPLE: x86_64-linux-gnu
@@ -1052,10 +1063,6 @@ test:linux:lapack:
     EIGEN_CI_CTEST_ARGS: --no-tests=error
     EIGEN_CI_TEST_CACHE: "off"
     EIGEN_CI_CTEST_REPEAT: "1"
-  script:
-    - . ci/scripts/build.linux.script.sh
-    - . ci/scripts/test.linux.script.sh
-  cache: []
   artifacts:
     paths:
       - ${EIGEN_CI_BUILDDIR}/JUnitTestResults_*.xml
@@ -1092,8 +1099,7 @@ test:linux:lapack:
 # Builds its own tree because netlib's BLAS needs gfortran, which no build job
 # installs.  Not namespace-guarded: it runs on a fork's runners too.
 test:linux:blas:
-  extends: .test:linux
-  needs: []
+  extends: .test:linux:own-tree
   variables:
     EIGEN_CI_TARGET_ARCH: x86_64
     EIGEN_CI_CROSS_TARGET_TRIPLE: x86_64-linux-gnu
@@ -1109,12 +1115,8 @@ test:linux:blas:
     EIGEN_CI_CTEST_ARGS: --no-tests=error
     EIGEN_CI_TEST_CACHE: "off"
     EIGEN_CI_CTEST_REPEAT: "1"
-  script:
-    - . ci/scripts/build.linux.script.sh
-    - . ci/scripts/test.linux.script.sh
   tags:
     - saas-linux-large-amd64
-  cache: []
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:

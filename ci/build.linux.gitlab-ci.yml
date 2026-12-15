@@ -1,13 +1,11 @@
 # Base configuration for linux cross-compilation.
 # SPDX-FileCopyrightText: The Eigen Authors
 # SPDX-License-Identifier: MPL-2.0
-.build:linux:cross:
-  needs: []
-  extends: [ .common:linux:cross, .artifacts:linux:builddir ]
-  stage: build
+
+# Compiler cache for every job that runs build.linux.script.sh: the build jobs
+# below and the test jobs that build their own tree (test.linux.gitlab-ci.yml).
+.ccache:linux:
   variables:
-    EIGEN_CI_BUILD_TARGET: buildtests
-    EIGEN_CI_SKIP_APT: "false"
     # "off" disables the ccache compiler launchers (see build.linux.script.sh);
     # the jobs that set it explain why. Images without ccache build exactly as
     # before regardless of this setting.
@@ -43,11 +41,6 @@
     # job's targets with the same flags names that job's slug instead (see the
     # affected-tests section), so it draws on a pool the full builds fill.
     EIGEN_CI_CCACHE_POOL: $CI_JOB_NAME_SLUG
-  script:
-    - . ci/scripts/build.linux.script.sh
-  tags:
-    - saas-linux-2xlarge-amd64
-  rules: !reference [.rules:libeigen:all-tests, rules]
   # Cache the ccache directory, not ${EIGEN_CI_BUILDDIR}: each job starts from
   # a fresh clone whose checkout mtimes are newer than any restored build
   # output, so ninja rebuilt every target despite a successfully restored
@@ -86,6 +79,19 @@
       # Push the cache even when the build fails: the retry pipeline after a
       # compile error is exactly where cache hits matter most.
       when: always
+
+.build:linux:cross:
+  needs: []
+  extends: [ .common:linux:cross, .artifacts:linux:builddir, .ccache:linux ]
+  stage: build
+  variables:
+    EIGEN_CI_BUILD_TARGET: buildtests
+    EIGEN_CI_SKIP_APT: "false"
+  script:
+    - . ci/scripts/build.linux.script.sh
+  tags:
+    - saas-linux-2xlarge-amd64
+  rules: !reference [.rules:libeigen:all-tests, rules]
 
 ######## x86-64 ################################################################
 
