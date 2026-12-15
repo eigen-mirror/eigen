@@ -2108,6 +2108,83 @@ void householder_sequence_empty_destination() {
 #endif
 }
 
+// Checks I - V T V^* against expected, with T computed into factor. The factor starts as NaN, so an entry of T that
+// the routine does not write fails the check.
+template <typename FactorType, typename VectorsType, typename CoeffsType, typename MatrixType>
+void verify_block_householder_triangular_factor(FactorType& factor, const VectorsType& vectors,
+                                                const CoeffsType& hCoeffs, const MatrixType& expected) {
+  using Scalar = typename MatrixType::Scalar;
+  using RealScalar = typename MatrixType::RealScalar;
+  const Index rows = vectors.rows(), nbVecs = vectors.cols();
+  factor.setConstant(Scalar(std::numeric_limits<RealScalar>::quiet_NaN()));
+  internal::make_block_householder_triangular_factor(factor, vectors, hCoeffs);
+  const MatrixType V = vectors.template triangularView<UnitLower>();
+  const MatrixType T = factor.template triangularView<Upper>();
+  const MatrixType actual = MatrixType::Identity(rows, rows) - V * T * V.adjoint();
+  const RealScalar bound = RealScalar(4 * nbVecs * rows) * NumTraits<RealScalar>::epsilon() * expected.norm();
+  VERIFY((actual - expected).norm() <= bound);
+}
+
+// The T factor of a block reflector, I - V T V^* = H_0 ... H_{nbVecs-1}, in every layout of T: row- and column-major,
+// fixed size, and maps with unused entries after each row or column. The routine addresses T through its strides, and
+// V too when V has direct access: stored by column, stored by row with and without unused entries after each row,
+// with an inner stride of 2, and as an expression without direct access.
+template <typename Scalar>
+void block_householder_triangular_factor_layouts() {
+  using MatrixX = Matrix<Scalar, Dynamic, Dynamic>;
+  using RowMajorMatrixX = Matrix<Scalar, Dynamic, Dynamic, RowMajor>;
+  using VectorX = Matrix<Scalar, Dynamic, 1>;
+  constexpr int kFixedSize = 7;
+  constexpr Index kPadding = 3;
+  for (Index nbVecs : {1, kFixedSize, 8}) {
+    const Index rows = nbVecs + 13;
+    const HouseholderQR<MatrixX> qr(MatrixX::Random(rows, nbVecs));
+    const MatrixX& vectors = qr.matrixQR();
+    const typename HouseholderQR<MatrixX>::HCoeffsType& hCoeffs = qr.hCoeffs();
+    MatrixX expected = MatrixX::Identity(rows, rows);
+    Matrix<Scalar, 1, Dynamic> workspace(rows);
+    for (Index k = nbVecs - 1; k >= 0; --k) {
+      expected.bottomRows(rows - k).applyHouseholderOnTheLeft(vectors.col(k).tail(rows - k - 1), hCoeffs(k),
+                                                              workspace.data());
+    }
+
+    RowMajorMatrixX rowMajor(nbVecs, nbVecs);
+    verify_block_householder_triangular_factor(rowMajor, vectors, hCoeffs, expected);
+    MatrixX colMajor(nbVecs, nbVecs);
+    verify_block_householder_triangular_factor(colMajor, vectors, hCoeffs, expected);
+    const MatrixX transposed = vectors.transpose();
+    verify_block_householder_triangular_factor(rowMajor, transposed.transpose(), hCoeffs, expected);
+    verify_block_householder_triangular_factor(rowMajor, Scalar(1) * vectors, hCoeffs, expected);
+    if (nbVecs == kFixedSize) {
+      Matrix<Scalar, kFixedSize, kFixedSize, RowMajor> fixedRowMajor;
+      verify_block_householder_triangular_factor(fixedRowMajor, vectors, hCoeffs, expected);
+      Matrix<Scalar, kFixedSize, kFixedSize, ColMajor> fixedColMajor;
+      verify_block_householder_triangular_factor(fixedColMajor, vectors, hCoeffs, expected);
+    }
+    const Index stride = nbVecs + kPadding;
+    VectorX buffer = VectorX::Constant(nbVecs * stride, Scalar(77));
+    Map<RowMajorMatrixX, 0, OuterStride<>> padded(buffer.data(), nbVecs, nbVecs, OuterStride<>(stride));
+    verify_block_householder_triangular_factor(padded, vectors, hCoeffs, expected);
+    for (Index i = 0; i < nbVecs; ++i)
+      VERIFY((buffer.segment(i * stride + nbVecs, kPadding).array() == Scalar(77)).all());
+    buffer.setConstant(Scalar(77));
+    Map<MatrixX, 0, OuterStride<>> paddedByColumn(buffer.data(), nbVecs, nbVecs, OuterStride<>(stride));
+    verify_block_householder_triangular_factor(paddedByColumn, vectors, hCoeffs, expected);
+    for (Index j = 0; j < nbVecs; ++j)
+      VERIFY((buffer.segment(j * stride + nbVecs, kPadding).array() == Scalar(77)).all());
+
+    VectorX vectorsBuffer = VectorX::Constant(rows * stride, Scalar(77));
+    Map<RowMajorMatrixX, 0, OuterStride<>> vectorsByRow(vectorsBuffer.data(), rows, nbVecs, OuterStride<>(stride));
+    vectorsByRow = vectors;
+    verify_block_householder_triangular_factor(rowMajor, vectorsByRow, hCoeffs, expected);
+    VectorX stridedBuffer = VectorX::Constant(2 * rows * nbVecs, Scalar(77));
+    Map<MatrixX, 0, Stride<Dynamic, Dynamic>> stridedVectors(stridedBuffer.data(), rows, nbVecs,
+                                                             Stride<Dynamic, Dynamic>(2 * rows, 2));
+    stridedVectors = vectors;
+    verify_block_householder_triangular_factor(colMajor, stridedVectors, hCoeffs, expected);
+  }
+}
+
 // A block reflector keeps T and its two products in one buffer, which is on the stack up to
 // EIGEN_STACK_ALLOCATION_LIMIT: a small one does not use the heap. Seven reflectors are not a whole number of packets
 // and eight are one for most packet sizes, which selects between the two forms of V^* * mat.
@@ -2151,6 +2228,10 @@ EIGEN_DECLARE_TEST(householder) {
   CALL_SUBTEST_29(block_householder_stack_buffer<double>());
   CALL_SUBTEST_29(block_householder_stack_buffer<std::complex<float>>());
   CALL_SUBTEST_29(block_householder_stack_buffer<std::complex<double>>());
+  CALL_SUBTEST_29(block_householder_triangular_factor_layouts<float>());
+  CALL_SUBTEST_29(block_householder_triangular_factor_layouts<double>());
+  CALL_SUBTEST_29(block_householder_triangular_factor_layouts<std::complex<float>>());
+  CALL_SUBTEST_29(block_householder_triangular_factor_layouts<std::complex<double>>());
   CALL_SUBTEST_26(householder_ordered_result_types<OnTheLeft>());
   CALL_SUBTEST_26(householder_ordered_result_types<OnTheRight>());
   CALL_SUBTEST_26(householder_real_sequence_complex_matrix<float>(7));

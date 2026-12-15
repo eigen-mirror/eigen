@@ -89,6 +89,41 @@ EIGEN_DEVICE_FUNC bool use_block_householder_on_the_left(Index nbVecs, Index row
 }
 
 /** \internal
+ * A segment of a column and a block of a dense expression. With direct access these are maps of the storage. A block
+ * holds a copy of the expression it nests, and for a block of a block, built for every reflector or for every column
+ * of a narrow product, those copies cost more than the arithmetic.
+ */
+template <typename XprType, bool HasDirectAccess = has_direct_access<XprType>::value>
+struct block_householder_view {
+  static auto columnSegment(const XprType& xpr, Index col, Index startRow, Index size) {
+    return xpr.col(col).segment(startRow, size);
+  }
+  static auto block(const XprType& xpr, Index startRow, Index startCol, Index rows, Index cols) {
+    return xpr.block(startRow, startCol, rows, cols);
+  }
+};
+
+template <typename XprType>
+struct block_householder_view<XprType, true> {
+  using Scalar = typename XprType::Scalar;
+  using ColumnStride = InnerStride<XprType::IsRowMajor ? int(outer_stride_at_compile_time<XprType>::value)
+                                                       : int(inner_stride_at_compile_time<XprType>::value)>;
+  using BlockStride =
+      Stride<outer_stride_at_compile_time<XprType>::value, inner_stride_at_compile_time<XprType>::value>;
+  using ColumnSegment = Map<const Matrix<Scalar, Dynamic, 1>, 0, ColumnStride>;
+  using BlockType =
+      Map<const Matrix<Scalar, Dynamic, Dynamic, XprType::IsRowMajor ? RowMajor : ColMajor>, 0, BlockStride>;
+
+  static ColumnSegment columnSegment(const XprType& xpr, Index col, Index startRow, Index size) {
+    return ColumnSegment(&xpr.coeffRef(startRow, col), size,
+                         ColumnStride(XprType::IsRowMajor ? xpr.outerStride() : xpr.innerStride()));
+  }
+  static BlockType block(const XprType& xpr, Index startRow, Index startCol, Index rows, Index cols) {
+    return BlockType(&xpr.coeffRef(startRow, startCol), rows, cols, BlockStride(xpr.outerStride(), xpr.innerStride()));
+  }
+};
+
+/** \internal
  * Forms the upper triangular factor T of the block reflector I - V T V^* without modifying the reflectors in
  * \a vectors. \a workspace holds vectors.cols() scalars.
  */
@@ -97,20 +132,33 @@ void make_block_householder_triangular_factor(TriangularFactorType& triFactor, c
                                               const CoeffsType& hCoeffs,
                                               typename TriangularFactorType::Scalar* workspace) {
   using Scalar = typename TriangularFactorType::Scalar;
+  using RowVector = Matrix<Scalar, 1, Dynamic>;
+  using VectorsView = block_householder_view<VectorsType>;
+  static_assert(has_direct_access<TriangularFactorType>::value, "the triangular factor must have direct access");
+  // The row and the trailing corner of triFactor are maps too, for the reason given at block_householder_view.
+  constexpr bool kRowMajor = bool(TriangularFactorType::IsRowMajor);
+  constexpr int kInnerStride = inner_stride_at_compile_time<TriangularFactorType>::value;
+  constexpr int kOuterStride = outer_stride_at_compile_time<TriangularFactorType>::value;
+  using RowStride = InnerStride<kRowMajor ? kInnerStride : kOuterStride>;
+  using CornerStride = Stride<kOuterStride, kInnerStride>;
+  using Corner = Matrix<Scalar, Dynamic, Dynamic, kRowMajor ? RowMajor : ColMajor>;
   const Index nbVecs = vectors.cols();
   eigen_assert(triFactor.rows() == nbVecs && triFactor.cols() == nbVecs && vectors.rows() >= nbVecs);
+  const RowStride rowStride(kRowMajor ? triFactor.innerStride() : triFactor.outerStride());
+  const CornerStride cornerStride(triFactor.outerStride(), triFactor.innerStride());
 
   for (Index i = nbVecs - 1; i >= 0; --i) {
     Index rs = vectors.rows() - i - 1;
     Index rt = nbVecs - i - 1;
 
     if (rt > 0) {
-      triFactor.row(i).tail(rt).noalias() = -hCoeffs(i) * vectors.col(i).tail(rs).adjoint() *
-                                            vectors.bottomRightCorner(rs, rt).template triangularView<UnitLower>();
+      Map<RowVector> workRow(workspace, rt);
+      workRow.noalias() = -hCoeffs(i) * VectorsView::columnSegment(vectors, i, i + 1, rs).adjoint() *
+                          VectorsView::block(vectors, i + 1, i + 1, rs, rt).template triangularView<UnitLower>();
 
-      Map<Matrix<Scalar, 1, Dynamic>> row(workspace, rt);
-      row.noalias() = triFactor.row(i).tail(rt) * triFactor.bottomRightCorner(rt, rt).template triangularView<Upper>();
-      triFactor.row(i).tail(rt) = row;
+      Map<RowVector, 0, RowStride> factorRow(&triFactor.coeffRef(i, i + 1), rt, rowStride);
+      Map<const Corner, 0, CornerStride> factorCorner(&triFactor.coeffRef(i + 1, i + 1), rt, rt, cornerStride);
+      factorRow.noalias() = workRow * factorCorner.template triangularView<Upper>();
     }
     triFactor(i, i) = hCoeffs(i);
   }
@@ -153,6 +201,7 @@ EIGEN_DONT_INLINE void apply_block_householder_on_the_left(MatrixType& mat, cons
              VectorsType::MaxColsAtCompileTime, MatrixType::MaxColsAtCompileTime>;
   const Index nbVecs = vectors.cols();
   const Index nbBelow = vectors.rows() - nbVecs;
+  eigen_assert(mat.rows() == vectors.rows());
 
   // buffer = [T, row workspace | V^* mat | T V^* mat], each part starting on a multiple of kAlign scalars. It is on
   // the stack up to EIGEN_STACK_ALLOCATION_LIMIT.
@@ -170,7 +219,7 @@ EIGEN_DONT_INLINE void apply_block_householder_on_the_left(MatrixType& mat, cons
 
   const auto V_top = vectors.topRows(nbVecs);
 
-  // tmp = V^* * mat, computed as V_top^* * mat.topRows(nbVecs) + V_bot^* * mat.bottomRows(nbBelow).
+  // tmp = V^* * mat, computed as V_top^* * mat_top + V_bot^* * mat_bot: the first nbVecs rows and the nbBelow below.
   Map<ProductType> tmp(buffer + factorSize, nbVecs, mat.cols());
   tmp.noalias() = V_top.template triangularView<UnitLower>().adjoint() * mat.topRows(nbVecs);
   if (nbBelow > 0) {
@@ -186,17 +235,18 @@ EIGEN_DONT_INLINE void apply_block_householder_on_the_left(MatrixType& mat, cons
     constexpr Index kPacketSize = packet_traits<Scalar>::size;
     constexpr Index kMaxSize = 48;
     constexpr Index kChunkBytes = 16384;
-    const auto V_bot = vectors.bottomRows(nbBelow);
-    const auto mat_bot = mat.bottomRows(nbBelow);
     if (kStoredByColumn && nbVecs < kMaxSize && mat.cols() < kMaxSize && nbVecs % kPacketSize != 0) {
+      using VectorsView = block_householder_view<VectorsType>;
+      using MatrixView = block_householder_view<MatrixType>;
       const Index chunk = numext::maxi<Index>(64, (kChunkBytes / (Index(sizeof(Scalar)) * (nbVecs + 1))) & ~Index(63));
-      for (Index start = 0; start < nbBelow; start += chunk) {
-        const Index size = numext::mini(chunk, nbBelow - start);
+      for (Index start = nbVecs; start < vectors.rows(); start += chunk) {
+        const Index size = numext::mini(chunk, vectors.rows() - start);
+        const auto V_chunk = VectorsView::block(vectors, start, 0, size, nbVecs);
         for (Index j = 0; j < mat.cols(); ++j)
-          tmp.col(j).noalias() += V_bot.middleRows(start, size).adjoint() * mat_bot.col(j).segment(start, size);
+          tmp.col(j).noalias() += V_chunk.adjoint() * MatrixView::columnSegment(mat, j, start, size);
       }
     } else {
-      tmp.noalias() += V_bot.adjoint() * mat_bot;
+      tmp.noalias() += vectors.bottomRows(nbBelow).adjoint() * mat.bottomRows(nbBelow);
     }
   }
 
