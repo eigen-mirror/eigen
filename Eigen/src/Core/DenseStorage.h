@@ -75,16 +75,82 @@ struct plain_array<T, Size, MatrixOrArrayOptions, 0> {
 #endif
 };
 
+// A small buffer of a trivially copyable T is copied, moved or swapped whole: a buffer of constant size copies in a
+// few vector moves, without the size computations, branches and memcpy calls of a copy of the elements in use. Above
+// MaxBytes, copying only the elements in use is faster; a swap does twice the work of a copy per byte. The copies use
+// smart_copy, a memcpy for such T, which may copy the unused, indeterminate elements; plain_array assignment would make
+// GCC keep the temporary of std::swap in an aligned stack slot.
+template <typename T, int Size, std::size_t MaxBytes>
+struct whole_plain_array {
+  static constexpr bool value = std::is_trivially_copyable<T>::value && std::size_t(Size) * sizeof(T) <= MaxBytes;
+};
+template <typename T, int Size>
+using swap_whole_plain_array = whole_plain_array<T, Size, 64>;
+// A copy pays off up to four 16-byte vectors, or 128 bytes with AVX and wider.
+template <typename T, int Size>
+using copy_whole_plain_array = whole_plain_array<T, Size, (EIGEN_IDEAL_MAX_ALIGN_BYTES >= 32 ? 128 : 64)>;
+
+// GCC can trace the unused tail through memcpy and warn even in a later reduction. Launder both
+// pointers so GCC can still forward the temporary through the three moves in std::swap.
+template <typename PlainArray>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE auto whole_array_data(PlainArray& buffer) {
+#if EIGEN_COMP_GNUC_STRICT && EIGEN_HAS_BUILTIN(__builtin_launder) && !defined(EIGEN_GPU_COMPILE_PHASE)
+  return __builtin_launder(&buffer)->array;
+#else
+  return buffer.array;
+#endif
+}
+
 template <typename T, int Size, int Options, int Alignment>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr void swap_plain_array(plain_array<T, Size, Options, Alignment>& a,
                                                                       plain_array<T, Size, Options, Alignment>& b,
                                                                       Index a_size, Index b_size) {
+  EIGEN_IF_CONSTEXPR (swap_whole_plain_array<T, Size>::value) {
+    if (!is_constant_evaluated()) {
+      if (&a == &b) return;
+      unsigned char tmp[sizeof(a.array)] = {};
+      EIGEN_USING_STD(memcpy)
+      memcpy(tmp, whole_array_data(a), sizeof(tmp));
+      memcpy(static_cast<void*>(a.array), whole_array_data(b), sizeof(tmp));
+      memcpy(static_cast<void*>(b.array), tmp, sizeof(tmp));
+      return;
+    }
+  }
   Index common_size = numext::mini(a_size, b_size);
   std::swap_ranges(a.array, a.array + common_size, b.array);
   if (a_size > b_size)
     smart_copy(a.array + common_size, a.array + a_size, b.array + common_size);
   else if (b_size > a_size)
     smart_copy(b.array + common_size, b.array + b_size, a.array + common_size);
+}
+
+/** \internal Copies the first \a size elements of \a src into \a dst, a distinct array. */
+template <typename T, int Size, int Options, int Alignment>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr void copy_plain_array(
+    const plain_array<T, Size, Options, Alignment>& src, plain_array<T, Size, Options, Alignment>& dst, Index size) {
+  EIGEN_IF_CONSTEXPR (copy_whole_plain_array<T, Size>::value) {
+    if (!is_constant_evaluated()) {
+      const T* data = whole_array_data(src);
+      smart_copy(data, data + Size, whole_array_data(dst));
+      return;
+    }
+  }
+  smart_copy(src.array, src.array + size, dst.array);
+}
+
+/** \internal Moves the first \a size elements of \a src into \a dst, a distinct array. */
+template <typename T, int Size, int Options, int Alignment>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr void move_plain_array(plain_array<T, Size, Options, Alignment>& src,
+                                                                      plain_array<T, Size, Options, Alignment>& dst,
+                                                                      Index size) {
+  EIGEN_IF_CONSTEXPR (copy_whole_plain_array<T, Size>::value) {
+    if (!is_constant_evaluated()) {
+      const T* data = whole_array_data(src);
+      smart_copy(data, data + Size, whole_array_data(dst));
+      return;
+    }
+  }
+  move_or_copy(src.array, src.array + size, dst.array);
 }
 
 /** \internal Copies \a size elements into the buffer \a dst obtained from conditional_aligned_new_auto. If an element
@@ -149,14 +215,14 @@ class DenseStorage_impl<T, Size, Dynamic, Cols, Options> {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl(const DenseStorage_impl& other)
       : m_rows(other.m_rows) {
     EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN(Index size = other.size())
-    smart_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+    copy_plain_array(other.m_data, m_data, other.size());
   }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl(DenseStorage_impl&& other) noexcept(
       std::is_nothrow_default_constructible<plain_array<T, Size, Options>>::value &&
       std::is_nothrow_move_assignable<T>::value)
       : m_rows(other.m_rows) {
     EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN(Index size = other.size())
-    move_or_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+    move_plain_array(other.m_data, m_data, other.size());
   }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl(Index size, Index rows, Index /*cols*/)
       : m_rows(rows) {
@@ -165,14 +231,14 @@ class DenseStorage_impl<T, Size, Dynamic, Cols, Options> {
   }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl& operator=(const DenseStorage_impl& other) {
     if (this == &other) return *this;
-    smart_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+    copy_plain_array(other.m_data, m_data, other.size());
     m_rows = other.m_rows;
     return *this;
   }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl& operator=(DenseStorage_impl&& other) noexcept(
       std::is_nothrow_move_assignable<T>::value) {
     if (this == &other) return *this;
-    move_or_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+    move_plain_array(other.m_data, m_data, other.size());
     m_rows = other.m_rows;
     return *this;
   }
@@ -198,14 +264,14 @@ class DenseStorage_impl<T, Size, Rows, Dynamic, Options> {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl(const DenseStorage_impl& other)
       : m_cols(other.m_cols) {
     EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN(Index size = other.size())
-    smart_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+    copy_plain_array(other.m_data, m_data, other.size());
   }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl(DenseStorage_impl&& other) noexcept(
       std::is_nothrow_default_constructible<plain_array<T, Size, Options>>::value &&
       std::is_nothrow_move_assignable<T>::value)
       : m_cols(other.m_cols) {
     EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN(Index size = other.size())
-    move_or_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+    move_plain_array(other.m_data, m_data, other.size());
   }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl(Index size, Index /*rows*/, Index cols)
       : m_cols(cols) {
@@ -214,14 +280,14 @@ class DenseStorage_impl<T, Size, Rows, Dynamic, Options> {
   }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl& operator=(const DenseStorage_impl& other) {
     if (this == &other) return *this;
-    smart_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+    copy_plain_array(other.m_data, m_data, other.size());
     m_cols = other.m_cols;
     return *this;
   }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl& operator=(DenseStorage_impl&& other) noexcept(
       std::is_nothrow_move_assignable<T>::value) {
     if (this == &other) return *this;
-    move_or_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+    move_plain_array(other.m_data, m_data, other.size());
     m_cols = other.m_cols;
     return *this;
   }
@@ -248,14 +314,14 @@ class DenseStorage_impl<T, Size, Dynamic, Dynamic, Options> {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl(const DenseStorage_impl& other)
       : m_rows(other.m_rows), m_cols(other.m_cols) {
     EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN(Index size = other.size())
-    smart_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+    copy_plain_array(other.m_data, m_data, other.size());
   }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl(DenseStorage_impl&& other) noexcept(
       std::is_nothrow_default_constructible<plain_array<T, Size, Options>>::value &&
       std::is_nothrow_move_assignable<T>::value)
       : m_rows(other.m_rows), m_cols(other.m_cols) {
     EIGEN_INTERNAL_DENSE_STORAGE_CTOR_PLUGIN(Index size = other.size())
-    move_or_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+    move_plain_array(other.m_data, m_data, other.size());
   }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl(Index size, Index rows, Index cols)
       : m_rows(rows), m_cols(cols) {
@@ -264,7 +330,7 @@ class DenseStorage_impl<T, Size, Dynamic, Dynamic, Options> {
   }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl& operator=(const DenseStorage_impl& other) {
     if (this == &other) return *this;
-    smart_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+    copy_plain_array(other.m_data, m_data, other.size());
     m_rows = other.m_rows;
     m_cols = other.m_cols;
     return *this;
@@ -272,7 +338,7 @@ class DenseStorage_impl<T, Size, Dynamic, Dynamic, Options> {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE constexpr DenseStorage_impl& operator=(DenseStorage_impl&& other) noexcept(
       std::is_nothrow_move_assignable<T>::value) {
     if (this == &other) return *this;
-    move_or_copy(other.m_data.array, other.m_data.array + other.size(), m_data.array);
+    move_plain_array(other.m_data, m_data, other.size());
     m_rows = other.m_rows;
     m_cols = other.m_cols;
     return *this;

@@ -127,7 +127,16 @@ void dense_storage_swap(int rowsa, int colsa, int rowsb, int colsb) {
 
   a.swap(b);
 
+  VERIFY_IS_EQUAL(a.rows(), rowsb);
+  VERIFY_IS_EQUAL(a.cols(), colsb);
+  VERIFY_IS_EQUAL(b.rows(), rowsa);
+  VERIFY_IS_EQUAL(b.cols(), colsa);
   for (int i = 0; i < sizea; i++) VERIFY_IS_EQUAL(b.data()[i], referencea(i));
+  for (int i = 0; i < sizeb; i++) VERIFY_IS_EQUAL(a.data()[i], referenceb(i));
+
+  a.swap(a);
+  VERIFY_IS_EQUAL(a.rows(), rowsb);
+  VERIFY_IS_EQUAL(a.cols(), colsb);
   for (int i = 0; i < sizeb; i++) VERIFY_IS_EQUAL(a.data()[i], referenceb(i));
 }
 
@@ -218,6 +227,10 @@ void dense_storage_tests() {
   dense_storage_swap<T, 18, Dynamic, 3>(4, 3, 4, 3);
   dense_storage_swap<T, 18, Dynamic, 3>(4, 3, 2, 3);
   dense_storage_swap<T, 18, Dynamic, 3>(2, 3, 4, 3);
+  // Fixed Storage too large to swap whole.
+  dense_storage_swap<T, 100, Dynamic, Dynamic>(10, 10, 3, 2);
+  dense_storage_swap<T, 100, Dynamic, Dynamic>(3, 2, 10, 10);
+  dense_storage_swap<T, 100, 10, Dynamic>(10, 7, 10, 10);
 
   dense_storage_alignment<T, 16, 8>();
   dense_storage_alignment<T, 16, 16>();
@@ -263,6 +276,12 @@ void plaintype_tests() {
   VERIFY_IS_EQUAL(m1.rows(), m0.rows());
   VERIFY_IS_EQUAL(m1.cols(), m0.cols());
   VERIFY_IS_CWISE_EQUAL(m1, m0);
+  // self copy assignment
+  PlainType& self = m1;
+  m1 = self;
+  VERIFY_IS_EQUAL(m1.rows(), m0.rows());
+  VERIFY_IS_EQUAL(m1.cols(), m0.cols());
+  VERIFY_IS_CWISE_EQUAL(m1, m0);
   // move assignment
   m2.resize(minRows, minCols);
   m2.setRandom();
@@ -277,6 +296,25 @@ void plaintype_tests() {
   VERIFY_IS_EQUAL(m1.rows(), m0.rows());
   VERIFY_IS_EQUAL(m1.cols(), m0.cols());
   VERIFY_IS_CWISE_EQUAL(m1, m0);
+  // swap with an object of another size
+  PlainType m3;
+  m3.resize(minRows, minCols);
+  m3.setRandom();
+  PlainType m4(m3);
+  m1.swap(m3);
+  VERIFY_IS_EQUAL(m3.rows(), m0.rows());
+  VERIFY_IS_EQUAL(m3.cols(), m0.cols());
+  VERIFY_IS_CWISE_EQUAL(m3, m0);
+  VERIFY_IS_EQUAL(m1.rows(), m4.rows());
+  VERIFY_IS_EQUAL(m1.cols(), m4.cols());
+  VERIFY_IS_CWISE_EQUAL(m1, m4);
+  std::swap(m1, m3);
+  VERIFY_IS_EQUAL(m1.rows(), m0.rows());
+  VERIFY_IS_EQUAL(m1.cols(), m0.cols());
+  VERIFY_IS_CWISE_EQUAL(m1, m0);
+  VERIFY_IS_EQUAL(m3.rows(), m4.rows());
+  VERIFY_IS_EQUAL(m3.cols(), m4.cols());
+  VERIFY_IS_CWISE_EQUAL(m3, m4);
 }
 
 // Building a fixed-maximum-size object from an expression must not value-initialize its storage: that zero-fills the
@@ -465,6 +503,21 @@ EIGEN_DECLARE_TEST(dense_storage) {
     plaintype_tests<Matrix<float, 16, Dynamic, ColMajor>>();
     plaintype_tests<Matrix<float, Dynamic, Dynamic, ColMajor>>();
     plaintype_tests<Matrix<float, Dynamic, Dynamic, ColMajor, 16, 16>>();
+    // Buffers of 64 bytes or less are copied, moved and swapped whole; up to 128 bytes are copied and moved whole when
+    // EIGEN_IDEAL_MAX_ALIGN_BYTES >= 32. The vectors of 16/17 elements sit on either side of those limits.
+    plaintype_tests<Matrix<float, Dynamic, Dynamic, ColMajor, 4, 4>>();
+    plaintype_tests<Matrix<float, 4, Dynamic, ColMajor, 4, 4>>();
+    plaintype_tests<Matrix<float, Dynamic, Dynamic, ColMajor | DontAlign, 4, 4>>();
+    plaintype_tests<Matrix<double, Dynamic, Dynamic, RowMajor, 4, 4>>();
+    plaintype_tests<Matrix<double, Dynamic, 1, ColMajor, 3, 1>>();
+    plaintype_tests<Matrix<std::complex<double>, Dynamic, Dynamic, ColMajor, 2, 2>>();
+    plaintype_tests<Matrix<std::complex<float>, Dynamic, Dynamic, ColMajor, 2, 4>>();
+    plaintype_tests<Matrix<float, Dynamic, 1, ColMajor, 16, 1>>();
+    plaintype_tests<Matrix<float, Dynamic, 1, ColMajor, 17, 1>>();
+    plaintype_tests<Matrix<double, Dynamic, 1, ColMajor, 16, 1>>();
+    plaintype_tests<Matrix<double, Dynamic, 1, ColMajor, 17, 1>>();
+    plaintype_tests<Array<double, Dynamic, Dynamic, ColMajor, 4, 4>>();
+    plaintype_tests<Array<float, Dynamic, Dynamic, ColMajor, 4, 4>>();
 
     plaintype_tests<Matrix<SafeScalar<float>, 16, 16, ColMajor>>();
     plaintype_tests<Matrix<SafeScalar<float>, 16, Dynamic, ColMajor>>();

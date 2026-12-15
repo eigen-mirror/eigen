@@ -32,6 +32,16 @@ struct ConstexprArrayMoveTest {
   Array<Scalar, Rows, Rows> A;
 };
 
+#if __cpp_constexpr >= 201907L
+template <typename PlainType>
+constexpr typename PlainType::Scalar copy_assigned_coeff() {
+  PlainType src({{1, 2, 3}, {4, 5, 6}, {7, 8, 9}});
+  PlainType dst({{0, 0, 0}, {0, 0, 0}, {0, 0, 0}});
+  dst = src;
+  return dst(2, 2);
+}
+#endif
+
 EIGEN_DECLARE_TEST(constexpr) {
   // Clang accepts (some of) this code when using C++14/C++17, but GCC does not like
   // the fact that `T array[Size]` inside Eigen::internal::plain_array is not initialized
@@ -89,6 +99,8 @@ EIGEN_DECLARE_TEST(constexpr) {
   static_assert(dyn_arr(0) == 1);
   VERIFY_IS_EQUAL(dyn_arr.size(), 9);
   static_assert(dyn_arr.coeff(0, 1) == 2);
+  static_assert(copy_assigned_coeff<Matrix<int, Eigen::Dynamic, Eigen::Dynamic, 0, 3, 3>>() == 9);
+  static_assert(copy_assigned_coeff<Array<int, Eigen::Dynamic, Eigen::Dynamic, 0, 3, 3>>() == 9);
 
   // Test matrix addition.
   constexpr Matrix3i mat_a({{1, 2, 3}, {4, 5, 6}, {7, 8, 9}});

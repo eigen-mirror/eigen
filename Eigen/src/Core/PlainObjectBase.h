@@ -743,6 +743,22 @@ class PlainObjectBase : public internal::dense_xpr_base<Derived>::type {
     return this->derived();
   }
 
+  /** \internal Copy-assigns \a other, an object of the same type. Storage with a fixed maximum size that is copied
+   * whole is assigned directly, without the size-dependent assignment loop. */
+  EIGEN_DEVICE_FUNC constexpr Derived& _copy(const Derived& other) {
+#ifndef EIGEN_NO_AUTOMATIC_RESIZING
+    EIGEN_IF_CONSTEXPR (SizeAtCompileTime == Dynamic && MaxSizeAtCompileTime != Dynamic &&
+                        internal::copy_whole_plain_array<Scalar, MaxSizeAtCompileTime>::value) {
+      // _set stays usable in constant expressions; the storage copy is not.
+      if (!internal::is_constant_evaluated()) {
+        m_storage = other.PlainObjectBase::m_storage;
+        return this->derived();
+      }
+    }
+#endif
+    return _set(other);
+  }
+
   /** \internal Like _set() but additionally makes the assumption that no aliasing effect can happen (which
    * is the case when creating a new matrix) so one can enforce lazy evaluation.
    *

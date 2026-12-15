@@ -636,6 +636,24 @@ void testSolveNoAutomaticResizing() {
   VERIFY_IS_EQUAL(x.size(), 3);
 }
 
+// Same-type copies of fixed-maximum-size objects, which copy their storage directly.
+template <typename PlainType>
+void testFixedMaxCopyNoAutomaticResizing() {
+  PlainType src = PlainType::Random(3, 2);
+  PlainType empty;
+  empty = src;
+  VERIFY_IS_EQUAL(empty.rows(), 3);
+  VERIFY_IS_EQUAL(empty.cols(), 2);
+  VERIFY_IS_CWISE_EQUAL(empty, src);
+
+  PlainType same = PlainType::Zero(3, 2);
+  same = src;
+  VERIFY_IS_CWISE_EQUAL(same, src);
+
+  PlainType other = PlainType::Zero(2, 2);
+  VERIFY_RAISES_ASSERT(other = src);
+}
+
 EIGEN_DECLARE_TEST(no_automatic_resizing) {
   CALL_SUBTEST_1(testNoAutomaticResizing<float>());
   CALL_SUBTEST_2(testNoAutomaticResizing<double>());
@@ -656,6 +674,8 @@ EIGEN_DECLARE_TEST(no_automatic_resizing) {
   CALL_SUBTEST_2(testResizeToMatchVector<RowVectorXd>());
   CALL_SUBTEST_2(testResizeToMatchVector<ArrayXd>());
   CALL_SUBTEST_2((testResizeToMatchVector<Eigen::Array<double, 1, Dynamic>>()));
+  CALL_SUBTEST_2((testFixedMaxCopyNoAutomaticResizing<Eigen::Matrix<double, Dynamic, Dynamic, ColMajor, 4, 4>>()));
+  CALL_SUBTEST_2((testFixedMaxCopyNoAutomaticResizing<Eigen::Array<float, Dynamic, Dynamic, RowMajor, 3, 3>>()));
   CALL_SUBTEST_3(testNoAutomaticResizing<std::complex<double>>());
   CALL_SUBTEST_4(testSparseNoAutomaticResizing<ColMajor>());
   CALL_SUBTEST_4(testSparseNoAutomaticResizing<RowMajor>());
