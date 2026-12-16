@@ -33,10 +33,13 @@ static TestGpuError test_get_last_error() {
   last_error = static_cast<TestGpuError>(0);
   return result;
 }
+// main.h's device probe creates a context with a null free; stubbing it keeps the test hardware-free.
+static TestGpuError test_free(void*) { return static_cast<TestGpuError>(0); }
 #if defined(EIGEN_USE_HIP)
 #define hipDeviceGetAttribute test_device_get_attribute
 #define hipGetDeviceCount test_get_device_count
 #define hipGetLastError test_get_last_error
+#define hipFree test_free
 #else
 static cudaError_t test_driver_get_version(int* version) {
   *version = driver_version;
@@ -46,6 +49,7 @@ static cudaError_t test_driver_get_version(int* version) {
 #define cudaGetDeviceCount test_get_device_count
 #define cudaGetLastError test_get_last_error
 #define cudaDriverGetVersion test_driver_get_version
+#define cudaFree test_free
 #endif
 
 static void record_runtime_error(TestGpuError error) {

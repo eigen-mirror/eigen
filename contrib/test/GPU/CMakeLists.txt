@@ -25,14 +25,14 @@ endif()
 # ei_add_test so CALL_SUBTEST_N splitting and EIGEN_TEST_MAX_SIZE handling
 # work the same way as the rest of the test suite, then layers on the
 # GPU-specific properties (EXTRA_{LIBS,INCLUDES,DEFINES,FLAGS}, the
-# "Official;gpu" labels, SKIP_RETURN_CODE=77, buildtests_gpu dependency).
+# "Official;gpu" labels, buildtests_gpu dependency).
 #
 # GPU module tests are plain .cpp (host-compiled) by design: they
 # orchestrate NVIDIA library calls and never launch kernels themselves,
 # which avoids NVCC instantiating Eigen CPU packet ops for CUDA vector
 # types. That keeps them outside ei_add_test's "is_gpu_test" path (which
-# triggers on EIGEN_ADD_TEST_FILENAME_EXTENSION=cu), so we set the
-# SKIP_RETURN_CODE and labels ourselves.
+# triggers on EIGEN_ADD_TEST_FILENAME_EXTENSION=cu), so we set the labels
+# ourselves.
 function(ei_add_gpu_test test_name)
   cmake_parse_arguments(ARG "" "" "EXTRA_LIBS;EXTRA_INCLUDES;EXTRA_DEFINES;EXTRA_FLAGS" ${ARGN})
 
@@ -81,7 +81,6 @@ function(ei_add_gpu_test test_name)
     endif()
     add_dependencies(buildtests_gpu ${t})
     set_property(TEST ${t} APPEND PROPERTY LABELS "Official;gpu")
-    set_property(TEST ${t} PROPERTY SKIP_RETURN_CODE 77)
   endforeach()
 endfunction()
 
@@ -120,8 +119,8 @@ if(TARGET CUDA::cufft)
   ei_add_gpu_test(cufft EXTRA_LIBS CUDA::cufft CUDA::cublas)
 endif()
 
-# cuSPARSE SpMV (part of the CUDA toolkit), its BSR counterpart (skips itself
-# below cuSPARSE 12.6.3), and the end-to-end CG test that exercises
+# cuSPARSE SpMV (part of the CUDA toolkit), its BSR counterpart (empty below
+# cuSPARSE 12.6.3), and the end-to-end CG test that exercises
 # Eigen::ConjugateGradient with DeviceMatrix + device-resident SpMV.
 if(TARGET CUDA::cusparse)
   ei_add_gpu_test(cusparse_spmv

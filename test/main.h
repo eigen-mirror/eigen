@@ -420,41 +420,31 @@ inline void set_seed_from_time() {
   g_seed = static_cast<decltype(g_seed)>(ns);
 }
 
-// Reports the test as skipped and exits with 77, the code CTest maps to "skipped"
-// (SKIP_RETURN_CODE in cmake/EigenTesting.cmake).
-[[noreturn]] inline void skip_test(const char* reason) {
-  std::cout << "SKIP: " << reason << std::endl;
-  std::exit(77);
-}
-
 #if defined(EIGEN_USE_GPU)
-inline int maybe_skip_gpu_tests() {
+// Fails, rather than skips, without a usable device: a skip would pass a runner whose device is missing or was lost
+// mid-run. Freeing a null pointer creates the context, so a listed device that refuses contexts
+// (cudaErrorDevicesUnavailable) fails here too.
+inline bool gpu_device_is_usable() {
 #if defined(EIGEN_USE_HIP)
   int device_count = 0;
   hipError_t status = hipGetDeviceCount(&device_count);
+  if (status == hipSuccess && device_count <= 0) status = hipErrorNoDevice;
+  if (status == hipSuccess) status = hipFree(nullptr);
   if (status != hipSuccess) {
-    std::cout << "SKIP: HIP GPU tests require a visible ROCm device. hipGetDeviceCount failed with: "
-              << hipGetErrorString(status) << std::endl;
-    return 77;
-  }
-  if (device_count <= 0) {
-    std::cout << "SKIP: HIP GPU tests require a visible ROCm device." << std::endl;
-    return 77;
+    std::cerr << "ERROR: HIP GPU tests need a usable ROCm device: " << hipGetErrorString(status) << std::endl;
+    return false;
   }
 #elif defined(EIGEN_CUDACC)
   int device_count = 0;
   cudaError_t status = cudaGetDeviceCount(&device_count);
+  if (status == cudaSuccess && device_count <= 0) status = cudaErrorNoDevice;
+  if (status == cudaSuccess) status = cudaFree(nullptr);
   if (status != cudaSuccess) {
-    std::cout << "SKIP: CUDA GPU tests require a visible CUDA device. cudaGetDeviceCount failed with: "
-              << cudaGetErrorString(status) << std::endl;
-    return 77;
-  }
-  if (device_count <= 0) {
-    std::cout << "SKIP: CUDA GPU tests require a visible CUDA device." << std::endl;
-    return 77;
+    std::cerr << "ERROR: CUDA GPU tests need a usable CUDA device: " << cudaGetErrorString(status) << std::endl;
+    return false;
   }
 #endif
-  return 0;
+  return true;
 }
 #endif
 
@@ -527,10 +517,7 @@ int main(int argc, char* argv[]) {
   std::cout << "Repeating each test " << g_repeat << " times" << std::endl;
 
 #if defined(EIGEN_USE_GPU)
-  {
-    const int skip_code = maybe_skip_gpu_tests();
-    if (skip_code != 0) return skip_code;
-  }
+  if (!gpu_device_is_usable()) return EXIT_FAILURE;
 #endif
 
   VERIFY(!EigenTest::all().empty());

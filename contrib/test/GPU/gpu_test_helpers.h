@@ -9,7 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Helpers shared across GPU library tests:
-//   * runtime probes that exit(77) (CI skip) when a library is unavailable
+//   * runtime probes that fail the test when the device or a library is unusable
 //   * a small make_test_value() that constructs a Scalar with an imaginary
 //     component for complex types so the complex code paths are genuinely
 //     exercised — without this, Scalar(real_value) silently zeros the imag.
@@ -39,17 +39,17 @@ inline std::enable_if_t<!Eigen::NumTraits<Scalar>::IsComplex, Scalar> make_test_
 }
 
 #ifdef CUDART_VERSION
-// The CUDA runtime loads without a driver, so a GPU test binary starts happily on
-// a machine with no device and only fails at its first allocation -- as an abort
-// out of EIGEN_CUDA_RUNTIME_CHECK, not a skip. Probe the device count first so
-// those runs report as skipped, the way the per-library probes below do.
+// Fails, rather than skips, without a usable device: a skip would pass a runner
+// whose device is missing or was lost mid-run. cudaFree(nullptr) creates the
+// context, so a listed device that refuses contexts fails here too.
 inline void require_cuda_device() {
   int count = 0;
-  const cudaError_t status = cudaGetDeviceCount(&count);
-  if (status != cudaSuccess || count == 0) {
-    std::cout << "SKIP: GPU tests require a CUDA device. cudaGetDeviceCount reported " << cudaGetErrorString(status)
-              << " with " << count << " device(s)." << std::endl;
-    std::exit(77);
+  cudaError_t status = cudaGetDeviceCount(&count);
+  if (status == cudaSuccess && count <= 0) status = cudaErrorNoDevice;
+  if (status == cudaSuccess) status = cudaFree(nullptr);
+  if (status != cudaSuccess) {
+    std::cerr << "ERROR: GPU tests need a usable CUDA device: " << cudaGetErrorString(status) << std::endl;
+    std::exit(EXIT_FAILURE);
   }
 }
 
@@ -121,9 +121,9 @@ inline void require_cudss_context() {
   cudssHandle_t handle = nullptr;
   const cudssStatus_t status = cudssCreate(&handle);
   if (status != CUDSS_STATUS_SUCCESS) {
-    std::cout << "SKIP: cuDSS tests require an initialized cuDSS context. cudssCreate failed with status "
+    std::cerr << "ERROR: cuDSS tests require an initialized cuDSS context. cudssCreate failed with status "
               << static_cast<int>(status) << std::endl;
-    std::exit(77);
+    std::exit(EXIT_FAILURE);
   }
   EIGEN_CUDSS_CHECK(cudssDestroy(handle));
 }
@@ -134,9 +134,9 @@ inline void require_cusparse_context() {
   cusparseHandle_t handle = nullptr;
   const cusparseStatus_t status = cusparseCreate(&handle);
   if (status != CUSPARSE_STATUS_SUCCESS) {
-    std::cout << "SKIP: cuSPARSE tests require an initialized cuSPARSE context. cusparseCreate failed with status "
+    std::cerr << "ERROR: cuSPARSE tests require an initialized cuSPARSE context. cusparseCreate failed with status "
               << static_cast<int>(status) << std::endl;
-    std::exit(77);
+    std::exit(EXIT_FAILURE);
   }
   EIGEN_CUSPARSE_CHECK(cusparseDestroy(handle));
 }
@@ -149,9 +149,9 @@ inline void require_cufft_context() {
   // when the cuFFT runtime is loadable.
   const cufftResult status = cufftCreate(&plan);
   if (status != CUFFT_SUCCESS) {
-    std::cout << "SKIP: cuFFT tests require a working cuFFT runtime. cufftCreate failed with status "
+    std::cerr << "ERROR: cuFFT tests require a working cuFFT runtime. cufftCreate failed with status "
               << static_cast<int>(status) << std::endl;
-    std::exit(77);
+    std::exit(EXIT_FAILURE);
   }
   EIGEN_CUFFT_CHECK(cufftDestroy(plan));
 }
