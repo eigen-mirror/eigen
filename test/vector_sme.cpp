@@ -157,6 +157,12 @@ void sme_vector_cache_sizes() {
     VERIFY_IS_EQUAL(internal::sme_gemv_size_suitable<Scalar>(Index(128), Index(4)), l1 > 0 && l1 <= matrix_bytes);
     VERIFY(!internal::sme_gemv_size_suitable<Scalar>(Index(0), Index(4)));
   }
+  const Index min_rows = Index(128 / sizeof(Scalar)), min_elements = Index(16384 / sizeof(Scalar));
+  VERIFY(internal::sme_gemv_colmajor_size_suitable<Scalar>(min_rows, min_elements / min_rows));
+  VERIFY(!internal::sme_gemv_colmajor_size_suitable<Scalar>(min_rows, min_elements / min_rows - 1));
+  VERIFY(!internal::sme_gemv_colmajor_size_suitable<Scalar>(min_rows - 1, min_elements));
+  VERIFY(internal::sme_gemv_colmajor_size_suitable<Scalar>(min_elements / 4, Index(4)));
+  VERIFY(!internal::sme_gemv_colmajor_size_suitable<Scalar>(min_elements, Index(3)));
 #endif
   setCpuCacheSizes(old_l1, old_l2, old_l3);
 }
@@ -252,16 +258,22 @@ template <typename Scalar>
 void sme_gemv_tails() {
   using Vec = Vector<Scalar, Dynamic>;
   using Mat = Matrix<Scalar, Dynamic, Dynamic>;
-  // Every predicated chunk pattern of a row block, including at the largest architectural SVL.
-  for (Index rows = 128; rows <= 1100; ++rows) {
-    const Mat a = Mat::Ones(rows, 65);
-    const Vec x = Vec::Ones(65);
-    Vec storage = Vec::Ones(rows + 2);
-    auto y = storage.segment(1, rows);
-    y.noalias() += Scalar(0.75) * a * x;
-    VERIFY((y.array() == Scalar(49.75)).all());
-    VERIFY_IS_EQUAL(storage[0], Scalar(1));
-    VERIFY_IS_EQUAL(storage[rows + 1], Scalar(1));
+  // Every predicated chunk pattern of every row-block shape up to SVL 512 for float and 1024 for double.
+  for (Index cols : {65, 129}) {
+    const Index first_rows = numext::maxi(Index(128 / sizeof(Scalar)), Index(16384 / sizeof(Scalar) - 1) / cols + 1);
+    for (Index rows = first_rows; rows <= 1100; ++rows) {
+#ifndef EIGEN_USE_BLAS
+      VERIFY(internal::sme_gemv_colmajor_size_suitable<Scalar>(rows, cols));
+#endif
+      const Mat a = Mat::Ones(rows, cols);
+      const Vec x = Vec::Ones(cols);
+      Vec storage = Vec::Ones(rows + 2);
+      auto y = storage.segment(1, rows);
+      y.noalias() += Scalar(0.75) * a * x;
+      VERIFY((y.array() == Scalar(1) + Scalar(0.75) * Scalar(cols)).all());
+      VERIFY_IS_EQUAL(storage[0], Scalar(1));
+      VERIFY_IS_EQUAL(storage[rows + 1], Scalar(1));
+    }
   }
 }
 
@@ -275,11 +287,16 @@ void sme_gemv_panels() {
   // A 256-byte L1 estimate selects 4-column batches; the 128 KiB one 16-column batches.
   for (std::ptrdiff_t cache : {l1, std::ptrdiff_t(256)}) {
     setCpuCacheSizes(cache, l2, l3);
-    for (Index rows : {128, 130, 257, 600}) {
+    // One to seven chunks, below and above the 64 KiB rule, reach every kernel and split of sme_gemv_rows and _blocks.
+    const Index lanes = internal::sme_packet_traits<Scalar>::size();
+    for (Index rows : {4 * lanes, 4 * lanes + 1, 8 * lanes + 1, 12 * lanes + 1, 16 * lanes + 1, 24 * lanes,
+                       24 * lanes + 1, Index(128), Index(130), Index(257), Index(600)}) {
       for (Index cols : {127, 128, 129, 255, 256, 257, 383, 400}) {
         for (Index lda_padding : {0, 3}) {
 #ifndef EIGEN_USE_BLAS
-          VERIFY(internal::sme_gemv_size_suitable<Scalar>(rows, cols));
+          // A 4 * lanes-row matrix of 127 columns is below the 16 KiB crossover at SVL 256.
+          if (rows < 128 && !internal::sme_gemv_colmajor_size_suitable<Scalar>(rows, cols)) continue;
+          VERIFY(internal::sme_gemv_colmajor_size_suitable<Scalar>(rows, cols));
 #endif
           const Mat storage = (Scalar(4) * Mat::Random(rows + lda_padding, cols)).array().round().matrix();
           const auto a = storage.topRows(rows);
@@ -442,12 +459,18 @@ void sme_gemv_scaled_range() {
   const std::ptrdiff_t l1 = l1CacheSize(), l2 = l2CacheSize(), l3 = l3CacheSize();
   for (std::ptrdiff_t cache : {l1, std::ptrdiff_t(0)}) {
     setCpuCacheSizes(cache, l2, l3);
-    for (Index rows : {256, 257}) {
-      for (Index cols : {128, 129}) {
+    const Index lanes = internal::sme_packet_traits<Scalar>::size();
+    for (Index rows : {4 * lanes, 4 * lanes + 1, 8 * lanes, 12 * lanes + 1, 24 * lanes + 1, Index(256), Index(257)}) {
+      // At SVL 512 and 512 columns a one-chunk block has 8 sets; a window's 128 unscaled columns would overflow.
+      for (Index cols : {128, 129, 512}) {
+#ifndef EIGEN_USE_BLAS
+        VERIFY(internal::sme_gemv_colmajor_size_suitable<Scalar>(rows, cols));
+#endif
         Mat matrix = Mat::Constant(rows, cols, largest / Scalar(64));
         Vec rhs = Vec::Ones(cols), result = Vec::Zero(rows);
-        result.noalias() += Scalar(0.25) * matrix * rhs;
-        const Scalar expected = (largest / Scalar(256)) * Scalar(cols);
+        const Scalar alpha = cols == 512 ? Scalar(0.0625) : Scalar(0.25);
+        result.noalias() += alpha * matrix * rhs;
+        const Scalar expected = (largest / Scalar(64)) * alpha * Scalar(cols);
         const Scalar bound = Scalar(4 * cols) * NumTraits<Scalar>::epsilon();
         for (Index i = 0; i < rows; ++i) {
           VERIFY((numext::isfinite)(result[i]));
@@ -457,6 +480,28 @@ void sme_gemv_scaled_range() {
     }
   }
   setCpuCacheSizes(l1, l2, l3);
+}
+
+// A final window of one column leaves sets with no column, which must not add inf * 0.
+template <typename Scalar>
+void sme_gemv_infinite_alpha() {
+  using Mat = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
+  using Vec = Vector<Scalar, Dynamic>;
+  const Index lanes = internal::sme_packet_traits<Scalar>::size();
+  for (Index rows : {4 * lanes, 4 * lanes + 1, 8 * lanes}) {
+    for (Index cols : {129, 513}) {
+#ifndef EIGEN_USE_BLAS
+      if (!internal::sme_gemv_colmajor_size_suitable<Scalar>(rows, cols)) continue;
+#endif
+      const Mat a = Mat::Ones(rows, cols);
+      const Vec x = Vec::Ones(cols);
+      for (Scalar alpha : {NumTraits<Scalar>::infinity(), -NumTraits<Scalar>::infinity()}) {
+        Vec y = Vec::Zero(rows);
+        y.noalias() += alpha * a * x;
+        VERIFY((y.array() == alpha).all());
+      }
+    }
+  }
 }
 
 template <typename Scalar>
@@ -611,6 +656,7 @@ EIGEN_DECLARE_TEST(vector_sme) {
   CALL_SUBTEST_3(sme_gemv_rowmajor_products<float>());
   CALL_SUBTEST_1(sme_vector_special_values<float>());
   CALL_SUBTEST_3(sme_gemv_scaled_range<float>());
+  CALL_SUBTEST_3(sme_gemv_infinite_alpha<float>());
   CALL_SUBTEST_3(sme_dot_signed_zero<float>());
   CALL_SUBTEST_3(sme_dot_directed_rounding<float>());
   CALL_SUBTEST_3(sme_vector_exception_state<float>());
@@ -625,6 +671,7 @@ EIGEN_DECLARE_TEST(vector_sme) {
   CALL_SUBTEST_4(sme_gemv_rowmajor_products<double>());
   CALL_SUBTEST_2(sme_vector_special_values<double>());
   CALL_SUBTEST_4(sme_gemv_scaled_range<double>());
+  CALL_SUBTEST_4(sme_gemv_infinite_alpha<double>());
   CALL_SUBTEST_4(sme_dot_signed_zero<double>());
   CALL_SUBTEST_4(sme_dot_directed_rounding<double>());
   CALL_SUBTEST_4(sme_vector_exception_state<double>());
