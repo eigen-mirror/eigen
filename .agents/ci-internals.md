@@ -31,6 +31,17 @@ Build jobs publish the configured build directory as an artifact. Their paired t
 run CTest without rebuilding. When changing either side, keep the test job's `needs`, CTest label or filter, and the
 corresponding build target consistent; otherwise CTest can discover tests whose executables are absent.
 
+GitLab rejects an artifact larger than 1 GB with `413`, after the build has succeeded. When a build job's artifact
+outgrows that limit, give the job `parallel: N`. In such a job,
+[`build.linux.script.sh`](../ci/scripts/build.linux.script.sh) builds every N-th target of the job's target list, so
+the shards divide the list between them. Keep the test job's `needs:` on the build job's name without a shard suffix.
+GitLab then waits for every shard and downloads all of their artifacts into the one build directory.
+
+The official sanitizer build is split this way. Its uploads failed in the scheduled pipelines of 2026-12-06 and
+2026-12-13, and the official sanitizer tests did not run in either. The script needs a target list to divide, which it
+has for a single aggregate target such as `BuildOfficial` and for an affected selection. For any other target it fails
+the job, because each shard would otherwise build and upload everything.
+
 Publishing is opt-in per job rather than inherited: the bases `.common:linux:cross` and `.common:windows` have no
 `artifacts:` key. To make a job publish, add `.artifacts:linux:builddir`, `.artifacts:windows:builddir` or
 `.artifacts:test:results` as a second `extends:` parent. Give a test job the results template, not a build-directory

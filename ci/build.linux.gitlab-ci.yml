@@ -267,6 +267,8 @@ build:linux:docs:
 
 # ASAN/UBSAN builds are split into official/contrib because the
 # instrumented executables are too large to upload as a single artifact.
+# The official half outgrew GitLab's 1 GB upload limit again in December 2026
+# (every upload failed with 413), so it builds as two `parallel:` shards.
 .build:linux:cross:x86-64:clang-19:default:asan-ubsan:
   extends: .build:linux:cross:x86-64
   # Disable caching for ASAN builds: instrumented .o files are so large that
@@ -289,8 +291,12 @@ build:linux:docs:
       -DEIGEN_TEST_CUSTOM_CXX_FLAGS=-fsanitize=address,undefined;-fno-omit-frame-pointer;-fno-sanitize-recover=undefined
       -DEIGEN_TEST_CUSTOM_LINKER_FLAGS=-fsanitize=address,undefined;-shared-libsan
 
+# build.linux.script.sh gives each shard every second target of BuildOfficial.
+# The official test job `needs:` this job by name, which makes it wait for both
+# shards and download both artifacts into the same build directory.
 build:linux:cross:x86-64:clang-19:default:asan-ubsan:official:
   extends: .build:linux:cross:x86-64:clang-19:default:asan-ubsan
+  parallel: 2
   variables:
     EIGEN_CI_BUILD_TARGET: BuildOfficial
 
