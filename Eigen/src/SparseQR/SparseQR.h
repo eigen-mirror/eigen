@@ -479,8 +479,19 @@ void SparseQR<MatrixType, OrderingType>::factorize(const MatrixType& mat) {
     pivotThreshold = m_threshold;
   }
 
-  // Initialize the numerical permutation
+  // Accepted columns fill m_pivotperm from the front, where it stays the identity until the first rejection. Rejected
+  // ones fill it from the back and are reversed at the end.
   m_pivotperm.setIdentity(n);
+  StorageIndex numRejected = 0;
+
+  // Position p = nonzeroCol reads the etree only on paths ending at p, whose links depend only on positions <= p. So
+  // the etree of analyzePattern() holds until a rejection shifts the later columns. From then on it is built as
+  // coletree() builds it, a position at a time: p links the roots its rows reach and a rejection undoes that, in
+  // O(nnz(column)). setParent: disjoint sets over positions < p, each represented by its etree root. Every
+  // m_firstRowElt is then < p or n.
+  bool incrementalEtree = false;
+  IndexVector setParent, linkedRoots;
+  Index numLinked = 0;
 
   StorageIndex nonzeroCol = 0;  // Record the number of valid pivots
   if (diagSize > 0) m_Q.startVec(0);
@@ -488,6 +499,25 @@ void SparseQR<MatrixType, OrderingType>::factorize(const MatrixType& mat) {
   // Left looking rank-revealing QR factorization: compute a column of R and Q at a time
   for (StorageIndex col = 0; col < n; ++col) {
     m_R.startVec(col);
+    if (incrementalEtree) {
+      // Step p of coletree(): link to p the roots that the rows of the column, and row p, reach. A row that no
+      // accepted column holds starts at p.
+      numLinked = 0;
+      const auto linkRow = [&](Index row) {
+        const StorageIndex first = m_firstRowElt(row);
+        if (first >= nonzeroCol) {
+          m_firstRowElt(row) = nonzeroCol;
+          return;
+        }
+        const StorageIndex root = StorageIndex(internal::etree_find(first, setParent));
+        if (m_etree(root) != nonzeroCol) {
+          m_etree(root) = nonzeroCol;
+          linkedRoots(numLinked++) = root;
+        }
+      };
+      if (nonzeroCol < m) linkRow(nonzeroCol);
+      for (typename QRMatrixType::InnerIterator itp(m_pmat, col); itp; ++itp) linkRow(itp.row());
+    }
     mark(nonzeroCol) = col;
     Qidx(0) = nonzeroCol;
     nzcolR = 0;
@@ -671,6 +701,12 @@ void SparseQR<MatrixType, OrderingType>::factorize(const MatrixType& mat) {
         m_Q.insertBackByOuterInnerUnordered(nonzeroCol, iQ) = tval(iQ);
         tval(iQ) = Scalar(0.);
       }
+      if (incrementalEtree) {
+        m_pivotperm.indices()(nonzeroCol) = col;
+        setParent(nonzeroCol) = nonzeroCol;
+        for (Index k = 0; k < numLinked; ++k) setParent(linkedRoots(k)) = nonzeroCol;
+        m_etree(nonzeroCol) = n;
+      }
       nonzeroCol++;
       if (nonzeroCol < diagSize) m_Q.startVec(nonzeroCol);
     } else {
@@ -679,14 +715,29 @@ void SparseQR<MatrixType, OrderingType>::factorize(const MatrixType& mat) {
         const Index row = Qidx(itq);
         if (row < m) tval(row) = Scalar(0);
       }
-      // Zero pivot found: move implicitly this column to the end
-      for (Index j = nonzeroCol; j < n - 1; j++) std::swap(m_pivotperm.indices()(j), m_pivotperm.indices()[j + 1]);
-
-      // Recompute the column elimination tree
-      internal::coletree(m_pmat, m_etree, m_firstRowElt, m_pivotperm.indices().data());
-      m_isEtreeOk = false;
+      m_pivotperm.indices()(n - 1 - numRejected) = col;
+      ++numRejected;
+      if (incrementalEtree) {
+        for (Index k = 0; k < numLinked; ++k) m_etree(linkedRoots(k)) = n;
+        if (nonzeroCol < m && m_firstRowElt(nonzeroCol) == nonzeroCol) m_firstRowElt(nonzeroCol) = n;
+        for (typename QRMatrixType::InnerIterator itp(m_pmat, col); itp; ++itp)
+          if (m_firstRowElt(itp.row()) == nonzeroCol) m_firstRowElt(itp.row()) = n;
+      } else {
+        // The first rejection: keep the links among positions < p, drop the rest, and forget first positions >= p.
+        m_isEtreeOk = false;
+        setParent.resize(diagSize);
+        linkedRoots.resize(diagSize);
+        for (StorageIndex j = 0; j < nonzeroCol; ++j) {
+          if (m_etree(j) >= nonzeroCol) m_etree(j) = n;
+          setParent(j) = m_etree(j) < nonzeroCol ? m_etree(j) : j;
+        }
+        for (StorageIndex i = 0; i < m; ++i)
+          if (m_firstRowElt(i) >= nonzeroCol) m_firstRowElt(i) = n;
+        incrementalEtree = true;
+      }
     }
   }
+  std::reverse(m_pivotperm.indices().data() + nonzeroCol, m_pivotperm.indices().data() + n);
 
   m_hcoeffs.tail(diagSize - nonzeroCol).setZero();
 

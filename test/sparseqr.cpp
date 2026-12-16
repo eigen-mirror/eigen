@@ -443,10 +443,111 @@ void test_sparseqr_workspace_fill_in() {
   }
 }
 
+// After a rejection, factorize() builds the column elimination tree a position at a time (#3399). Refactorizing A * P,
+// whose rejected columns all follow the accepted ones, rejects nothing before rank() and uses the analysis tree. Both
+// runs apply the same reflectors in the same order, so Q, the accepted columns of R, and the columns rejected after
+// the last accepted one agree to rounding and hold the same entries: a missing link drops a reflector and changes R by
+// O(1); an extra one stores an extra entry. Not bitwise: FMA contraction can depend on where the buffers lie.
+template <typename SpMat, typename Dense>
+void verify_sparseqr_rejected_columns(const Dense& dense, Index expectedRank) {
+  using Scalar = typename SpMat::Scalar;
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using Solver = SparseQR<SpMat, NaturalOrdering<typename SpMat::StorageIndex>>;
+  const Index cols = dense.cols();
+  const SpMat a = dense.sparseView();
+  const RealScalar threshold = numext::sqrt(NumTraits<RealScalar>::epsilon()) * dense.colwise().norm().maxCoeff();
+
+  Solver qr;
+  qr.setPivotThreshold(threshold);
+  qr.compute(a);
+  VERIFY_IS_EQUAL(qr.info(), Success);
+  VERIFY_IS_EQUAL(qr.rank(), expectedRank);
+  const Index rank = qr.rank();
+  Dense q;
+  q = qr.matrixQ();
+  const Dense r = qr.matrixR();
+  const Dense permuted = dense * qr.colsPermutation();
+  VERIFY_IS_APPROX(q * r, permuted);
+  // The accepted columns keep their order, and so do the rejected ones after them.
+  const auto& order = qr.colsPermutation().indices();
+  for (Index k = 1; k < cols; ++k)
+    if (k != rank) VERIFY(order(k - 1) < order(k));
+  // Both runs reject the columns past the last accepted one at position rank.
+  const Index late = rank == 0 ? cols : cols - 1 - Index(order(rank - 1));
+
+  const SpMat permutedSparse = permuted.sparseView();
+  Solver reference;
+  reference.setPivotThreshold(threshold);
+  reference.compute(permutedSparse);
+  VERIFY_IS_EQUAL(reference.info(), Success);
+  VERIFY_IS_EQUAL(reference.rank(), rank);
+  Dense referenceQ;
+  referenceQ = reference.matrixQ();
+  const Dense referenceR = reference.matrixR();
+  VERIFY_IS_APPROX(q, referenceQ);
+  VERIFY_IS_APPROX(r.leftCols(rank), referenceR.leftCols(rank));
+  if (late > 0) VERIFY_IS_APPROX(r.rightCols(late), referenceR.rightCols(late));
+  VERIFY_IS_EQUAL(qr.matrixR().leftCols(rank).nonZeros(), reference.matrixR().leftCols(rank).nonZeros());
+  VERIFY_IS_EQUAL(qr.matrixR().rightCols(late).nonZeros(), reference.matrixR().rightCols(late).nonZeros());
+
+  // After a rejection, the next factorize() reruns coletree().
+  const Index nonZeros = qr.matrixR().nonZeros();
+  qr.factorize(a);
+  VERIFY_IS_EQUAL(qr.info(), Success);
+  VERIFY_IS_APPROX(Dense(qr.matrixR()), r);
+  VERIFY_IS_EQUAL(qr.matrixR().nonZeros(), nonZeros);
+}
+
+template <typename SpMat>
+void test_sparseqr_rejected_columns() {
+  using Scalar = typename SpMat::Scalar;
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using Dense = Matrix<Scalar, Dynamic, Dynamic>;
+  const Scalar eps = Scalar(NumTraits<RealScalar>::epsilon());
+
+  // Column 1, the first rejected, is the first to hold row 3; column 3 holds it next. Were row 3 to keep its analysis
+  // position 1, position 1 would become a child of column 3's position and add an explicit zero to R.
+  Dense firstHolder = Dense::Zero(4, 4);
+  firstHolder(0, 0) = Scalar(1);
+  firstHolder(3, 1) = eps;
+  firstHolder(1, 2) = Scalar(1);
+  firstHolder(2, 3) = Scalar(1);
+  firstHolder(3, 3) = Scalar(1);
+  verify_sparseqr_rejected_columns<SpMat>(firstHolder, 3);
+
+  const Index shapes[][2] = {{1, 120}, {12, 90}, {40, 40}, {60, 30}};
+  for (const auto& shape : shapes) {
+    const Index rows = shape[0], cols = shape[1];
+    // Rejected, with residuals O(epsilon) below the threshold: column j with j % 3 == 2, a combination of two earlier
+    // columns, and with j % 5 == 4, a single entry epsilon, often the first in its row. The others get up to three
+    // entries of modulus <= sqrt(2), and the first `rows` of them an 8 in distinct rows. With rows reversed, those k
+    // columns B are strictly diagonally dominant by columns: ||B^-1||_1 <= 1 / (8 - 3 sqrt(2)), so their pivots are
+    // >= sigma_min(B) >= (8 - 3 sqrt(2)) / sqrt(k) > 0.8 for the k <= 21 here. Later such columns lie in their span.
+    Dense dense = Dense::Zero(rows, cols);
+    Index rank = 0;
+    for (Index j = 0; j < cols; ++j) {
+      if (j % 3 == 2) {
+        dense.col(j) = internal::random<Scalar>() * dense.col(internal::random<Index>(0, j - 1)) +
+                       internal::random<Scalar>() * dense.col(internal::random<Index>(0, j - 1));
+      } else if (j % 5 == 4) {
+        dense(internal::random<Index>(0, rows - 1), j) = eps;
+      } else {
+        for (int k = 0; k < 3; ++k) dense(internal::random<Index>(0, rows - 1), j) = internal::random<Scalar>();
+        if (rank < rows) dense(rows - 1 - rank++, j) = Scalar(8);
+      }
+    }
+    verify_sparseqr_rejected_columns<SpMat>(dense, rank);
+  }
+}
+
 EIGEN_DECLARE_TEST(sparseqr) {
   for (int i = 0; i < g_repeat; ++i) {
     CALL_SUBTEST_1(test_sparseqr_scalar<double>());
     CALL_SUBTEST_2(test_sparseqr_scalar<std::complex<double> >());
+    CALL_SUBTEST_1(test_sparseqr_rejected_columns<SparseMatrix<double>>());
+    CALL_SUBTEST_2(test_sparseqr_rejected_columns<SparseMatrix<std::complex<double>>>());
+    CALL_SUBTEST_9((test_sparseqr_rejected_columns<SparseMatrix<double, RowMajor>>()));
+    CALL_SUBTEST_9((test_sparseqr_rejected_columns<SparseMatrix<double, ColMajor, short>>()));
   }
   CALL_SUBTEST_3(test_sparseqr_factorize_uncompressed_input<>());
   CALL_SUBTEST_3(test_sparseqr_empty<>());
