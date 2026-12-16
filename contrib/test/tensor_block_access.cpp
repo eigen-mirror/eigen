@@ -50,6 +50,19 @@ template <int Layout>
 static void test_block_mapper_sanity() {
   using TensorBlockMapper = internal::TensorBlockMapper<2, Layout>;
 
+  // A rank-one block size just below INT_MAX rounds up to 2^31 in float.
+  constexpr int extent = (std::numeric_limits<int>::max)();
+  const internal::TensorBlockMapper<1, Layout, int> large_block_mapper(
+      DSizes<int, 1>(extent), {TensorBlockShapeType::kUniformAllDims, extent - 1, zeroCost()});
+  VERIFY_IS_EQUAL(large_block_mapper.blockTotalSize(), extent - 1);
+  VERIFY_IS_EQUAL(large_block_mapper.blockCount(), 2);
+
+  constexpr std::size_t oversized_budget = static_cast<std::size_t>(extent) + 1;
+  const internal::TensorBlockMapper<1, Layout, int> single_block_mapper(
+      DSizes<int, 1>(16), {TensorBlockShapeType::kUniformAllDims, oversized_budget, zeroCost()});
+  VERIFY_IS_EQUAL(single_block_mapper.blockCount(), 1);
+  VERIFY_IS_EQUAL(single_block_mapper.blockTotalSize(), 16);
+
   DSizes<Index, 2> tensor_dims(100, 100);
 
   // Test uniform blocks.

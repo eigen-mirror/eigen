@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "exception_test_helpers.h"
 
 #include <Eigen/Tensor>
 
@@ -100,11 +101,56 @@ static void test_unsigned_dimensions() {
   VERIFY_IS_EQUAL((int)dimensions[2], 7);
 }
 
-// A dimension the index type cannot represent must assert rather than silently truncate.
+// Tensor accepts copy-only dimensions and DSizes accepts non-copyable dimensions convertible to Index.
+static void test_convertible_dimensions() {
+  struct CopyOnly {
+    CopyOnly() = default;
+    CopyOnly(const CopyOnly&) = default;
+    CopyOnly(CopyOnly&&) = delete;
+    operator Index() const { return 3; }
+  };
+  struct NonCopyable {
+    NonCopyable() = default;
+    NonCopyable(const NonCopyable&) = delete;
+    operator Index() const { return 3; }
+  };
+  struct Dimension {
+    operator int() const { return 3; }
+    explicit operator long long() const { return 5; }
+  };
+  using TensorType = Tensor<int, 2, ColMajor, long long>;
+  VERIFY_IS_EQUAL(TensorType(1, Dimension{}).size(), 3LL);
+  VERIFY_IS_EQUAL(TensorType(1LL, Dimension{}).size(), 3LL);
+
+  CopyOnly copyable;
+  Tensor<int, 2, ColMajor, long long> tensor(1, copyable);
+  VERIFY_IS_EQUAL(tensor.size(), 3LL);
+  tensor.resize(2, copyable);
+  VERIFY_IS_EQUAL(tensor.size(), 6LL);
+  NonCopyable dimension;
+  using Dims = Eigen::DSizes<Index, 2>;
+  VERIFY_IS_EQUAL(Dims(1, dimension).TotalSize(), Index(3));
+  VERIFY_IS_EQUAL(Dims(dimension, 2).TotalSize(), Index(6));
+}
+
+// Reject unrepresentable dimensions consistently in every position.
 static void test_narrowing_dimensions() {
-  // Fixed width: on ILP32 targets shifting std::size_t by 40 is undefined, and GCC folds it to an in-range 0.
-  VERIFY_RAISES_ASSERT((Eigen::DSizes<int, 3>(2, 3, std::uint64_t(1) << 40)));
-  VERIFY_RAISES_ASSERT((Eigen::DSizes<std::ptrdiff_t, 3>(2, 3, std::size_t(-1))));
+#ifdef EIGEN_EXCEPTIONS
+  using Dims = Eigen::DSizes<int, 3>;
+  using TensorType = Tensor<float, 3, ColMajor, int>;
+  constexpr std::uint64_t big = std::uint64_t(1) << 40;
+  VERIFY(throws_bad_alloc([&] { Dims dims(big, 2, 3); }));
+  VERIFY(throws_bad_alloc([&] { Dims dims(2, big, 3); }));
+  VERIFY(throws_bad_alloc([&] { Dims dims(2, 3, big); }));
+  VERIFY(throws_bad_alloc([] { Eigen::DSizes<std::ptrdiff_t, 3> dims(2, 3, std::size_t(-1)); }));
+
+  TensorType tensor(1, 1, 1);
+  VERIFY(throws_bad_alloc([&] { TensorType t(1, 1, big); }));
+  VERIFY(throws_bad_alloc([&] { tensor.resize(big, 1, 1); }));
+  VERIFY(throws_bad_alloc([&] { tensor.resize(1, big, 1); }));
+  VERIFY(throws_bad_alloc([&] { tensor.resize(1, 1, big); }));
+  VERIFY_IS_EQUAL(tensor.size(), 1);
+#endif
 }
 
 static void test_dimension_constants_odr_use() {
@@ -183,6 +229,7 @@ EIGEN_DECLARE_TEST(tensor_dimension) {
   CALL_SUBTEST(test_dimension_products());
   CALL_SUBTEST(test_index_type_promotion());
   CALL_SUBTEST(test_unsigned_dimensions());
+  CALL_SUBTEST(test_convertible_dimensions());
   CALL_SUBTEST(test_narrowing_dimensions());
   CALL_SUBTEST(test_dimension_accessors());
 }

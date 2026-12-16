@@ -163,6 +163,19 @@ struct fft_inv_proxy;
 
 namespace internal {
 
+// Every 1-D backend takes an int length. Check before resizing or doubling a half spectrum.
+template <typename Size>
+inline int fft_length(Size size, bool half_spectrum = false) {
+  using Wide = std::common_type_t<Size, Index, int>;
+  constexpr Wide limit = (std::min)(Wide(NumTraits<int>::highest()), Wide(NumTraits<Index>::highest()));
+  if (half_spectrum && size > 0) {
+    if (Wide(size) - 1 > limit / 2) throw_std_bad_alloc();
+    return 2 * static_cast<int>(size - 1);
+  }
+  if (Wide(size) > limit) throw_std_bad_alloc();
+  return static_cast<int>(size);
+}
+
 // Plain type and shape of the value a proxy evaluates to. The length of a transform is set by nfft at
 // run time and need not be the length of the source, so the type keeps the source's kind (matrix or
 // array), orientation and storage order, but not its fixed or bounded length. rows() and cols() are
@@ -217,7 +230,7 @@ struct fft_fwd_proxy : public ReturnByValue<fft_fwd_proxy<T_SrcMat, T_FftIfc> > 
  protected:
   // Number of coefficients FFT::fwd(dst, src, nfft) gives dst.
   Index dst_size() const {
-    const Index nfft = m_nfft < 1 ? m_src.size() : m_nfft;
+    const Index nfft = internal::fft_length(m_nfft < 1 ? m_src.size() : m_nfft);
     const bool half = NumTraits<typename T_SrcMat::Scalar>::IsComplex == 0 && m_ifc.HasFlag(T_FftIfc::HalfSpectrum);
     return half && nfft > 0 ? (nfft >> 1) + 1 : nfft;
   }
@@ -243,7 +256,7 @@ struct fft_inv_proxy : public ReturnByValue<fft_inv_proxy<T_SrcMat, T_FftIfc> > 
   // Number of coefficients FFT::inv(dst, src, nfft) gives dst. The one exception needs the type of
   // dst: a real dst with HalfSpectrum set and no nfft receives 2 * (src.size() - 1) of them. That dst
   // is never the temporary of an expression, which has the complex scalar of src.
-  Index dst_size() const { return m_nfft < 1 ? m_src.size() : m_nfft; }
+  Index dst_size() const { return internal::fft_length(m_nfft < 1 ? m_src.size() : m_nfft); }
 
   const T_SrcMat& m_src;
   T_FftIfc& m_ifc;
@@ -320,13 +333,13 @@ class FFT {
 
   inline void fwd(Complex* dst, const Scalar* src, Index nfft) {
     if (nfft <= 0) return;  // the backends cannot plan an empty transform
-    m_impl.fwd(dst, src, static_cast<int>(nfft));
+    m_impl.fwd(dst, src, internal::fft_length(nfft));
     if (HasFlag(HalfSpectrum) == false) ReflectSpectrum(dst, nfft);
   }
 
   inline void fwd(Complex* dst, const Complex* src, Index nfft) {
     if (nfft <= 0) return;
-    m_impl.fwd(dst, src, static_cast<int>(nfft));
+    m_impl.fwd(dst, src, internal::fft_length(nfft));
   }
 
 #if defined EIGEN_FFTW_DEFAULT || defined EIGEN_POCKETFFT_DEFAULT || defined EIGEN_DUCCFFT_DEFAULT || \
@@ -336,6 +349,7 @@ class FFT {
 
   template <typename Input_>
   inline void fwd(std::vector<Complex>& dst, const std::vector<Input_>& src) {
+    const Index nfft = internal::fft_length(src.size());
     EIGEN_IF_CONSTEXPR (NumTraits<Input_>::IsComplex == 0) {
       if (HasFlag(HalfSpectrum))
         dst.resize(src.empty() ? 0 : (src.size() >> 1) + 1);  // half the bins + Nyquist bin
@@ -344,7 +358,7 @@ class FFT {
     } else {
       dst.resize(src.size());
     }
-    fwd(dst.data(), src.data(), src.size());
+    fwd(dst.data(), src.data(), nfft);
   }
 
   template <typename InputDerived, typename ComplexDerived>
@@ -361,7 +375,7 @@ class FFT {
                         THIS_METHOD_IS_ONLY_FOR_EXPRESSIONS_WITH_DIRECT_MEMORY_ACCESS_SUCH_AS_MAP_OR_PLAIN_MATRICES)
     EIGEN_INTERNAL_ASSERT_VECTOR(src);
 
-    if (nfft < 1) nfft = src.size();
+    nfft = internal::fft_length(nfft < 1 ? src.size() : nfft);
 
     Index dst_size = nfft;
     EIGEN_IF_CONSTEXPR (NumTraits<src_type>::IsComplex == 0) {
@@ -410,13 +424,13 @@ class FFT {
 
   inline void inv(Complex* dst, const Complex* src, Index nfft) {
     if (nfft <= 0) return;
-    m_impl.inv(dst, src, static_cast<int>(nfft));
+    m_impl.inv(dst, src, internal::fft_length(nfft));
     if (HasFlag(Unscaled) == false) scale(dst, Scalar(1. / nfft), nfft);  // scale the time series
   }
 
   inline void inv(Scalar* dst, const Complex* src, Index nfft) {
     if (nfft <= 0) return;
-    m_impl.inv(dst, src, static_cast<int>(nfft));
+    m_impl.inv(dst, src, internal::fft_length(nfft));
     if (HasFlag(Unscaled) == false) scale(dst, Scalar(1. / nfft), nfft);  // scale the time series
   }
 
@@ -450,12 +464,7 @@ class FFT {
                         THIS_METHOD_IS_ONLY_FOR_EXPRESSIONS_WITH_DIRECT_MEMORY_ACCESS_SUCH_AS_MAP_OR_PLAIN_MATRICES)
     EIGEN_INTERNAL_ASSERT_VECTOR(src);
 
-    if (nfft < 1) {  // automatic FFT size determination
-      if (realfft && HasFlag(HalfSpectrum))
-        nfft = src.size() > 0 ? 2 * (src.size() - 1) : 0;  // assume even fft size
-      else
-        nfft = src.size();
-    }
+    nfft = nfft < 1 ? internal::fft_length(src.size(), realfft && HasFlag(HalfSpectrum)) : internal::fft_length(nfft);
     internal::fft_resize_as_vector(dst, nfft, src.rows() == 1);
     if (nfft == 0) return;
 
@@ -519,10 +528,8 @@ class FFT {
 
   template <typename Output_>
   inline void inv(std::vector<Output_>& dst, const std::vector<Complex>& src, Index nfft = -1) {
-    if (nfft < 1) {
-      nfft = src.size();
-      if (NumTraits<Output_>::IsComplex == 0 && HasFlag(HalfSpectrum)) nfft = nfft > 0 ? 2 * (nfft - 1) : 0;
-    }
+    nfft = nfft < 1 ? internal::fft_length(src.size(), NumTraits<Output_>::IsComplex == 0 && HasFlag(HalfSpectrum))
+                    : internal::fft_length(nfft);
     dst.resize(nfft);
     inv(dst.data(), src.data(), nfft);
   }

@@ -24,6 +24,8 @@ static void test_0d() {
 
   scalar3.resize();
   scalar4.resize();
+  Eigen::array<unsigned, 0> empty;
+  scalar1.resize(empty);
 
   scalar1() = 7;
   scalar2() = 13;
@@ -302,6 +304,13 @@ static void test_simple_assign() {
 }
 
 static void test_resize() {
+  struct MutableDimension {
+    operator Index() { return 2; }
+  };
+  Tensor<int, 2> custom(1, 1);
+  custom.resize(1, MutableDimension{});
+  VERIFY_IS_EQUAL(custom.dimension(1), 2);
+
   Tensor<int, 3> epsilon;
   epsilon.resize(2, 3, 7);
   VERIFY_IS_EQUAL(epsilon.dimension(0), 2);
@@ -399,6 +408,15 @@ static void test_unsigned_indices() {
   const Tensor<int, 3>& const_tensor = tensor;
   VERIFY_IS_EQUAL(const_tensor(0u, std::size_t(0), 0ul), 7);
   VERIFY_IS_EQUAL(const_tensor.coeff(0ul, 0u, 0u), 7);
+
+  Eigen::array<unsigned, 3> dims{{2, 3, 4}};
+  tensor.resize(dims);
+  Eigen::array<unsigned, 3> indices{{1, 2, 3}};
+  tensor(indices) = 11;
+  VERIFY_IS_EQUAL(const_tensor.coeff(indices), 11);
+  tensor.coeffRef(indices) = 13;
+  VERIFY_IS_EQUAL(const_tensor(indices), 13);
+  VERIFY_IS_EQUAL(tensor(1, 2, 3), 13);
 }
 
 // An index the tensor's index type cannot represent must assert rather than silently truncate.
@@ -410,7 +428,6 @@ static void test_narrowing_indices() {
   tensor.setZero();
   VERIFY_RAISES_ASSERT(tensor(0, 0, too_large) = 1);
   VERIFY_RAISES_ASSERT(tensor.coeffRef(0, 0, too_large) = 1);
-  VERIFY_RAISES_ASSERT(tensor.resize(2, 3, too_large));
 
   const Tensor<int, 3, ColMajor, int>& const_tensor = tensor;
   VERIFY_RAISES_ASSERT(const_tensor(0, 0, too_large));

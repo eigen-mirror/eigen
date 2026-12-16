@@ -17,6 +17,7 @@
 #define EIGEN_RUNTIME_NO_MALLOC
 
 #include "main.h"
+#include "exception_test_helpers.h"
 
 #include <cstdlib>
 #include <new>
@@ -1027,6 +1028,19 @@ void test_plan_cache_large_sizes() {
 #endif  // EIGEN_FFTW_DEFAULT
 
 EIGEN_DECLARE_TEST(FFTW) {
+#ifdef EIGEN_EXCEPTIONS
+  if (sizeof(Index) > sizeof(int)) {
+    FFT<double> fft;
+    const Index length = static_cast<Index>((1LL << 32) + 3);
+    std::complex<double> data[3] = {};
+    VERIFY(throws_bad_alloc([&] { fft.fwd(data, data, length); }));
+    VERIFY(throws_bad_alloc([&] { fft.inv(data, data, length); }));
+    VectorXcd src(1), dst(1);
+    VERIFY(throws_bad_alloc([&] { fft.fwd(dst, src, length); }));
+    VERIFY_IS_EQUAL(dst.size(), 1);
+  }
+  VERIFY(throws_bad_alloc([] { Eigen::internal::fft_length(NumTraits<int>::highest() / 2 + 2, true); }));
+#endif
   CALL_SUBTEST(test_dynamic_matrix_operands<float>(32));
   CALL_SUBTEST(test_dynamic_matrix_operands<double>(32));
   CALL_SUBTEST(test_dynamic_matrix_operands<double>(2 * 3 * 4 * 5));

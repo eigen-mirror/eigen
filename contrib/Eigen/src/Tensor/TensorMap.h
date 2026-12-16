@@ -76,6 +76,14 @@ class TensorMap : public TensorBase<TensorMap<PlainObjectType, Options_, MakePoi
     EIGEN_STATIC_ASSERT((0 == NumIndices || NumIndices == Dynamic), YOU_MADE_A_PROGRAMMING_MISTAKE)
   }
 
+  template <
+      typename First, typename... IndexTypes,
+      std::enable_if_t<
+          std::is_integral<First>::value && !std::is_same<First, Index>::value && (sizeof...(IndexTypes) > 0), int> = 0>
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE TensorMap(StoragePointerType dataPtr, First firstDimension,
+                                                  IndexTypes... otherDimensions)
+      : TensorMap(dataPtr, internal::checked_tensor_dimension<Index>(firstDimension), otherDimensions...) {}
+
   template <typename... IndexTypes>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE TensorMap(StoragePointerType dataPtr, Index firstDimension,
                                                   IndexTypes... otherDimensions)

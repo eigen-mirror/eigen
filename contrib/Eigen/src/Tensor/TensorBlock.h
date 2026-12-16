@@ -371,7 +371,8 @@ class TensorBlockMapper {
   void InitializeBlockDimensions() {
     // Requested block shape and size.
     const TensorBlockShapeType shape_type = m_requirements.shape_type;
-    IndexType target_block_size = numext::maxi<IndexType>(1, static_cast<IndexType>(m_requirements.size));
+    using WideIndex = std::common_type_t<std::size_t, IndexType>;
+    const WideIndex requested_size = numext::maxi<WideIndex>(1, m_requirements.size);
 
     IndexType tensor_size = m_tensor_dimensions.TotalSize();
 
@@ -388,7 +389,7 @@ class TensorBlockMapper {
     }
 
     // If tensor fits into a target block size, evaluate it as a single block.
-    if (tensor_size <= target_block_size) {
+    if (static_cast<WideIndex>(tensor_size) <= requested_size) {
       m_block_dimensions = m_tensor_dimensions;
       m_total_block_count = 1;
       // The only valid block index is `0`, and in this case we do not need
@@ -400,6 +401,8 @@ class TensorBlockMapper {
       return;
     }
 
+    // The requested size is now smaller than the tensor size, so it fits in IndexType.
+    const IndexType target_block_size = static_cast<IndexType>(requested_size);
     static constexpr bool isColMajor = Layout == static_cast<int>(ColMajor);
 
     // Block shape skewed towards inner dimension.
@@ -417,8 +420,11 @@ class TensorBlockMapper {
     } else if (shape_type == TensorBlockShapeType::kUniformAllDims) {
       // Tensor will not fit within 'target_block_size' budget: calculate tensor
       // block dimension sizes based on "square" dimension size target.
-      const IndexType dim_size_target = convert_index<IndexType>(
-          numext::pow(static_cast<float>(target_block_size), 1.0f / static_cast<float>(m_block_dimensions.rank())));
+      // For rank one the target is exact. Rounding it to float can exceed the range of IndexType.
+      const IndexType dim_size_target =
+          NumDims == 1 ? target_block_size
+                       : static_cast<IndexType>(numext::pow(static_cast<float>(target_block_size),
+                                                            1.0f / static_cast<float>(m_block_dimensions.rank())));
 
       for (int i = 0; i < NumDims; ++i) {
         // TODO(andydavis): Adjust the inner most 'block_dim_size' to make it

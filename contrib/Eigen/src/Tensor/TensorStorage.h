@@ -72,19 +72,17 @@ class TensorStorage<T, DSizes<IndexType, NumIndices_>, Options_> {
     }
   }
   EIGEN_DEVICE_FUNC TensorStorage(Index size, const array<Index, NumIndices_>& dimensions)
-      : m_data(internal::conditional_aligned_new_auto<T, (Options_ & DontAlign) == 0>(size)), m_dimensions(dimensions) {
+      : m_data(allocate(size)), m_dimensions(dimensions) {
     EIGEN_INTERNAL_TENSOR_STORAGE_CTOR_PLUGIN
   }
 
   template <typename... DenseIndex>
   EIGEN_DEVICE_FUNC TensorStorage(DenseIndex... indices) : m_dimensions(indices...) {
-    m_data = internal::conditional_aligned_new_auto<T, (Options_ & DontAlign) == 0>(
-        internal::checked_array_prod(m_dimensions));
+    m_data = allocate(internal::checked_array_prod(m_dimensions));
   }
 
   EIGEN_DEVICE_FUNC TensorStorage(const Self& other)
-      : m_data(internal::conditional_aligned_new_auto<T, (Options_ & DontAlign) == 0>(other.size())),
-        m_dimensions(other.m_dimensions) {
+      : m_data(allocate(other.size())), m_dimensions(other.m_dimensions) {
     internal::smart_copy(other.m_data, other.m_data + other.size(), m_data);
   }
   EIGEN_DEVICE_FUNC Self& operator=(const Self& other) {
@@ -104,7 +102,7 @@ class TensorStorage<T, DSizes<IndexType, NumIndices_>, Options_> {
   }
 
   EIGEN_DEVICE_FUNC ~TensorStorage() {
-    internal::conditional_aligned_delete_auto<T, (Options_ & DontAlign) == 0>(m_data, size());
+    internal::conditional_aligned_delete_auto<T, (Options_ & DontAlign) == 0>(m_data, static_cast<std::size_t>(size()));
   }
   EIGEN_DEVICE_FUNC void swap(Self& other) {
     numext::swap(m_data, other.m_data);
@@ -116,12 +114,13 @@ class TensorStorage<T, DSizes<IndexType, NumIndices_>, Options_> {
   EIGEN_DEVICE_FUNC void resize(Index size, const array<Index, NumIndices_>& nbDimensions) {
     const Index currentSz = this->size();
     if (size != currentSz) {
-      internal::conditional_aligned_delete_auto<T, (Options_ & DontAlign) == 0>(m_data, currentSz);
+      internal::conditional_aligned_delete_auto<T, (Options_ & DontAlign) == 0>(m_data,
+                                                                                static_cast<std::size_t>(currentSz));
       // Leave a valid empty object if the allocation below throws.
       m_data = nullptr;
       m_dimensions = Dimensions();
       if (size)
-        m_data = internal::conditional_aligned_new_auto<T, (Options_ & DontAlign) == 0>(size);
+        m_data = allocate(size);
       else EIGEN_IF_CONSTEXPR (NumIndices_ == 0) {
         m_data = internal::conditional_aligned_new_auto<T, (Options_ & DontAlign) == 0>(1);
       } else
@@ -137,6 +136,12 @@ class TensorStorage<T, DSizes<IndexType, NumIndices_>, Options_> {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Index size() const { return m_dimensions.TotalSize(); }
 
  private:
+  EIGEN_DEVICE_FUNC static T* allocate(Index count) {
+    // The allocator checks the byte count only after conversion to size_t.
+    const std::size_t size = internal::checked_extent_product<std::size_t>(1, count);
+    return internal::conditional_aligned_new_auto<T, (Options_ & DontAlign) == 0>(size);
+  }
+
   T* m_data;
   Dimensions m_dimensions;
 };

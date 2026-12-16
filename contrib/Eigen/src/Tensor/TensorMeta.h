@@ -227,23 +227,6 @@ struct IndexPair {
 
 namespace internal {
 
-template <typename IndexType, typename Index, Index First, Index... Is>
-constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE array<Index, 1 + sizeof...(Is)> customIndices2Array(
-    IndexType& idx, std::integer_sequence<Index, First, Is...>) {
-  return {static_cast<Index>(idx[First]), static_cast<Index>(idx[Is])...};
-}
-template <typename IndexType, typename Index>
-constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE array<Index, 0> customIndices2Array(IndexType&,
-                                                                                    std::integer_sequence<Index>) {
-  return array<Index, 0>();
-}
-
-/** Make an array (for index/dimensions) out of a custom index */
-template <typename Index, std::size_t NumIndices, typename IndexType>
-constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE array<Index, NumIndices> customIndices2Array(IndexType& idx) {
-  return customIndices2Array(idx, std::make_integer_sequence<Index, NumIndices>{});
-}
-
 /** \internal Whether converting \a index to \a Index preserves its value.
  *
  * The round trip catches truncation and the sign comparison catches a same-width unsigned value reinterpreted as
@@ -254,6 +237,10 @@ constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE array<Index, NumIndices> customI
 template <typename Index, typename T,
           std::enable_if_t<std::is_integral<T>::value && std::is_integral<Index>::value, bool> = true>
 constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool index_fits(T index) {
+  EIGEN_IF_CONSTEXPR (std::numeric_limits<Index>::digits >= std::numeric_limits<T>::digits &&
+                      (std::is_signed<Index>::value || !std::is_signed<T>::value)) {
+    return true;
+  }
   return static_cast<T>(static_cast<Index>(index)) == index &&
          (numext::signbit(static_cast<Index>(index)) == Index(0)) == (numext::signbit(index) == T(0));
 }
@@ -268,6 +255,31 @@ constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool index_fits(const T&) {
 template <typename Index, typename... IndexTypes>
 constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool indices_fit(IndexTypes... indices) {
   return all(index_fits<Index>(indices)...);
+}
+
+template <typename Index, typename T>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Index checked_tensor_dimension(T&& value) {
+  if (!index_fits<Index>(value)) throw_std_bad_alloc();
+  return static_cast<Index>(std::forward<T>(value));
+}
+
+template <typename IndexType, typename Index, Index... Is>
+constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE array<Index, sizeof...(Is)> customIndices2Array(
+    IndexType& idx, std::integer_sequence<Index, Is...>, std::false_type) {
+  return {static_cast<Index>(idx[Is])...};
+}
+
+template <typename IndexType, typename Index, Index... Is>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE array<Index, sizeof...(Is)> customIndices2Array(
+    IndexType& idx, std::integer_sequence<Index, Is...>, std::true_type) {
+  return {checked_tensor_dimension<Index>(idx[Is])...};
+}
+
+/** Convert custom indices to an array, checking representability for dimensions used to resize storage. */
+template <typename Index, std::size_t NumIndices, bool CheckDimensions = false, typename IndexType>
+constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE array<Index, NumIndices> customIndices2Array(IndexType& idx) {
+  return customIndices2Array(idx, std::make_integer_sequence<Index, NumIndices>{},
+                             std::integral_constant<bool, CheckDimensions>{});
 }
 
 }  // namespace internal

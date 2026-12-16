@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "exception_test_helpers.h"
 
 #include <Eigen/Tensor>
 
@@ -324,7 +325,7 @@ static void test_unsigned_indices() {
   VERIFY_IS_EQUAL(const_map(1u, 2ul, std::size_t(6)), 5);
 }
 
-// An index or dimension the tensor's index type cannot represent must assert rather than silently truncate.
+// Unrepresentable dimensions throw during construction. Coefficient access checks indices with assertions.
 static void test_narrowing_indices() {
   // Fixed width: on ILP32 targets shifting std::size_t by 40 is undefined, and GCC folds it to an in-range 0.
   const std::uint64_t too_large = std::uint64_t(1) << 40;
@@ -332,7 +333,12 @@ static void test_narrowing_indices() {
   Tensor<int, 3, ColMajor, int> tensor(2, 3, 7);
   tensor.setZero();
 
-  VERIFY_RAISES_ASSERT((TensorMap<Tensor<int, 3, ColMajor, int>>(tensor.data(), 2, 3, too_large)));
+#ifdef EIGEN_EXCEPTIONS
+  using MapType = TensorMap<Tensor<int, 3, ColMajor, int>>;
+  VERIFY(throws_bad_alloc([&] { MapType map(tensor.data(), too_large, 3, 7); }));
+  VERIFY(throws_bad_alloc([&] { MapType map(tensor.data(), 2, too_large, 7); }));
+  VERIFY(throws_bad_alloc([&] { MapType map(tensor.data(), 2, 3, too_large); }));
+#endif
 
   TensorMap<Tensor<int, 3, ColMajor, int>> map(tensor.data(), 2, 3, 7);
   VERIFY_RAISES_ASSERT(map(0, 0, too_large) = 1);

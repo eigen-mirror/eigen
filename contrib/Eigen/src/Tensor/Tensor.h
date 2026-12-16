@@ -252,6 +252,11 @@ class Tensor : public TensorBase<Tensor<Scalar_, NumIndices_, Options_, IndexTyp
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Tensor(const Self& other) = default;
 
+  template <typename First, typename... IndexTypes,
+            std::enable_if_t<std::is_integral<First>::value && !std::is_same<First, Index>::value, int> = 0>
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Tensor(First firstDimension, IndexTypes... otherDimensions)
+      : Tensor(internal::checked_tensor_dimension<Index>(firstDimension), otherDimensions...) {}
+
   template <typename... IndexTypes>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Tensor(Index firstDimension, IndexTypes... otherDimensions)
       : m_storage(firstDimension, otherDimensions...) {
@@ -312,12 +317,15 @@ class Tensor : public TensorBase<Tensor<Scalar_, NumIndices_, Options_, IndexTyp
     return *this;
   }
 
+  template <typename First, typename... IndexTypes,
+            std::enable_if_t<std::is_integral<First>::value && !std::is_same<First, Index>::value, int> = 0>
+  EIGEN_DEVICE_FUNC void resize(First firstDimension, IndexTypes... otherDimensions) {
+    resizeDimensions(internal::checked_tensor_dimension<Index>(firstDimension), otherDimensions...);
+  }
+
   template <typename... IndexTypes>
   EIGEN_DEVICE_FUNC void resize(Index firstDimension, IndexTypes... otherDimensions) {
-    // The number of dimensions used to resize a tensor must be equal to the rank of the tensor.
-    EIGEN_STATIC_ASSERT(sizeof...(otherDimensions) + 1 == NumIndices, YOU_MADE_A_PROGRAMMING_MISTAKE)
-    eigen_assert(internal::indices_fit<Index>(otherDimensions...));
-    resize(array<Index, NumIndices>{{firstDimension, static_cast<Index>(otherDimensions)...}});
+    resizeDimensions(firstDimension, otherDimensions...);
   }
 
   /** Normal Dimension */
@@ -339,32 +347,37 @@ class Tensor : public TensorBase<Tensor<Scalar_, NumIndices_, Options_, IndexTyp
   }
 
   template <typename FirstType, typename... OtherTypes>
+  EIGEN_DEVICE_FUNC void resize(Eigen::IndexList<FirstType, OtherTypes...>& dimensions) {
+    resize(Dimensions(dimensions));
+  }
+
+  template <typename FirstType, typename... OtherTypes>
   EIGEN_DEVICE_FUNC void resize(const Eigen::IndexList<FirstType, OtherTypes...>& dimensions) {
-    array<Index, NumIndices> dims;
-    for (int i = 0; i < NumIndices; ++i) {
-      dims[i] = static_cast<Index>(dimensions[i]);
-    }
-    resize(dims);
+    resize(Dimensions(dimensions));
   }
 
   /** Custom Dimension */
   template <typename CustomDimension, EIGEN_SFINAE_ENABLE_IF(!(isOfNormalIndex<CustomDimension>::value))>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void resize(CustomDimension& dimensions) {
-    resize(internal::customIndices2Array<Index, NumIndices>(dimensions));
+    resize(internal::customIndices2Array<Index, NumIndices, true>(dimensions));
   }
 
   template <std::ptrdiff_t... Indices>
   EIGEN_DEVICE_FUNC void resize(const Sizes<Indices...>& dimensions) {
-    array<Index, NumIndices> dims;
-    for (int i = 0; i < NumIndices; ++i) {
-      dims[i] = static_cast<Index>(dimensions[i]);
-    }
-    resize(dims);
+    resize(Dimensions(dimensions));
   }
 
 #ifdef EIGEN_TENSOR_PLUGIN
 #include EIGEN_TENSOR_PLUGIN
 #endif
+
+ private:
+  template <typename... IndexTypes>
+  EIGEN_DEVICE_FUNC void resizeDimensions(Index firstDimension, IndexTypes&... otherDimensions) {
+    // The number of dimensions used to resize a tensor must be equal to the rank of the tensor.
+    EIGEN_STATIC_ASSERT(sizeof...(otherDimensions) + 1 == NumIndices, YOU_MADE_A_PROGRAMMING_MISTAKE)
+    resize(array<Index, NumIndices>{{firstDimension, internal::checked_tensor_dimension<Index>(otherDimensions)...}});
+  }
 
  protected:
   bool checkIndexRange(const array<Index, NumIndices>& indices) const {
