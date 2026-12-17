@@ -141,15 +141,63 @@ struct TensorEvaluator<const TensorShufflingOp<Shuffle, ArgType>, Device> {
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_dimensions; }
 
-  EIGEN_STRONG_INLINE bool evalSubExprsIfNeeded(EvaluatorPointerType /*data*/) {
+  EIGEN_STRONG_INLINE bool evalSubExprsIfNeeded(EvaluatorPointerType data) {
     m_impl.evalSubExprsIfNeeded(nullptr);
+#if !defined(EIGEN_GPU_COMPILE_PHASE) && !defined(__SYCL_DEVICE_ONLY__)
+    EIGEN_IF_CONSTEXPR (internal::is_cpu_shuffle_device<Device>::value) {
+      if (data != nullptr) {
+        const ScalarNoConst* src = m_impl.data();
+        ScalarNoConst* dst = const_cast<ScalarNoConst*>(data);
+        if (src != nullptr) {
+          const Index total_size = m_dimensions.TotalSize();
+          if (total_size == 0) return false;
+          if (m_is_identity && src == dst) return false;
+          if (!internal::transpose_buffers_overlap(dst, src, static_cast<size_t>(total_size) * sizeof(ScalarNoConst))) {
+            EIGEN_TRY {
+              internal::TensorTransposeExecutor<ScalarNoConst, NumDims, Index, Device>::run(
+                  m_device, m_impl.dimensions(), m_shuffle, Layout, src, dst);
+              return false;
+            }
+            EIGEN_CATCH(...) {
+              m_impl.cleanup();
+              EIGEN_THROW;
+            }
+          }
+        }
+      }
+    }
+#endif
     return true;
   }
 
 #ifdef EIGEN_USE_THREADS
   template <typename EvalSubExprsCallback>
-  EIGEN_STRONG_INLINE void evalSubExprsIfNeededAsync(EvaluatorPointerType, EvalSubExprsCallback done) {
-    m_impl.evalSubExprsIfNeededAsync(nullptr, [done](bool) { done(true); });
+  EIGEN_STRONG_INLINE void evalSubExprsIfNeededAsync(EvaluatorPointerType data, EvalSubExprsCallback done) {
+    m_impl.evalSubExprsIfNeededAsync(nullptr, [this, data, done = std::move(done)](bool) mutable {
+#if !defined(EIGEN_GPU_COMPILE_PHASE) && !defined(__SYCL_DEVICE_ONLY__)
+      EIGEN_IF_CONSTEXPR (internal::is_cpu_shuffle_device<Device>::value) {
+        if (data != nullptr) {
+          const ScalarNoConst* src = m_impl.data();
+          ScalarNoConst* dst = const_cast<ScalarNoConst*>(data);
+          if (src != nullptr) {
+            const Index total_size = m_dimensions.TotalSize();
+            if (total_size == 0 || (m_is_identity && src == dst)) {
+              done(false);
+              return;
+            }
+            if (!internal::transpose_buffers_overlap(dst, src,
+                                                     static_cast<size_t>(total_size) * sizeof(ScalarNoConst))) {
+              internal::TensorTransposeExecutor<ScalarNoConst, NumDims, Index, Device>::runAsync(
+                  m_device, m_impl.dimensions(), m_shuffle, Layout, src, dst,
+                  [done = std::move(done)]() mutable { done(false); });
+              return;
+            }
+          }
+        }
+      }
+#endif
+      done(true);
+    });
   }
 #endif  // EIGEN_USE_THREADS
 

@@ -1449,6 +1449,58 @@ void test_multithread_shuffle(Allocator* allocator) {
   }
 }
 
+template <typename T>
+static T make_mt_shuffle_val(Index i) {
+  return static_cast<T>((i * 13 + 5) % 251);
+}
+
+template <>
+std::string make_mt_shuffle_val<std::string>(Index i) {
+  return "s" + std::to_string(i);
+}
+
+template <typename T, int N, int DataLayout, bool Async>
+void check_mt_shuffle(PoolDevice& pool, const DSizes<Index, N>& dims, const array<int, N>& perm, Index step = 1) {
+  DSizes<Index, N> out_dims;
+  for (int i = 0; i < N; ++i) out_dims[i] = dims[perm[i]];
+  Tensor<T, N, DataLayout> in(dims);
+  Tensor<T, N, DataLayout> out(out_dims);
+  for (Index i = 0; i < in.size(); ++i) in.data()[i] = make_mt_shuffle_val<T>(i);
+  pool.assign<Async>(out, in.shuffle(perm));
+
+  array<Index, N> in_strides, out_strides;
+  const bool rm = (DataLayout == RowMajor);
+  in_strides[rm ? N - 1 : 0] = 1;
+  out_strides[rm ? N - 1 : 0] = 1;
+  for (int k = 1; k < N; ++k) {
+    const int d = rm ? (N - 1 - k) : k;
+    const int prev = rm ? (d + 1) : (d - 1);
+    in_strides[d] = in_strides[prev] * dims[prev];
+    out_strides[d] = out_strides[prev] * out_dims[prev];
+  }
+  for (Index o = 0; o < out.size(); o += step) {
+    Index rem = o, s = 0;
+    for (int k = 0; k < N; ++k) {
+      const int d = rm ? k : (N - 1 - k);
+      const Index coord = rem / out_strides[d];
+      rem -= coord * out_strides[d];
+      s += coord * in_strides[perm[d]];
+    }
+    VERIFY_IS_EQUAL(out.data()[o], in.data()[s]);
+  }
+}
+
+template <int DataLayout, bool Async>
+void test_multithread_shuffle_fast_path() {
+  PoolDevice pool(8);
+  check_mt_shuffle<uint16_t, 2, DataLayout, Async>(pool, DSizes<Index, 2>(1024, 1025), array<int, 2>{1, 0});
+  check_mt_shuffle<uint8_t, 4, DataLayout, Async>(pool, DSizes<Index, 4>(4, 3, 512, 512), array<int, 4>{0, 2, 3, 1},
+                                                  37);
+  check_mt_shuffle<uint16_t, 4, DataLayout, Async>(pool, DSizes<Index, 4>(2, 128, 256, 32), array<int, 4>{0, 3, 1, 2},
+                                                   53);
+  check_mt_shuffle<std::string, 3, DataLayout, Async>(pool, DSizes<Index, 3>(4, 5, 7), array<int, 3>{2, 0, 1});
+}
+
 template <typename = void>
 void test_threadpool_allocate(TestAllocator* allocator) {
   const int num_threads = internal::random<int>(2, 11);
@@ -1567,6 +1619,10 @@ EIGEN_DECLARE_TEST(tensor_thread_pool) {
   CALL_SUBTEST_13(test_multithread_shuffle<ColMajor>(nullptr));
   CALL_SUBTEST_13(test_multithread_shuffle<RowMajor>(&test_allocator));
   CALL_SUBTEST_13(test_threadpool_allocate<>(&test_allocator));
+  CALL_SUBTEST_13((test_multithread_shuffle_fast_path<ColMajor, false>()));
+  CALL_SUBTEST_13((test_multithread_shuffle_fast_path<RowMajor, false>()));
+  CALL_SUBTEST_13((test_multithread_shuffle_fast_path<ColMajor, true>()));
+  CALL_SUBTEST_13((test_multithread_shuffle_fast_path<RowMajor, true>()));
 
   CALL_SUBTEST_14((test_multithread_zero_dim_contraction<ColMajor, false>()));
   CALL_SUBTEST_14((test_multithread_zero_dim_contraction<RowMajor, false>()));
