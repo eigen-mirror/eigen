@@ -734,6 +734,598 @@ struct Transpose2DBytes {
   }
 };
 
+template <int K, int ElemBytes, typename Index>
+void transpose_interleave_bytes_scalar(const char* EIGEN_RESTRICT src, Index src_row_bytes, char* EIGEN_RESTRICT dst,
+                                       Index n, Index start_c) {
+  for (Index c = start_c; c < n; ++c) {
+    for (int r = 0; r < K; ++r) {
+      std::memcpy(dst + (K * c + r) * ElemBytes, src + r * src_row_bytes + c * ElemBytes,
+                  static_cast<size_t>(ElemBytes));
+    }
+  }
+}
+
+template <int K, int ElemBytes, typename Index>
+void transpose_deinterleave_bytes_scalar(const char* EIGEN_RESTRICT src, char* EIGEN_RESTRICT dst, Index dst_row_bytes,
+                                         Index n, Index start_r) {
+  for (Index r = start_r; r < n; ++r) {
+    for (int c = 0; c < K; ++c) {
+      std::memcpy(dst + c * dst_row_bytes + r * ElemBytes, src + (K * r + c) * ElemBytes,
+                  static_cast<size_t>(ElemBytes));
+    }
+  }
+}
+
+template <int K, int ElemBytes, typename Index, bool Enable = true>
+struct TransposeInterleaveBytes {
+  static void run(const char* EIGEN_RESTRICT src, Index src_row_bytes, char* EIGEN_RESTRICT dst, Index n) {
+    transpose_interleave_bytes_scalar<K, ElemBytes>(src, src_row_bytes, dst, n, Index(0));
+  }
+};
+
+template <int K, int ElemBytes, typename Index, bool Enable = true>
+struct TransposeDeinterleaveBytes {
+  static void run(const char* EIGEN_RESTRICT src, char* EIGEN_RESTRICT dst, Index dst_row_bytes, Index n) {
+    transpose_deinterleave_bytes_scalar<K, ElemBytes>(src, dst, dst_row_bytes, n, Index(0));
+  }
+};
+
+#if !defined(EIGEN_DONT_VECTORIZE)
+
+#if defined(EIGEN_VECTORIZE_SSE2)
+template <int ElemBytes>
+EIGEN_STRONG_INLINE __m128i make_deint2_mask() {
+  char m[16];
+  const int step = ElemBytes > 0 ? ElemBytes : 1;
+  for (int b = 0; b < 8; ++b) {
+    m[b] = static_cast<char>(2 * (b / step) * step + (b % step));
+    m[b + 8] = static_cast<char>((2 * (b / step) + 1) * step + (b % step));
+  }
+  return _mm_loadu_si128(reinterpret_cast<const __m128i*>(m));
+}
+
+template <int ElemBytes>
+EIGEN_STRONG_INLINE __m128i make_k3_interleave_mask(int out_chunk, int src_ch) {
+  char m[16];
+  const int step = ElemBytes > 0 ? ElemBytes : 1;
+  for (int b = 0; b < 16; ++b) {
+    const int g = out_chunk * 16 + b;
+    const int e = g / step;
+    m[b] = (e % 3 == src_ch) ? static_cast<char>((e / 3) * step + (g % step)) : static_cast<char>(-1);
+  }
+  return _mm_loadu_si128(reinterpret_cast<const __m128i*>(m));
+}
+
+template <int ElemBytes>
+EIGEN_STRONG_INLINE __m128i make_k3_deinterleave_mask(int dst_ch, int in_chunk) {
+  char m[16];
+  const int step = ElemBytes > 0 ? ElemBytes : 1;
+  for (int b = 0; b < 16; ++b) {
+    const int g = ((b / step) * 3 + dst_ch) * step + (b % step);
+    m[b] = (g / 16 == in_chunk) ? static_cast<char>(g % 16) : static_cast<char>(-1);
+  }
+  return _mm_loadu_si128(reinterpret_cast<const __m128i*>(m));
+}
+
+template <typename Vec>
+struct TransposeVecOps;
+
+template <>
+struct TransposeVecOps<__m128i> {
+  static constexpr int kBytes = 16;
+  static EIGEN_STRONG_INLINE __m128i loadu(const char* p) {
+    return _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+  }
+  static EIGEN_STRONG_INLINE void storeu(char* p, __m128i v) { _mm_storeu_si128(reinterpret_cast<__m128i*>(p), v); }
+  template <typename Index>
+  static EIGEN_STRONG_INLINE void store_pair(char* dst, Index off, __m128i lo, __m128i hi) {
+    storeu(dst + off, lo);
+    storeu(dst + off + 16, hi);
+  }
+  template <typename Index>
+  static EIGEN_STRONG_INLINE void store_quad(char* dst, Index off, __m128i q0, __m128i q1, __m128i q2, __m128i q3) {
+    store_pair(dst, off, q0, q1);
+    store_pair(dst, off + 32, q2, q3);
+  }
+  template <int Bytes>
+  static EIGEN_STRONG_INLINE __m128i unpacklo(__m128i a, __m128i b) {
+    EIGEN_IF_CONSTEXPR (Bytes == 1) return _mm_unpacklo_epi8(a, b);
+    EIGEN_IF_CONSTEXPR (Bytes == 2) return _mm_unpacklo_epi16(a, b);
+    EIGEN_IF_CONSTEXPR (Bytes == 4) return _mm_unpacklo_epi32(a, b);
+    return _mm_unpacklo_epi64(a, b);
+  }
+  template <int Bytes>
+  static EIGEN_STRONG_INLINE __m128i unpackhi(__m128i a, __m128i b) {
+    EIGEN_IF_CONSTEXPR (Bytes == 1) return _mm_unpackhi_epi8(a, b);
+    EIGEN_IF_CONSTEXPR (Bytes == 2) return _mm_unpackhi_epi16(a, b);
+    EIGEN_IF_CONSTEXPR (Bytes == 4) return _mm_unpackhi_epi32(a, b);
+    return _mm_unpackhi_epi64(a, b);
+  }
+  template <int ElemBytes>
+  static EIGEN_STRONG_INLINE void deint2(__m128i v0, __m128i v1, __m128i& even, __m128i& odd) {
+    EIGEN_IF_CONSTEXPR (ElemBytes == 8) {
+      even = _mm_unpacklo_epi64(v0, v1);
+      odd = _mm_unpackhi_epi64(v0, v1);
+    } else EIGEN_IF_CONSTEXPR (ElemBytes == 4) {
+      even = _mm_castps_si128(_mm_shuffle_ps(_mm_castsi128_ps(v0), _mm_castsi128_ps(v1), 0x88));
+      odd = _mm_castps_si128(_mm_shuffle_ps(_mm_castsi128_ps(v0), _mm_castsi128_ps(v1), 0xDD));
+    } else {
+#if defined(EIGEN_VECTORIZE_SSSE3)
+      const __m128i mask = make_deint2_mask<ElemBytes>();
+      __m128i s0 = _mm_shuffle_epi8(v0, mask);
+      __m128i s1 = _mm_shuffle_epi8(v1, mask);
+      even = _mm_unpacklo_epi64(s0, s1);
+      odd = _mm_unpackhi_epi64(s0, s1);
+#else
+      EIGEN_IF_CONSTEXPR (ElemBytes == 1) {
+        even = _mm_packus_epi16(_mm_and_si128(v0, _mm_set1_epi16(0x00FF)), _mm_and_si128(v1, _mm_set1_epi16(0x00FF)));
+        odd = _mm_packus_epi16(_mm_srli_epi16(v0, 8), _mm_srli_epi16(v1, 8));
+      } else {
+        even = _mm_packs_epi32(_mm_srai_epi32(_mm_slli_epi32(v0, 16), 16), _mm_srai_epi32(_mm_slli_epi32(v1, 16), 16));
+        odd = _mm_packs_epi32(_mm_srai_epi32(v0, 16), _mm_srai_epi32(v1, 16));
+      }
+#endif
+    }
+  }
+};
+#endif  // EIGEN_VECTORIZE_SSE2
+
+#if defined(EIGEN_VECTORIZE_AVX2)
+template <>
+struct TransposeVecOps<__m256i> {
+  static constexpr int kBytes = 32;
+  static EIGEN_STRONG_INLINE __m256i loadu(const char* p) {
+    return _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
+  }
+  static EIGEN_STRONG_INLINE void storeu(char* p, __m256i v) { _mm256_storeu_si256(reinterpret_cast<__m256i*>(p), v); }
+  template <typename Index>
+  static EIGEN_STRONG_INLINE void store_pair(char* dst, Index off, __m256i lo, __m256i hi) {
+    storeu(dst + off, _mm256_permute2x128_si256(lo, hi, 0x20));
+    storeu(dst + off + 32, _mm256_permute2x128_si256(lo, hi, 0x31));
+  }
+  template <typename Index>
+  static EIGEN_STRONG_INLINE void store_quad(char* dst, Index off, __m256i q0, __m256i q1, __m256i q2, __m256i q3) {
+    storeu(dst + off + 0, _mm256_permute2x128_si256(q0, q1, 0x20));
+    storeu(dst + off + 32, _mm256_permute2x128_si256(q2, q3, 0x20));
+    storeu(dst + off + 64, _mm256_permute2x128_si256(q0, q1, 0x31));
+    storeu(dst + off + 96, _mm256_permute2x128_si256(q2, q3, 0x31));
+  }
+  template <int Bytes>
+  static EIGEN_STRONG_INLINE __m256i unpacklo(__m256i a, __m256i b) {
+    EIGEN_IF_CONSTEXPR (Bytes == 1) return _mm256_unpacklo_epi8(a, b);
+    EIGEN_IF_CONSTEXPR (Bytes == 2) return _mm256_unpacklo_epi16(a, b);
+    EIGEN_IF_CONSTEXPR (Bytes == 4) return _mm256_unpacklo_epi32(a, b);
+    return _mm256_unpacklo_epi64(a, b);
+  }
+  template <int Bytes>
+  static EIGEN_STRONG_INLINE __m256i unpackhi(__m256i a, __m256i b) {
+    EIGEN_IF_CONSTEXPR (Bytes == 1) return _mm256_unpackhi_epi8(a, b);
+    EIGEN_IF_CONSTEXPR (Bytes == 2) return _mm256_unpackhi_epi16(a, b);
+    EIGEN_IF_CONSTEXPR (Bytes == 4) return _mm256_unpackhi_epi32(a, b);
+    return _mm256_unpackhi_epi64(a, b);
+  }
+  template <int ElemBytes>
+  static EIGEN_STRONG_INLINE void deint2(__m256i v0, __m256i v1, __m256i& even, __m256i& odd) {
+    EIGEN_IF_CONSTEXPR (ElemBytes == 8) {
+      even = _mm256_permute4x64_epi64(_mm256_unpacklo_epi64(v0, v1), 0xD8);
+      odd = _mm256_permute4x64_epi64(_mm256_unpackhi_epi64(v0, v1), 0xD8);
+    } else EIGEN_IF_CONSTEXPR (ElemBytes == 4) {
+      __m256 a = _mm256_castsi256_ps(v0), b = _mm256_castsi256_ps(v1);
+      even = _mm256_permute4x64_epi64(_mm256_castps_si256(_mm256_shuffle_ps(a, b, 0x88)), 0xD8);
+      odd = _mm256_permute4x64_epi64(_mm256_castps_si256(_mm256_shuffle_ps(a, b, 0xDD)), 0xD8);
+    } else {
+      const __m256i mask = _mm256_broadcastsi128_si256(make_deint2_mask<ElemBytes>());
+      __m256i s0 = _mm256_shuffle_epi8(v0, mask);
+      __m256i s1 = _mm256_shuffle_epi8(v1, mask);
+      even = _mm256_permute4x64_epi64(_mm256_unpacklo_epi64(s0, s1), 0xD8);
+      odd = _mm256_permute4x64_epi64(_mm256_unpackhi_epi64(s0, s1), 0xD8);
+    }
+  }
+};
+
+EIGEN_STRONG_INLINE void transpose_3way_perm_out(__m256i t0, __m256i t1, __m256i t2, char* dst) {
+  TransposeVecOps<__m256i>::storeu(dst + 0, _mm256_permute2x128_si256(t0, t1, 0x20));
+  TransposeVecOps<__m256i>::storeu(dst + 32, _mm256_permute2x128_si256(t2, t0, 0x30));
+  TransposeVecOps<__m256i>::storeu(dst + 64, _mm256_permute2x128_si256(t1, t2, 0x31));
+}
+
+EIGEN_STRONG_INLINE void transpose_3way_perm_in(const char* src, __m256i& t0, __m256i& t1, __m256i& t2) {
+  __m256i y0 = TransposeVecOps<__m256i>::loadu(src + 0);
+  __m256i y1 = TransposeVecOps<__m256i>::loadu(src + 32);
+  __m256i y2 = TransposeVecOps<__m256i>::loadu(src + 64);
+  t0 = _mm256_permute2x128_si256(y0, y1, 0x30);
+  t1 = _mm256_permute2x128_si256(y0, y2, 0x21);
+  t2 = _mm256_permute2x128_si256(y1, y2, 0x30);
+}
+#endif  // EIGEN_VECTORIZE_AVX2
+
+#if defined(EIGEN_VECTORIZE_SSE2)
+template <int K, int ElemBytes, typename Vec, typename Index>
+EIGEN_STRONG_INLINE void transpose_interleave_x86(const char* EIGEN_RESTRICT src, Index src_row_bytes,
+                                                  char* EIGEN_RESTRICT dst, Index n, Index& c) {
+  using Ops = TransposeVecOps<Vec>;
+  constexpr Index kStep = Ops::kBytes / ElemBytes;
+  for (; c + kStep <= n; c += kStep) {
+    Vec a[4];
+    for (int i = 0; i < K; ++i) a[i] = Ops::loadu(src + i * src_row_bytes + c * ElemBytes);
+    EIGEN_IF_CONSTEXPR (K == 2) {
+      Ops::store_pair(dst, 2 * c * ElemBytes, Ops::template unpacklo<ElemBytes>(a[0], a[1]),
+                      Ops::template unpackhi<ElemBytes>(a[0], a[1]));
+    } else {
+      Vec t0 = Ops::template unpacklo<ElemBytes>(a[0], a[1]);
+      Vec t1 = Ops::template unpackhi<ElemBytes>(a[0], a[1]);
+      Vec t2 = Ops::template unpacklo<ElemBytes>(a[2], a[3]);
+      Vec t3 = Ops::template unpackhi<ElemBytes>(a[2], a[3]);
+      EIGEN_IF_CONSTEXPR (ElemBytes == 8) {
+        Ops::store_quad(dst, 4 * c * ElemBytes, t0, t2, t1, t3);
+      } else {
+        Ops::store_quad(dst, 4 * c * ElemBytes, Ops::template unpacklo<ElemBytes * 2>(t0, t2),
+                        Ops::template unpackhi<ElemBytes * 2>(t0, t2), Ops::template unpacklo<ElemBytes * 2>(t1, t3),
+                        Ops::template unpackhi<ElemBytes * 2>(t1, t3));
+      }
+    }
+  }
+}
+
+template <int K, int ElemBytes, typename Vec, typename Index>
+EIGEN_STRONG_INLINE void transpose_deinterleave_x86(const char* EIGEN_RESTRICT src, char* EIGEN_RESTRICT dst,
+                                                    Index dst_row_bytes, Index n, Index& r) {
+  using Ops = TransposeVecOps<Vec>;
+  constexpr Index kStep = Ops::kBytes / ElemBytes;
+  for (; r + kStep <= n; r += kStep) {
+    Vec v[4];
+    for (int i = 0; i < K; ++i) v[i] = Ops::loadu(src + K * r * ElemBytes + i * Ops::kBytes);
+    EIGEN_IF_CONSTEXPR (K == 2) {
+      Vec e, o;
+      Ops::template deint2<ElemBytes>(v[0], v[1], e, o);
+      Ops::storeu(dst + r * ElemBytes, e);
+      Ops::storeu(dst + dst_row_bytes + r * ElemBytes, o);
+    } else {
+      Vec e01, o01, e23, o23, c[4];
+      Ops::template deint2<ElemBytes>(v[0], v[1], e01, o01);
+      Ops::template deint2<ElemBytes>(v[2], v[3], e23, o23);
+      Ops::template deint2<ElemBytes>(e01, e23, c[0], c[2]);
+      Ops::template deint2<ElemBytes>(o01, o23, c[1], c[3]);
+      for (int i = 0; i < 4; ++i) Ops::storeu(dst + i * dst_row_bytes + r * ElemBytes, c[i]);
+    }
+  }
+}
+#endif  // EIGEN_VECTORIZE_SSE2
+
+// K in {2, 4} interleave / deinterleave specializations.
+template <int K, int ElemBytes, typename Index>
+struct TransposeInterleave24 {
+  static EIGEN_DONT_INLINE void run(const char* EIGEN_RESTRICT src, Index src_row_bytes, char* EIGEN_RESTRICT dst,
+                                    Index n) {
+    Index c = 0;
+#if defined(EIGEN_VECTORIZE_NEON)
+    const char* r[4] = {src, src + src_row_bytes, src + 2 * src_row_bytes, src + 3 * src_row_bytes};
+    EIGEN_IF_CONSTEXPR (K == 2 && ElemBytes == 1) {
+      for (; c + 16 <= n; c += 16) {
+        uint8x16x2_t p = {{vld1q_u8(reinterpret_cast<const uint8_t*>(r[0] + c)),
+                           vld1q_u8(reinterpret_cast<const uint8_t*>(r[1] + c))}};
+        vst2q_u8(reinterpret_cast<uint8_t*>(dst + 2 * c), p);
+      }
+    } else EIGEN_IF_CONSTEXPR (K == 2 && ElemBytes == 2) {
+      for (; c + 8 <= n; c += 8) {
+        uint16x8x2_t z = vzipq_u16(vreinterpretq_u16_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[0] + 2 * c))),
+                                   vreinterpretq_u16_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[1] + 2 * c))));
+        vst1q_u8(reinterpret_cast<uint8_t*>(dst + 4 * c + 0), vreinterpretq_u8_u16(z.val[0]));
+        vst1q_u8(reinterpret_cast<uint8_t*>(dst + 4 * c + 16), vreinterpretq_u8_u16(z.val[1]));
+      }
+    } else EIGEN_IF_CONSTEXPR (K == 2 && ElemBytes == 4) {
+      for (; c + 4 <= n; c += 4) {
+        uint32x4x2_t z = vzipq_u32(vreinterpretq_u32_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[0] + 4 * c))),
+                                   vreinterpretq_u32_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[1] + 4 * c))));
+        vst1q_u8(reinterpret_cast<uint8_t*>(dst + 8 * c + 0), vreinterpretq_u8_u32(z.val[0]));
+        vst1q_u8(reinterpret_cast<uint8_t*>(dst + 8 * c + 16), vreinterpretq_u8_u32(z.val[1]));
+      }
+#if EIGEN_ARCH_ARM64
+    } else EIGEN_IF_CONSTEXPR (K == 2 && ElemBytes == 8) {
+      for (; c + 2 <= n; c += 2) {
+        uint64x2_t a = vreinterpretq_u64_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[0] + 8 * c)));
+        uint64x2_t b = vreinterpretq_u64_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[1] + 8 * c)));
+        vst1q_u8(reinterpret_cast<uint8_t*>(dst + 16 * c + 0), vreinterpretq_u8_u64(vzip1q_u64(a, b)));
+        vst1q_u8(reinterpret_cast<uint8_t*>(dst + 16 * c + 16), vreinterpretq_u8_u64(vzip2q_u64(a, b)));
+      }
+#endif
+    } else EIGEN_IF_CONSTEXPR (K == 4 && ElemBytes == 1) {
+      for (; c + 16 <= n; c += 16) {
+        uint8x16x4_t p = {{vld1q_u8(reinterpret_cast<const uint8_t*>(r[0] + c)),
+                           vld1q_u8(reinterpret_cast<const uint8_t*>(r[1] + c)),
+                           vld1q_u8(reinterpret_cast<const uint8_t*>(r[2] + c)),
+                           vld1q_u8(reinterpret_cast<const uint8_t*>(r[3] + c))}};
+        vst4q_u8(reinterpret_cast<uint8_t*>(dst + 4 * c), p);
+      }
+    } else EIGEN_IF_CONSTEXPR (K == 4 && ElemBytes == 2) {
+      for (; c + 8 <= n; c += 8) {
+        uint16x8x4_t p = {{vreinterpretq_u16_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[0] + 2 * c))),
+                           vreinterpretq_u16_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[1] + 2 * c))),
+                           vreinterpretq_u16_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[2] + 2 * c))),
+                           vreinterpretq_u16_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[3] + 2 * c)))}};
+        alignas(16) uint16_t tmp[32];
+        vst4q_u16(tmp, p);
+        std::memcpy(dst + 8 * c, tmp, sizeof(tmp));
+      }
+    } else EIGEN_IF_CONSTEXPR (K == 4 && ElemBytes == 4) {
+      for (; c + 4 <= n; c += 4) {
+        uint32x4x4_t p = {{vreinterpretq_u32_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[0] + 4 * c))),
+                           vreinterpretq_u32_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[1] + 4 * c))),
+                           vreinterpretq_u32_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[2] + 4 * c))),
+                           vreinterpretq_u32_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[3] + 4 * c)))}};
+        alignas(16) uint32_t tmp[16];
+        vst4q_u32(tmp, p);
+        std::memcpy(dst + 16 * c, tmp, sizeof(tmp));
+      }
+    }
+    (void)r;
+#elif defined(EIGEN_VECTORIZE_SSE2)
+#if defined(EIGEN_VECTORIZE_AVX2)
+    transpose_interleave_x86<K, ElemBytes, __m256i>(src, src_row_bytes, dst, n, c);
+#endif
+    transpose_interleave_x86<K, ElemBytes, __m128i>(src, src_row_bytes, dst, n, c);
+#endif
+    transpose_interleave_bytes_scalar<K, ElemBytes>(src, src_row_bytes, dst, n, c);
+  }
+};
+
+template <int K, int ElemBytes, typename Index>
+struct TransposeDeinterleave24 {
+  static EIGEN_DONT_INLINE void run(const char* EIGEN_RESTRICT src, char* EIGEN_RESTRICT dst, Index dst_row_bytes,
+                                    Index n) {
+    Index r = 0;
+#if defined(EIGEN_VECTORIZE_NEON)
+    char* d[4] = {dst, dst + dst_row_bytes, dst + 2 * dst_row_bytes, dst + 3 * dst_row_bytes};
+    EIGEN_IF_CONSTEXPR (K == 2 && ElemBytes == 1) {
+      for (; r + 16 <= n; r += 16) {
+        uint8x16x2_t p = vld2q_u8(reinterpret_cast<const uint8_t*>(src + 2 * r));
+        vst1q_u8(reinterpret_cast<uint8_t*>(d[0] + r), p.val[0]);
+        vst1q_u8(reinterpret_cast<uint8_t*>(d[1] + r), p.val[1]);
+      }
+    } else EIGEN_IF_CONSTEXPR (K == 2 && ElemBytes == 2) {
+      for (; r + 8 <= n; r += 8) {
+        uint16x8x2_t p = vuzpq_u16(vreinterpretq_u16_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(src + 4 * r + 0))),
+                                   vreinterpretq_u16_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(src + 4 * r + 16))));
+        vst1q_u8(reinterpret_cast<uint8_t*>(d[0] + 2 * r), vreinterpretq_u8_u16(p.val[0]));
+        vst1q_u8(reinterpret_cast<uint8_t*>(d[1] + 2 * r), vreinterpretq_u8_u16(p.val[1]));
+      }
+    } else EIGEN_IF_CONSTEXPR (K == 2 && ElemBytes == 4) {
+      for (; r + 4 <= n; r += 4) {
+        uint32x4x2_t p = vuzpq_u32(vreinterpretq_u32_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(src + 8 * r + 0))),
+                                   vreinterpretq_u32_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(src + 8 * r + 16))));
+        vst1q_u8(reinterpret_cast<uint8_t*>(d[0] + 4 * r), vreinterpretq_u8_u32(p.val[0]));
+        vst1q_u8(reinterpret_cast<uint8_t*>(d[1] + 4 * r), vreinterpretq_u8_u32(p.val[1]));
+      }
+    } else EIGEN_IF_CONSTEXPR (K == 4 && ElemBytes == 1) {
+      for (; r + 16 <= n; r += 16) {
+        uint8x16x4_t p = vld4q_u8(reinterpret_cast<const uint8_t*>(src + 4 * r));
+        for (int i = 0; i < 4; ++i) vst1q_u8(reinterpret_cast<uint8_t*>(d[i] + r), p.val[i]);
+      }
+    } else EIGEN_IF_CONSTEXPR (K == 4 && ElemBytes == 2) {
+      for (; r + 8 <= n; r += 8) {
+        alignas(16) uint16_t tmp[32];
+        std::memcpy(tmp, src + 8 * r, sizeof(tmp));
+        uint16x8x4_t p = vld4q_u16(tmp);
+        for (int i = 0; i < 4; ++i) vst1q_u8(reinterpret_cast<uint8_t*>(d[i] + 2 * r), vreinterpretq_u8_u16(p.val[i]));
+      }
+    } else EIGEN_IF_CONSTEXPR (K == 4 && ElemBytes == 4) {
+      for (; r + 4 <= n; r += 4) {
+        alignas(16) uint32_t tmp[16];
+        std::memcpy(tmp, src + 16 * r, sizeof(tmp));
+        uint32x4x4_t p = vld4q_u32(tmp);
+        for (int i = 0; i < 4; ++i) vst1q_u8(reinterpret_cast<uint8_t*>(d[i] + 4 * r), vreinterpretq_u8_u32(p.val[i]));
+      }
+    }
+    (void)d;
+#elif defined(EIGEN_VECTORIZE_SSE2)
+#if defined(EIGEN_VECTORIZE_AVX2)
+    transpose_deinterleave_x86<K, ElemBytes, __m256i>(src, dst, dst_row_bytes, n, r);
+#endif
+    transpose_deinterleave_x86<K, ElemBytes, __m128i>(src, dst, dst_row_bytes, n, r);
+#endif
+    transpose_deinterleave_bytes_scalar<K, ElemBytes>(src, dst, dst_row_bytes, n, r);
+  }
+};
+
+template <int ElemBytes, typename Index>
+struct TransposeInterleaveBytes<2, ElemBytes, Index, true> : TransposeInterleave24<2, ElemBytes, Index> {};
+template <int ElemBytes, typename Index>
+struct TransposeDeinterleaveBytes<2, ElemBytes, Index, true> : TransposeDeinterleave24<2, ElemBytes, Index> {};
+template <int ElemBytes, typename Index>
+struct TransposeInterleaveBytes<4, ElemBytes, Index, true> : TransposeInterleave24<4, ElemBytes, Index> {};
+template <int ElemBytes, typename Index>
+struct TransposeDeinterleaveBytes<4, ElemBytes, Index, true> : TransposeDeinterleave24<4, ElemBytes, Index> {};
+
+// K = 3 interleave / deinterleave specializations (1B, 2B, 4B).
+template <int ElemBytes, typename Index>
+struct TransposeInterleaveBytes<3, ElemBytes, Index, true> {
+  static EIGEN_DONT_INLINE void run(const char* EIGEN_RESTRICT src, Index src_row_bytes, char* EIGEN_RESTRICT dst,
+                                    Index n) {
+    EIGEN_IF_CONSTEXPR (ElemBytes != 1 && ElemBytes != 2 && ElemBytes != 4) {
+      transpose_interleave_bytes_scalar<3, ElemBytes>(src, src_row_bytes, dst, n, Index(0));
+      return;
+    }
+    const char* r[3] = {src, src + src_row_bytes, src + 2 * src_row_bytes};
+    Index c = 0;
+    constexpr Index kStep = 16 / ElemBytes;
+#if defined(EIGEN_VECTORIZE_NEON)
+    for (; c + kStep <= n; c += kStep) {
+      EIGEN_IF_CONSTEXPR (ElemBytes == 1) {
+        uint8x16x3_t p = {
+            { vld1q_u8(reinterpret_cast<const uint8_t*>(r[0] + c)),
+              vld1q_u8(reinterpret_cast<const uint8_t*>(r[1] + c)),
+              vld1q_u8(reinterpret_cast<const uint8_t*>(r[2] + c)) }};
+        vst3q_u8(reinterpret_cast<uint8_t*>(dst + 3 * c), p);
+      } else EIGEN_IF_CONSTEXPR (ElemBytes == 2) {
+        uint16x8x3_t p = {
+            { vreinterpretq_u16_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[0] + 2 * c))),
+              vreinterpretq_u16_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[1] + 2 * c))),
+              vreinterpretq_u16_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[2] + 2 * c))) }};
+        alignas(16) uint16_t tmp[24];
+        vst3q_u16(tmp, p);
+        std::memcpy(dst + 6 * c, tmp, sizeof(tmp));
+      } else {
+        uint32x4x3_t p = {
+            { vreinterpretq_u32_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[0] + 4 * c))),
+              vreinterpretq_u32_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[1] + 4 * c))),
+              vreinterpretq_u32_u8(vld1q_u8(reinterpret_cast<const uint8_t*>(r[2] + 4 * c))) }};
+        alignas(16) uint32_t tmp[12];
+        vst3q_u32(tmp, p);
+        std::memcpy(dst + 12 * c, tmp, sizeof(tmp));
+      }
+    }
+#elif defined(EIGEN_VECTORIZE_AVX2)
+    __m256i m[3][3];
+    for (int oc = 0; oc < 3; ++oc)
+      for (int ch = 0; ch < 3; ++ch)
+        m[oc][ch] = _mm256_broadcastsi128_si256(make_k3_interleave_mask<ElemBytes>(oc, ch));
+    for (; c + 2 * kStep <= n; c += 2 * kStep) {
+      __m256i a[3], t[3];
+      for (int ch = 0; ch < 3; ++ch) a[ch] = TransposeVecOps<__m256i>::loadu(r[ch] + c * ElemBytes);
+      for (int oc = 0; oc < 3; ++oc) {
+        t[oc] =
+            _mm256_or_si256(_mm256_or_si256(_mm256_shuffle_epi8(a[0], m[oc][0]), _mm256_shuffle_epi8(a[1], m[oc][1])),
+                            _mm256_shuffle_epi8(a[2], m[oc][2]));
+      }
+      transpose_3way_perm_out(t[0], t[1], t[2], dst + 3 * c * ElemBytes);
+    }
+#elif defined(EIGEN_VECTORIZE_SSSE3)
+    __m128i m[3][3];
+    for (int oc = 0; oc < 3; ++oc)
+      for (int ch = 0; ch < 3; ++ch) m[oc][ch] = make_k3_interleave_mask<ElemBytes>(oc, ch);
+    for (; c + kStep <= n; c += kStep) {
+      __m128i a[3];
+      for (int ch = 0; ch < 3; ++ch) a[ch] = TransposeVecOps<__m128i>::loadu(r[ch] + c * ElemBytes);
+      for (int oc = 0; oc < 3; ++oc) {
+        TransposeVecOps<__m128i>::storeu(
+            dst + 3 * c * ElemBytes + oc * 16,
+            _mm_or_si128(_mm_or_si128(_mm_shuffle_epi8(a[0], m[oc][0]), _mm_shuffle_epi8(a[1], m[oc][1])),
+                         _mm_shuffle_epi8(a[2], m[oc][2])));
+      }
+    }
+#endif
+    (void)r;
+    (void)kStep;
+    transpose_interleave_bytes_scalar<3, ElemBytes>(src, src_row_bytes, dst, n, c);
+  }
+};
+
+template <int ElemBytes, typename Index>
+struct TransposeDeinterleaveBytes<3, ElemBytes, Index, true> {
+  static EIGEN_DONT_INLINE void run(const char* EIGEN_RESTRICT src, char* EIGEN_RESTRICT dst, Index dst_row_bytes,
+                                    Index n) {
+    EIGEN_IF_CONSTEXPR (ElemBytes != 1 && ElemBytes != 2 && ElemBytes != 4) {
+      transpose_deinterleave_bytes_scalar<3, ElemBytes>(src, dst, dst_row_bytes, n, Index(0));
+      return;
+    }
+    char* d[3] = {dst, dst + dst_row_bytes, dst + 2 * dst_row_bytes};
+    Index r = 0;
+    constexpr Index kStep = 16 / ElemBytes;
+#if defined(EIGEN_VECTORIZE_NEON)
+    for (; r + kStep <= n; r += kStep) {
+      EIGEN_IF_CONSTEXPR (ElemBytes == 1) {
+        uint8x16x3_t p = vld3q_u8(reinterpret_cast<const uint8_t*>(src + 3 * r));
+        for (int ch = 0; ch < 3; ++ch) vst1q_u8(reinterpret_cast<uint8_t*>(d[ch] + r), p.val[ch]);
+      } else EIGEN_IF_CONSTEXPR (ElemBytes == 2) {
+        alignas(16) uint16_t tmp[24];
+        std::memcpy(tmp, src + 6 * r, sizeof(tmp));
+        uint16x8x3_t p = vld3q_u16(tmp);
+        for (int ch = 0; ch < 3; ++ch)
+          vst1q_u8(reinterpret_cast<uint8_t*>(d[ch] + 2 * r), vreinterpretq_u8_u16(p.val[ch]));
+      } else {
+        alignas(16) uint32_t tmp[12];
+        std::memcpy(tmp, src + 12 * r, sizeof(tmp));
+        uint32x4x3_t p = vld3q_u32(tmp);
+        for (int ch = 0; ch < 3; ++ch)
+          vst1q_u8(reinterpret_cast<uint8_t*>(d[ch] + 4 * r), vreinterpretq_u8_u32(p.val[ch]));
+      }
+    }
+#elif defined(EIGEN_VECTORIZE_AVX2)
+    __m256i m[3][3];
+    for (int ch = 0; ch < 3; ++ch)
+      for (int ic = 0; ic < 3; ++ic)
+        m[ch][ic] = _mm256_broadcastsi128_si256(make_k3_deinterleave_mask<ElemBytes>(ch, ic));
+    for (; r + 2 * kStep <= n; r += 2 * kStep) {
+      __m256i t[3];
+      transpose_3way_perm_in(src + 3 * r * ElemBytes, t[0], t[1], t[2]);
+      for (int ch = 0; ch < 3; ++ch) {
+        TransposeVecOps<__m256i>::storeu(
+            d[ch] + r * ElemBytes,
+            _mm256_or_si256(_mm256_or_si256(_mm256_shuffle_epi8(t[0], m[ch][0]), _mm256_shuffle_epi8(t[1], m[ch][1])),
+                            _mm256_shuffle_epi8(t[2], m[ch][2])));
+      }
+    }
+#elif defined(EIGEN_VECTORIZE_SSSE3)
+    __m128i m[3][3];
+    for (int ch = 0; ch < 3; ++ch)
+      for (int ic = 0; ic < 3; ++ic) m[ch][ic] = make_k3_deinterleave_mask<ElemBytes>(ch, ic);
+    for (; r + kStep <= n; r += kStep) {
+      __m128i t[3];
+      for (int ic = 0; ic < 3; ++ic) t[ic] = TransposeVecOps<__m128i>::loadu(src + 3 * r * ElemBytes + ic * 16);
+      for (int ch = 0; ch < 3; ++ch) {
+        TransposeVecOps<__m128i>::storeu(
+            d[ch] + r * ElemBytes,
+            _mm_or_si128(_mm_or_si128(_mm_shuffle_epi8(t[0], m[ch][0]), _mm_shuffle_epi8(t[1], m[ch][1])),
+                         _mm_shuffle_epi8(t[2], m[ch][2])));
+      }
+    }
+#else
+    EIGEN_IF_CONSTEXPR (ElemBytes == 1) {
+      for (; r + 4 <= n; r += 4) {
+        const char* in = src + 3 * r;
+        char b[3][4] = {{in[0], in[3], in[6], in[9]}, {in[1], in[4], in[7], in[10]}, {in[2], in[5], in[8], in[11]}};
+        for (int ch = 0; ch < 3; ++ch) std::memcpy(d[ch] + r, b[ch], 4);
+      }
+    }
+#endif
+    (void)d;
+    (void)kStep;
+    transpose_deinterleave_bytes_scalar<3, ElemBytes>(src, dst, dst_row_bytes, n, r);
+  }
+};
+
+#endif  // !EIGEN_DONT_VECTORIZE
+
+template <int K, size_t ElemBytes, typename Scalar, typename Index,
+          bool UseSimd = std::is_trivially_copyable<Scalar>::value &&
+                         (ElemBytes == 1 || ElemBytes == 2 || ElemBytes == 4 || ElemBytes == 8)>
+struct TransposeSmallChannelDispatch {
+  static void interleave(const Scalar* EIGEN_RESTRICT src, Index src_row_stride, Scalar* EIGEN_RESTRICT dst,
+                         Index dst_row_stride, Index src_cols) {
+    transpose_interleave_scalar<K>(src, src_row_stride, dst, dst_row_stride, src_cols);
+  }
+  static void deinterleave(const Scalar* EIGEN_RESTRICT src, Index src_row_stride, Scalar* EIGEN_RESTRICT dst,
+                           Index dst_row_stride, Index dst_cols) {
+    transpose_deinterleave_scalar<K>(src, src_row_stride, dst, dst_row_stride, dst_cols);
+  }
+};
+
+template <int K, size_t ElemBytes, typename Scalar, typename Index>
+struct TransposeSmallChannelDispatch<K, ElemBytes, Scalar, Index, true> {
+  static void interleave(const Scalar* EIGEN_RESTRICT src, Index src_row_stride, Scalar* EIGEN_RESTRICT dst,
+                         Index dst_row_stride, Index src_cols) {
+    if (dst_row_stride == K) {
+      const Index elem_bytes = static_cast<Index>(ElemBytes);
+      TransposeInterleaveBytes<K, static_cast<int>(ElemBytes), Index>::run(
+          static_cast<const char*>(static_cast<const void*>(src)), src_row_stride * elem_bytes,
+          static_cast<char*>(static_cast<void*>(dst)), src_cols);
+      return;
+    }
+    transpose_interleave_scalar<K>(src, src_row_stride, dst, dst_row_stride, src_cols);
+  }
+  static void deinterleave(const Scalar* EIGEN_RESTRICT src, Index src_row_stride, Scalar* EIGEN_RESTRICT dst,
+                           Index dst_row_stride, Index dst_cols) {
+    if (src_row_stride == K) {
+      const Index elem_bytes = static_cast<Index>(ElemBytes);
+      TransposeDeinterleaveBytes<K, static_cast<int>(ElemBytes), Index>::run(
+          static_cast<const char*>(static_cast<const void*>(src)), static_cast<char*>(static_cast<void*>(dst)),
+          dst_row_stride * elem_bytes, dst_cols);
+      return;
+    }
+    transpose_deinterleave_scalar<K>(src, src_row_stride, dst, dst_row_stride, dst_cols);
+  }
+};
+
 template <size_t ElemBytes, typename Scalar, typename Index,
           bool Supported = std::is_trivially_copyable<Scalar>::value &&
                            (ElemBytes == 1 || ElemBytes == 2 || ElemBytes == 4 || ElemBytes == 8 || ElemBytes == 16)>
@@ -761,29 +1353,35 @@ struct Transpose2DKernel {
                   Index dst_row_stride, Index dst_cols, Index src_cols) {
     if (src_cols >= 8) {
       if (dst_cols == 2) {
-        transpose_interleave_scalar<2>(src, src_row_stride, dst, dst_row_stride, src_cols);
+        TransposeSmallChannelDispatch<2, sizeof(Scalar), Scalar, Index>::interleave(src, src_row_stride, dst,
+                                                                                    dst_row_stride, src_cols);
         return;
       }
       if (dst_cols == 3) {
-        transpose_interleave_scalar<3>(src, src_row_stride, dst, dst_row_stride, src_cols);
+        TransposeSmallChannelDispatch<3, sizeof(Scalar), Scalar, Index>::interleave(src, src_row_stride, dst,
+                                                                                    dst_row_stride, src_cols);
         return;
       }
       if (dst_cols == 4) {
-        transpose_interleave_scalar<4>(src, src_row_stride, dst, dst_row_stride, src_cols);
+        TransposeSmallChannelDispatch<4, sizeof(Scalar), Scalar, Index>::interleave(src, src_row_stride, dst,
+                                                                                    dst_row_stride, src_cols);
         return;
       }
     }
     if (dst_cols >= 8) {
       if (src_cols == 2) {
-        transpose_deinterleave_scalar<2>(src, src_row_stride, dst, dst_row_stride, dst_cols);
+        TransposeSmallChannelDispatch<2, sizeof(Scalar), Scalar, Index>::deinterleave(src, src_row_stride, dst,
+                                                                                      dst_row_stride, dst_cols);
         return;
       }
       if (src_cols == 3) {
-        transpose_deinterleave_scalar<3>(src, src_row_stride, dst, dst_row_stride, dst_cols);
+        TransposeSmallChannelDispatch<3, sizeof(Scalar), Scalar, Index>::deinterleave(src, src_row_stride, dst,
+                                                                                      dst_row_stride, dst_cols);
         return;
       }
       if (src_cols == 4) {
-        transpose_deinterleave_scalar<4>(src, src_row_stride, dst, dst_row_stride, dst_cols);
+        TransposeSmallChannelDispatch<4, sizeof(Scalar), Scalar, Index>::deinterleave(src, src_row_stride, dst,
+                                                                                      dst_row_stride, dst_cols);
         return;
       }
     }
@@ -791,6 +1389,29 @@ struct Transpose2DKernel {
                                                                        dst_cols, src_cols);
   }
 };
+
+template <int K, typename Index>
+EIGEN_STRONG_INLINE bool transpose_words_small_channel_dispatch(bool is_interleave, const char* EIGEN_RESTRICT src,
+                                                                Index src_row_bytes, char* EIGEN_RESTRICT dst,
+                                                                Index dst_row_bytes, Index n, Index word_bytes) {
+  auto run_width = [&](int w) {
+    if (w == 2) {
+      is_interleave ? TransposeInterleaveBytes<K, 2, Index>::run(src, src_row_bytes, dst, n)
+                    : TransposeDeinterleaveBytes<K, 2, Index>::run(src, dst, dst_row_bytes, n);
+    } else if (w == 4) {
+      is_interleave ? TransposeInterleaveBytes<K, 4, Index>::run(src, src_row_bytes, dst, n)
+                    : TransposeDeinterleaveBytes<K, 4, Index>::run(src, dst, dst_row_bytes, n);
+    } else {
+      is_interleave ? TransposeInterleaveBytes<K, 8, Index>::run(src, src_row_bytes, dst, n)
+                    : TransposeDeinterleaveBytes<K, 8, Index>::run(src, dst, dst_row_bytes, n);
+    }
+  };
+  if (word_bytes == 2 || word_bytes == 4 || word_bytes == 8) {
+    run_width(static_cast<int>(word_bytes));
+    return true;
+  }
+  return false;
+}
 
 // 2D blocked copy where each logical element is `word_elems` contiguous scalars.
 template <typename Scalar, typename Index>
@@ -803,6 +1424,28 @@ struct Transpose2DWordsKernel {
       const Index word_bytes = word_elems * static_cast<Index>(sizeof(Scalar));
       const char* s_ptr = static_cast<const char*>(static_cast<const void*>(src));
       char* d_ptr = static_cast<char*>(static_cast<void*>(dst));
+      if (src_cols >= 8 && dst_row_stride == dst_cols * word_elems) {
+        if (dst_cols == 2 &&
+            transpose_words_small_channel_dispatch<2>(true, s_ptr, s_bytes, d_ptr, d_bytes, src_cols, word_bytes))
+          return;
+        if (dst_cols == 3 &&
+            transpose_words_small_channel_dispatch<3>(true, s_ptr, s_bytes, d_ptr, d_bytes, src_cols, word_bytes))
+          return;
+        if (dst_cols == 4 &&
+            transpose_words_small_channel_dispatch<4>(true, s_ptr, s_bytes, d_ptr, d_bytes, src_cols, word_bytes))
+          return;
+      }
+      if (dst_cols >= 8 && src_row_stride == src_cols * word_elems) {
+        if (src_cols == 2 &&
+            transpose_words_small_channel_dispatch<2>(false, s_ptr, s_bytes, d_ptr, d_bytes, dst_cols, word_bytes))
+          return;
+        if (src_cols == 3 &&
+            transpose_words_small_channel_dispatch<3>(false, s_ptr, s_bytes, d_ptr, d_bytes, dst_cols, word_bytes))
+          return;
+        if (src_cols == 4 &&
+            transpose_words_small_channel_dispatch<4>(false, s_ptr, s_bytes, d_ptr, d_bytes, dst_cols, word_bytes))
+          return;
+      }
       switch (word_bytes) {
         case 2:
           Transpose2DBytes<2, Index>::run(s_ptr, s_bytes, d_ptr, d_bytes, dst_cols, src_cols);

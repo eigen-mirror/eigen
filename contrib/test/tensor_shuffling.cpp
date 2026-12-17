@@ -462,6 +462,35 @@ static void test_shuffling_2d_microkernel_edges() {
   check_raw_shuffle<uint16_t, 4, DataLayout>(DSizes<Index, 4>(4, 33, 19, 17), array<int, 4>{0, 3, 1, 2});
 }
 
+template <typename T, int DataLayout>
+static void check_small_k_edges() {
+  const Index lengths[] = {1, 3, 7, 8, 15, 16, 17, 31, 32, 33, 65};
+  for (int k = 2; k <= 4; ++k) {
+    for (Index n : lengths) {
+      check_raw_shuffle<T, 2, DataLayout>(DSizes<Index, 2>(k, n), array<int, 2>{1, 0});
+      check_raw_shuffle<T, 2, DataLayout>(DSizes<Index, 2>(n, k), array<int, 2>{1, 0});
+    }
+  }
+}
+
+template <int DataLayout>
+static void test_shuffling_small_k_interleave_edges() {
+  check_small_k_edges<uint8_t, DataLayout>();
+  check_small_k_edges<uint16_t, DataLayout>();
+  check_small_k_edges<uint32_t, DataLayout>();
+  check_small_k_edges<uint64_t, DataLayout>();
+
+  for (int k = 2; k <= 4; ++k) {
+    // 3D outer-batch interleave/deinterleave and word-grouped ColMajor small-k.
+    check_raw_shuffle<uint8_t, 3, DataLayout>(DSizes<Index, 3>(2, k, 37), array<int, 3>{0, 2, 1});
+    check_raw_shuffle<uint8_t, 3, DataLayout>(DSizes<Index, 3>(2, 37, k), array<int, 3>{0, 2, 1});
+    check_raw_shuffle<uint16_t, 4, DataLayout>(DSizes<Index, 4>(4, 37, 3, k), array<int, 4>{0, 3, 1, 2});
+  }
+  // Non-contiguous inner stride fallback.
+  check_raw_shuffle<uint8_t, 3, DataLayout>(DSizes<Index, 3>(2, 3, 37), array<int, 3>{2, 0, 1});
+  check_raw_shuffle<uint16_t, 3, DataLayout>(DSizes<Index, 3>(37, 2, 3), array<int, 3>{1, 2, 0});
+}
+
 EIGEN_DECLARE_TEST(tensor_shuffling) {
   CALL_SUBTEST(test_simple_shuffling<ColMajor>());
   CALL_SUBTEST(test_simple_shuffling<RowMajor>());
@@ -485,4 +514,6 @@ EIGEN_DECLARE_TEST(tensor_shuffling) {
   CALL_SUBTEST(test_shuffling_raw_fast_path<RowMajor>());
   CALL_SUBTEST(test_shuffling_2d_microkernel_edges<ColMajor>());
   CALL_SUBTEST(test_shuffling_2d_microkernel_edges<RowMajor>());
+  CALL_SUBTEST(test_shuffling_small_k_interleave_edges<ColMajor>());
+  CALL_SUBTEST(test_shuffling_small_k_interleave_edges<RowMajor>());
 }
