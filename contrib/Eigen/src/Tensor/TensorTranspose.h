@@ -303,102 +303,457 @@ EIGEN_DONT_INLINE void transpose_deinterleave_scalar(const Scalar* EIGEN_RESTRIC
   }
 }
 
-// Conflict-safe 2D blocked scalar transpose kernel.
-// Uses an 8x8 tile staged through a small stack buffer for trivially copyable
-// scalars so source and destination cache-line footprints never thrash 8-way L1D.
-template <typename Scalar, typename Index,
-          bool UseStaging = std::is_trivially_copyable<Scalar>::value && (sizeof(Scalar) <= 16)>
-struct Transpose2DBlockedScalar {
-  static constexpr int kTile = 8;
-
-  static void run_tile_8x8(const Scalar* EIGEN_RESTRICT src, Index src_row_stride, Scalar* EIGEN_RESTRICT dst,
-                           Index dst_row_stride) {
-    for (int r = 0; r < kTile; ++r) {
-      for (int c = 0; c < kTile; ++c) {
-        dst[c * dst_row_stride + r] = src[r * src_row_stride + c];
-      }
-    }
-  }
-};
-
-template <typename Scalar, typename Index>
-struct Transpose2DBlockedScalar<Scalar, Index, true> {
-  static constexpr int kTile = 8;
-
-  static void run_tile_8x8(const Scalar* EIGEN_RESTRICT src, Index src_row_stride, Scalar* EIGEN_RESTRICT dst,
-                           Index dst_row_stride) {
-    Scalar tile[kTile][kTile];
-    for (int r = 0; r < kTile; ++r) {
-      const Scalar* srow = src + r * src_row_stride;
-      for (int c = 0; c < kTile; ++c) {
-        tile[c][r] = srow[c];
-      }
-    }
-    for (int c = 0; c < kTile; ++c) {
-      Scalar* drow = dst + c * dst_row_stride;
-      for (int r = 0; r < kTile; ++r) {
-        drow[r] = tile[c][r];
-      }
-    }
-  }
-};
-
+// Blocked scalar transpose fallback for non-trivially-copyable or unusual-size scalars.
 template <typename Scalar, typename Index>
 void transpose_2d_blocked_scalar(const Scalar* EIGEN_RESTRICT src, Index src_row_stride, Scalar* EIGEN_RESTRICT dst,
                                  Index dst_row_stride, Index dst_cols, Index src_cols) {
   constexpr int kTile = 8;
-  // Keep strip width aligned to 64B cache lines (capped at 32 elements) along
-  // the wider-stride side to avoid cache-line re-fetches across 8-row strips.
-  const Index kCacheElems = numext::maxi<Index>(kTile, static_cast<Index>(64 / sizeof(Scalar)));
-  const Index kStrip = numext::mini<Index>(32, kCacheElems);
-  const Index r_full = (dst_cols / kTile) * kTile;
-  const Index c_full = (src_cols / kTile) * kTile;
-
-  auto run_partial_rect = [&](Index r0, Index r1, Index c0, Index c1) {
-    for (Index r = r0; r < r1; ++r) {
-      const Scalar* srow = src + r * src_row_stride;
-      for (Index c = c0; c < c1; ++c) {
-        dst[c * dst_row_stride + r] = srow[c];
-      }
-    }
-  };
-
-  if (src_row_stride >= dst_row_stride) {
-    // Source rows are widely strided: sweep c in cache-line strips per 8-row r-strip.
-    for (Index r0 = 0; r0 < r_full; r0 += kTile) {
-      for (Index c0 = 0; c0 < c_full; c0 += kTile) {
-        Transpose2DBlockedScalar<Scalar, Index>::run_tile_8x8(src + r0 * src_row_stride + c0, src_row_stride,
-                                                              dst + c0 * dst_row_stride + r0, dst_row_stride);
-      }
-      if (c_full < src_cols) {
-        run_partial_rect(r0, r0 + kTile, c_full, src_cols);
-      }
-    }
-    if (r_full < dst_cols) {
-      for (Index c0 = 0; c0 < src_cols; c0 += kStrip) {
-        const Index c1 = numext::mini(c0 + kStrip, src_cols);
-        run_partial_rect(r_full, dst_cols, c0, c1);
-      }
-    }
-  } else {
-    // Destination rows are widely strided: keep 8-row c-strips outer.
-    for (Index c0 = 0; c0 < c_full; c0 += kTile) {
-      for (Index r0 = 0; r0 < r_full; r0 += kTile) {
-        Transpose2DBlockedScalar<Scalar, Index>::run_tile_8x8(src + r0 * src_row_stride + c0, src_row_stride,
-                                                              dst + c0 * dst_row_stride + r0, dst_row_stride);
-      }
-      if (r_full < dst_cols) {
-        run_partial_rect(r_full, dst_cols, c0, c0 + kTile);
-      }
-    }
-    if (c_full < src_cols) {
-      for (Index r0 = 0; r0 < dst_cols; r0 += kStrip) {
-        const Index r1 = numext::mini(r0 + kStrip, dst_cols);
-        run_partial_rect(r0, r1, c_full, src_cols);
+  for (Index r0 = 0; r0 < dst_cols; r0 += kTile) {
+    const Index r1 = numext::mini(r0 + kTile, dst_cols);
+    for (Index c0 = 0; c0 < src_cols; c0 += kTile) {
+      const Index c1 = numext::mini(c0 + kTile, src_cols);
+      for (Index r = r0; r < r1; ++r) {
+        const Scalar* srow = src + r * src_row_stride;
+        for (Index c = c0; c < c1; ++c) {
+          dst[c * dst_row_stride + r] = srow[c];
+        }
       }
     }
   }
 }
+
+template <typename Index>
+EIGEN_STRONG_INLINE int transpose_rows_per_cache_set(Index stride_bytes, int num_rows, size_t set_period) {
+  if (stride_bytes < 64) return 1;
+  const size_t u = static_cast<size_t>(stride_bytes);
+  size_t pow2 = u & (~u + 1);
+  if (pow2 > set_period) pow2 = set_period;
+  if (pow2 < 64) return 1;
+  const int distinct_sets = static_cast<int>(set_period / pow2);
+  return (num_rows + distinct_sets - 1) / distinct_sets;
+}
+
+template <typename Index>
+EIGEN_STRONG_INLINE int transpose_rows_per_l1_set(Index stride_bytes, int num_rows) {
+  return transpose_rows_per_cache_set(stride_bytes, num_rows, 4096);
+}
+
+template <int ElemBytes, typename Index>
+void transpose_2d_bytes_scalar(const char* EIGEN_RESTRICT src, Index s_stride, char* EIGEN_RESTRICT dst, Index d_stride,
+                               Index R, Index C) {
+  for (Index r = 0; r < R; ++r) {
+    const char* srow = src + r * s_stride;
+    for (Index c = 0; c < C; ++c) {
+      std::memcpy(dst + c * d_stride + r * ElemBytes, srow + c * ElemBytes, static_cast<size_t>(ElemBytes));
+    }
+  }
+}
+
+template <int ElemBytes, typename Index>
+EIGEN_STRONG_INLINE void transpose_2d_8x8_staged(const char* EIGEN_RESTRICT src, Index s_stride,
+                                                 char* EIGEN_RESTRICT dst, Index d_stride) {
+  alignas(16) char tile[8][8][ElemBytes];
+  for (int r = 0; r < 8; ++r) {
+    const char* srow = src + r * s_stride;
+    for (int c = 0; c < 8; ++c) std::memcpy(tile[c][r], srow + c * ElemBytes, static_cast<size_t>(ElemBytes));
+  }
+  for (int c = 0; c < 8; ++c) {
+    char* drow = dst + c * d_stride;
+    for (int r = 0; r < 8; ++r) std::memcpy(drow + r * ElemBytes, tile[c][r], static_cast<size_t>(ElemBytes));
+  }
+}
+
+template <int ElemBytes, typename Index>
+EIGEN_STRONG_INLINE void transpose_16b_4x4(const char* EIGEN_RESTRICT src, Index s_stride, char* EIGEN_RESTRICT dst,
+                                           Index d_stride) {
+  alignas(16) char v[4][4][ElemBytes];
+  for (int r = 0; r < 4; ++r) {
+    const char* srow = src + r * s_stride;
+    for (int c = 0; c < 4; ++c) std::memcpy(v[c][r], srow + c * ElemBytes, static_cast<size_t>(ElemBytes));
+  }
+  for (int c = 0; c < 4; ++c) {
+    char* drow = dst + c * d_stride;
+    for (int r = 0; r < 4; ++r) std::memcpy(drow + r * ElemBytes, v[c][r], static_cast<size_t>(ElemBytes));
+  }
+}
+
+#if !defined(EIGEN_DONT_VECTORIZE)
+
+// Width-erased PacketBlock microkernel using Eigen PacketMath::ptranspose.
+template <typename Packet, typename Index>
+EIGEN_STRONG_INLINE void transpose_packet_block(const char* EIGEN_RESTRICT src, Index s_stride,
+                                                char* EIGEN_RESTRICT dst, Index d_stride) {
+  constexpr int N = unpacket_traits<Packet>::size;
+  using PktScalar = typename unpacket_traits<Packet>::type;
+  PacketBlock<Packet, N> pb;
+  for (int i = 0; i < N; ++i) {
+    pb.packet[i] = ploadu<Packet>(static_cast<const PktScalar*>(static_cast<const void*>(src + i * s_stride)));
+  }
+  ptranspose(pb);
+  for (int i = 0; i < N; ++i) {
+    pstoreu(static_cast<PktScalar*>(static_cast<void*>(dst + i * d_stride)), pb.packet[i]);
+  }
+}
+
+#if defined(EIGEN_VECTORIZE_SSE2)
+template <typename Index>
+EIGEN_STRONG_INLINE void transpose_1b_8x8_sse2(const char* EIGEN_RESTRICT src, Index s_stride, char* EIGEN_RESTRICT dst,
+                                               Index d_stride) {
+  __m128i r[8];
+  for (int i = 0; i < 8; ++i) r[i] = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(src + i * s_stride));
+  __m128i u[4];
+  for (int i = 0; i < 4; ++i) u[i] = _mm_unpacklo_epi8(r[2 * i], r[2 * i + 1]);
+  __m128i q[4] = {_mm_unpacklo_epi16(u[0], u[1]), _mm_unpackhi_epi16(u[0], u[1]), _mm_unpacklo_epi16(u[2], u[3]),
+                  _mm_unpackhi_epi16(u[2], u[3])};
+  for (int i = 0; i < 2; ++i) {
+    __m128i lo = _mm_unpacklo_epi32(q[i], q[i + 2]);
+    __m128i hi = _mm_unpackhi_epi32(q[i], q[i + 2]);
+    _mm_storel_epi64(reinterpret_cast<__m128i*>(dst + (4 * i + 0) * d_stride), lo);
+    _mm_storel_epi64(reinterpret_cast<__m128i*>(dst + (4 * i + 1) * d_stride), _mm_unpackhi_epi64(lo, lo));
+    _mm_storel_epi64(reinterpret_cast<__m128i*>(dst + (4 * i + 2) * d_stride), hi);
+    _mm_storel_epi64(reinterpret_cast<__m128i*>(dst + (4 * i + 3) * d_stride), _mm_unpackhi_epi64(hi, hi));
+  }
+}
+
+#if !defined(EIGEN_VECTORIZE_AVX)
+template <typename Index>
+EIGEN_STRONG_INLINE void transpose_2b_8x8_sse2(const char* EIGEN_RESTRICT src, Index s_stride, char* EIGEN_RESTRICT dst,
+                                               Index d_stride) {
+  __m128i r[8];
+  for (int i = 0; i < 8; ++i) r[i] = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i * s_stride));
+  __m128i t[8];
+  for (int i = 0; i < 4; ++i) {
+    t[2 * i] = _mm_unpacklo_epi16(r[2 * i], r[2 * i + 1]);
+    t[2 * i + 1] = _mm_unpackhi_epi16(r[2 * i], r[2 * i + 1]);
+  }
+  __m128i u[8];
+  for (int i = 0; i < 2; ++i) {
+    for (int h = 0; h < 2; ++h) {
+      u[4 * h + 2 * i] = _mm_unpacklo_epi32(t[4 * i + h], t[4 * i + 2 + h]);
+      u[4 * h + 2 * i + 1] = _mm_unpackhi_epi32(t[4 * i + h], t[4 * i + 2 + h]);
+    }
+  }
+  for (int i = 0; i < 4; ++i) {
+    const int k = (i & 1) + 4 * (i >> 1);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + (2 * i + 0) * d_stride), _mm_unpacklo_epi64(u[k], u[k + 2]));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + (2 * i + 1) * d_stride), _mm_unpackhi_epi64(u[k], u[k + 2]));
+  }
+}
+#endif  // !EIGEN_VECTORIZE_AVX
+#endif  // EIGEN_VECTORIZE_SSE2
+
+#if defined(EIGEN_VECTORIZE_AVX2)
+template <typename Index>
+EIGEN_STRONG_INLINE void transpose_1b_8x32_avx2(const char* EIGEN_RESTRICT src, Index s_stride,
+                                                char* EIGEN_RESTRICT dst, Index d_stride) {
+  __m256i r[8];
+  for (int i = 0; i < 8; ++i) r[i] = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src + i * s_stride));
+  for (int half = 0; half < 2; ++half) {
+    __m256i u[4];
+    for (int i = 0; i < 4; ++i) {
+      u[i] = half ? _mm256_unpackhi_epi8(r[2 * i], r[2 * i + 1]) : _mm256_unpacklo_epi8(r[2 * i], r[2 * i + 1]);
+    }
+    __m256i q[4] = {_mm256_unpacklo_epi16(u[0], u[1]), _mm256_unpackhi_epi16(u[0], u[1]),
+                    _mm256_unpacklo_epi16(u[2], u[3]), _mm256_unpackhi_epi16(u[2], u[3])};
+    const Index c_base = half * 8;
+    for (int i = 0; i < 4; ++i) {
+      const __m256i d = (i & 1) ? _mm256_unpackhi_epi32(q[i >> 1], q[(i >> 1) + 2])
+                                : _mm256_unpacklo_epi32(q[i >> 1], q[(i >> 1) + 2]);
+      const __m128i lo = _mm256_castsi256_si128(d);
+      const __m128i hi = _mm256_extracti128_si256(d, 1);
+      _mm_storel_epi64(reinterpret_cast<__m128i*>(dst + (c_base + 2 * i + 0) * d_stride), lo);
+      _mm_storel_epi64(reinterpret_cast<__m128i*>(dst + (c_base + 2 * i + 1) * d_stride), _mm_unpackhi_epi64(lo, lo));
+      _mm_storel_epi64(reinterpret_cast<__m128i*>(dst + (c_base + 16 + 2 * i + 0) * d_stride), hi);
+      _mm_storel_epi64(reinterpret_cast<__m128i*>(dst + (c_base + 16 + 2 * i + 1) * d_stride),
+                       _mm_unpackhi_epi64(hi, hi));
+    }
+  }
+}
+
+EIGEN_STRONG_INLINE void transpose_2b_8x8_lanes_avx2(__m256i r[8]) {
+  __m256i t[8];
+  for (int i = 0; i < 4; ++i) {
+    t[2 * i] = _mm256_unpacklo_epi16(r[2 * i], r[2 * i + 1]);
+    t[2 * i + 1] = _mm256_unpackhi_epi16(r[2 * i], r[2 * i + 1]);
+  }
+  __m256i u[8];
+  for (int i = 0; i < 2; ++i) {
+    for (int h = 0; h < 2; ++h) {
+      u[4 * h + 2 * i] = _mm256_unpacklo_epi32(t[4 * i + h], t[4 * i + 2 + h]);
+      u[4 * h + 2 * i + 1] = _mm256_unpackhi_epi32(t[4 * i + h], t[4 * i + 2 + h]);
+    }
+  }
+  for (int i = 0; i < 4; ++i) {
+    const int k = (i & 1) + 4 * (i >> 1);
+    r[2 * i] = _mm256_unpacklo_epi64(u[k], u[k + 2]);
+    r[2 * i + 1] = _mm256_unpackhi_epi64(u[k], u[k + 2]);
+  }
+}
+
+template <typename Index>
+EIGEN_STRONG_INLINE void transpose_2b_8x16_avx2(const char* EIGEN_RESTRICT src, Index s_stride,
+                                                char* EIGEN_RESTRICT dst, Index d_stride) {
+  __m256i r[8];
+  for (int i = 0; i < 8; ++i) r[i] = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(src + i * s_stride));
+  transpose_2b_8x8_lanes_avx2(r);
+  for (int k = 0; k < 8; ++k) {
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + k * d_stride), _mm256_castsi256_si128(r[k]));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + (k + 8) * d_stride), _mm256_extracti128_si256(r[k], 1));
+  }
+}
+
+template <typename Index>
+EIGEN_STRONG_INLINE void transpose_2b_16x8_avx2(const char* EIGEN_RESTRICT src, Index s_stride,
+                                                char* EIGEN_RESTRICT dst, Index d_stride) {
+  __m256i r[8];
+  for (int i = 0; i < 8; ++i) {
+    const __m128i lo = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i * s_stride));
+    const __m128i hi = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + (i + 8) * s_stride));
+    r[i] = _mm256_inserti128_si256(_mm256_castsi128_si256(lo), hi, 1);
+  }
+  transpose_2b_8x8_lanes_avx2(r);
+  for (int k = 0; k < 8; ++k) _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + k * d_stride), r[k]);
+}
+#endif  // EIGEN_VECTORIZE_AVX2
+
+#endif  // !EIGEN_DONT_VECTORIZE
+
+// Cache-line macro-blocked 2D driver parameterized by microkernel dimensions (KR, KC).
+template <int ElemBytes, Index KR, Index KC, typename Index, typename MicroKernel, typename TailFn>
+void transpose_2d_bytes_tiled(const char* EIGEN_RESTRICT src, Index s_stride, char* EIGEN_RESTRICT dst, Index d_stride,
+                              Index R, Index C, MicroKernel micro, TailFn tail) {
+  const Index kCacheElems = numext::maxi<Index>(Index(1), static_cast<Index>(64 / ElemBytes));
+  const Index mr_base = numext::maxi<Index>(KR, numext::div_ceil<Index>(kCacheElems, KR) * KR);
+  const Index mc_base = numext::maxi<Index>(KC, numext::div_ceil<Index>(kCacheElems, KC) * KC);
+  const Index r_full = (R / KR) * KR;
+  const Index c_full = (C / KC) * KC;
+  const bool src_l2_conflict = transpose_rows_per_cache_set(s_stride, static_cast<int>(mr_base), 32768) > 4;
+  const bool dst_l2_conflict = transpose_rows_per_cache_set(d_stride, static_cast<int>(mc_base), 32768) > 4;
+
+  auto run_tile = [&](Index r, Index c) {
+    micro(src + r * s_stride + c * ElemBytes, s_stride, dst + c * d_stride + r * ElemBytes, d_stride);
+  };
+
+  if (s_stride >= d_stride && src_l2_conflict && !dst_l2_conflict) {
+    const Index c_l2 =
+        numext::maxi<Index>(KC, (static_cast<Index>(131072) / numext::maxi<Index>(Index(1), d_stride) / KC) * KC);
+    for (Index c_blk = 0; c_blk < c_full; c_blk += c_l2) {
+      const Index c_end = numext::mini(c_blk + c_l2, c_full);
+      for (Index r = 0; r < r_full; r += KR)
+        for (Index c = c_blk; c < c_end; c += KC) run_tile(r, c);
+    }
+  } else if (d_stride > s_stride && dst_l2_conflict && !src_l2_conflict) {
+    const Index r_l2 =
+        numext::maxi<Index>(KR, (static_cast<Index>(131072) / numext::maxi<Index>(Index(1), s_stride) / KR) * KR);
+    for (Index r_blk = 0; r_blk < r_full; r_blk += r_l2) {
+      const Index r_end = numext::mini(r_blk + r_l2, r_full);
+      for (Index c = 0; c < c_full; c += KC)
+        for (Index r = r_blk; r < r_end; r += KR) run_tile(r, c);
+    }
+  } else {
+    const Index mr_blk = src_l2_conflict ? KR : mr_base;
+    const Index mc_blk = dst_l2_conflict ? KC : mc_base;
+    if (s_stride >= d_stride) {
+      for (Index r0 = 0; r0 < r_full; r0 += mr_blk) {
+        const Index r_end = numext::mini(r0 + mr_blk, r_full);
+        for (Index c0 = 0; c0 < c_full; c0 += mc_blk) {
+          const Index c_end = numext::mini(c0 + mc_blk, c_full);
+          for (Index r = r0; r < r_end; r += KR)
+            for (Index c = c0; c < c_end; c += KC) run_tile(r, c);
+        }
+      }
+    } else {
+      for (Index c0 = 0; c0 < c_full; c0 += mc_blk) {
+        const Index c_end = numext::mini(c0 + mc_blk, c_full);
+        for (Index r0 = 0; r0 < r_full; r0 += mr_blk) {
+          const Index r_end = numext::mini(r0 + mr_blk, r_full);
+          for (Index c = c0; c < c_end; c += KC)
+            for (Index r = r0; r < r_end; r += KR) run_tile(r, c);
+        }
+      }
+    }
+  }
+
+  if (c_full < C && r_full > 0)
+    tail(src + c_full * ElemBytes, s_stride, dst + c_full * d_stride, d_stride, r_full, C - c_full);
+  if (r_full < R && C > 0) tail(src + r_full * s_stride, s_stride, dst + r_full * ElemBytes, d_stride, R - r_full, C);
+}
+
+template <int ElemBytes, Index KR, Index KC, typename Index, typename MicroKernel, typename TailFn>
+EIGEN_STRONG_INLINE bool try_tiled_2d(const char* EIGEN_RESTRICT src, Index s_stride, char* EIGEN_RESTRICT dst,
+                                      Index d_stride, Index R, Index C, bool check_src_l1, bool check_dst_l1,
+                                      MicroKernel micro, TailFn tail) {
+  if (R < KR || C < KC) return false;
+  if (check_src_l1 && transpose_rows_per_l1_set(s_stride, static_cast<int>(KR)) > 8) return false;
+  if (check_dst_l1 && transpose_rows_per_l1_set(d_stride, static_cast<int>(KC)) > 8) return false;
+  transpose_2d_bytes_tiled<ElemBytes, KR, KC>(src, s_stride, dst, d_stride, R, C, micro, tail);
+  return true;
+}
+
+template <int ElemBytes, typename Index>
+struct Transpose2DBytes {
+  static void run_scalar(const char* EIGEN_RESTRICT s, Index ss, char* EIGEN_RESTRICT d, Index ds, Index r, Index c) {
+    transpose_2d_bytes_scalar<ElemBytes>(s, ss, d, ds, r, c);
+  }
+
+  static void run(const char* EIGEN_RESTRICT src, Index s_stride, char* EIGEN_RESTRICT dst, Index d_stride, Index R,
+                  Index C) {
+#if !defined(EIGEN_DONT_VECTORIZE)
+    EIGEN_IF_CONSTEXPR (ElemBytes == 1) {
+#if defined(EIGEN_VECTORIZE_NEON)
+      auto run_8x8 = [](const char* s, Index ss, char* d, Index ds, Index r, Index c) {
+        if (!try_tiled_2d<1, 8, 8>(s, ss, d, ds, r, c, false, false, transpose_packet_block<Packet8uc, Index>,
+                                   run_scalar))
+          run_scalar(s, ss, d, ds, r, c);
+      };
+      if (try_tiled_2d<1, 16, 16>(src, s_stride, dst, d_stride, R, C, true, true,
+                                  transpose_packet_block<Packet16uc, Index>, run_8x8))
+        return;
+      run_8x8(src, s_stride, dst, d_stride, R, C);
+      return;
+#elif defined(EIGEN_VECTORIZE_SSE2)
+      auto run_small = [](const char* s, Index ss, char* d, Index ds, Index r, Index c) {
+        if (!try_tiled_2d<1, 16, 16>(s, ss, d, ds, r, c, true, true, transpose_packet_block<Packet16b, Index>,
+                                     [](const char* s2, Index ss2, char* d2, Index ds2, Index r2, Index c2) {
+                                       if (!try_tiled_2d<1, 8, 8>(s2, ss2, d2, ds2, r2, c2, false, false,
+                                                                  transpose_1b_8x8_sse2<Index>, run_scalar))
+                                         run_scalar(s2, ss2, d2, ds2, r2, c2);
+                                     })) {
+          if (!try_tiled_2d<1, 8, 8>(s, ss, d, ds, r, c, false, false, transpose_1b_8x8_sse2<Index>, run_scalar))
+            run_scalar(s, ss, d, ds, r, c);
+        }
+      };
+#if defined(EIGEN_VECTORIZE_AVX2)
+      if (try_tiled_2d<1, 8, 32>(src, s_stride, dst, d_stride, R, C, false, true, transpose_1b_8x32_avx2<Index>,
+                                 run_small))
+        return;
+#endif
+      run_small(src, s_stride, dst, d_stride, R, C);
+      return;
+#endif
+    } else EIGEN_IF_CONSTEXPR (ElemBytes == 2) {
+#if defined(EIGEN_VECTORIZE_NEON)
+      auto run_small = [](const char* s, Index ss, char* d, Index ds, Index r, Index c) {
+        if (!try_tiled_2d<2, 4, 4>(s, ss, d, ds, r, c, false, false, transpose_packet_block<Packet4us, Index>,
+                                   run_scalar))
+          run_scalar(s, ss, d, ds, r, c);
+      };
+      if (try_tiled_2d<2, 8, 8>(src, s_stride, dst, d_stride, R, C, false, false,
+                                transpose_packet_block<Packet8us, Index>, run_small))
+        return;
+      run_small(src, s_stride, dst, d_stride, R, C);
+      return;
+#elif defined(EIGEN_VECTORIZE_SSE2)
+      auto run_8x8 = [](const char* s, Index ss, char* d, Index ds, Index r, Index c) {
+#if defined(EIGEN_VECTORIZE_AVX)
+        auto micro_8x8 = transpose_packet_block<Packet8h, Index>;
+#else
+        auto micro_8x8 = transpose_2b_8x8_sse2<Index>;
+#endif
+        if (!try_tiled_2d<2, 8, 8>(s, ss, d, ds, r, c, false, false, micro_8x8, run_scalar))
+          run_scalar(s, ss, d, ds, r, c);
+      };
+#if defined(EIGEN_VECTORIZE_AVX512)
+      if (try_tiled_2d<2, 16, 16>(src, s_stride, dst, d_stride, R, C, true, true,
+                                  transpose_packet_block<Packet16h, Index>, run_8x8))
+        return;
+#endif
+#if defined(EIGEN_VECTORIZE_AVX2)
+      if (s_stride >= d_stride && try_tiled_2d<2, 8, 16>(src, s_stride, dst, d_stride, R, C, false, true,
+                                                         transpose_2b_8x16_avx2<Index>, run_8x8))
+        return;
+      if (d_stride > s_stride && try_tiled_2d<2, 16, 8>(src, s_stride, dst, d_stride, R, C, true, false,
+                                                        transpose_2b_16x8_avx2<Index>, run_8x8))
+        return;
+#endif
+      run_8x8(src, s_stride, dst, d_stride, R, C);
+      return;
+#endif
+    } else EIGEN_IF_CONSTEXPR (ElemBytes == 4) {
+#if defined(EIGEN_VECTORIZE_NEON)
+      if (try_tiled_2d<4, 4, 4>(src, s_stride, dst, d_stride, R, C, false, false,
+                                transpose_packet_block<Packet4ui, Index>, run_scalar))
+        return;
+#elif defined(EIGEN_VECTORIZE_SSE2)
+      auto run_4x4 = [](const char* s, Index ss, char* d, Index ds, Index r, Index c) {
+        if (!try_tiled_2d<4, 4, 4>(s, ss, d, ds, r, c, false, false, transpose_packet_block<Packet4i, Index>,
+                                   run_scalar))
+          run_scalar(s, ss, d, ds, r, c);
+      };
+#if defined(EIGEN_VECTORIZE_AVX512)
+      if (try_tiled_2d<4, 16, 16>(src, s_stride, dst, d_stride, R, C, true, true,
+                                  transpose_packet_block<Packet16i, Index>, run_4x4))
+        return;
+#endif
+#if defined(EIGEN_VECTORIZE_AVX)
+      if (try_tiled_2d<4, 8, 8>(src, s_stride, dst, d_stride, R, C, false, false,
+                                transpose_packet_block<Packet8i, Index>, run_4x4))
+        return;
+#endif
+      run_4x4(src, s_stride, dst, d_stride, R, C);
+      return;
+#endif
+    } else EIGEN_IF_CONSTEXPR (ElemBytes == 8) {
+#if defined(EIGEN_VECTORIZE_NEON)
+      if (try_tiled_2d<8, 2, 2>(src, s_stride, dst, d_stride, R, C, false, false,
+                                transpose_packet_block<Packet2ul, Index>, run_scalar))
+        return;
+#elif defined(EIGEN_VECTORIZE_SSE2)
+      auto run_2x2 = [](const char* s, Index ss, char* d, Index ds, Index r, Index c) {
+        if (!try_tiled_2d<8, 2, 2>(s, ss, d, ds, r, c, false, false, transpose_packet_block<Packet2l, Index>,
+                                   run_scalar))
+          run_scalar(s, ss, d, ds, r, c);
+      };
+#if defined(EIGEN_VECTORIZE_AVX512)
+      if (try_tiled_2d<8, 8, 8>(src, s_stride, dst, d_stride, R, C, true, true, transpose_packet_block<Packet8l, Index>,
+                                run_2x2))
+        return;
+#endif
+#if defined(EIGEN_VECTORIZE_AVX2)
+      if (try_tiled_2d<8, 4, 4>(src, s_stride, dst, d_stride, R, C, false, false,
+                                transpose_packet_block<Packet4l, Index>, run_2x2))
+        return;
+#elif defined(EIGEN_VECTORIZE_AVX)
+      if (try_tiled_2d<8, 4, 4>(src, s_stride, dst, d_stride, R, C, false, false,
+                                transpose_packet_block<Packet4d, Index>, run_2x2))
+        return;
+#endif
+      run_2x2(src, s_stride, dst, d_stride, R, C);
+      return;
+#endif
+    } else EIGEN_IF_CONSTEXPR (ElemBytes == 16) {
+      if (try_tiled_2d<16, 4, 4>(src, s_stride, dst, d_stride, R, C, false, false, transpose_16b_4x4<16, Index>,
+                                 run_scalar))
+        return;
+    }
+#endif  // !EIGEN_DONT_VECTORIZE
+    if (!try_tiled_2d<ElemBytes, 8, 8>(src, s_stride, dst, d_stride, R, C, false, false,
+                                       transpose_2d_8x8_staged<ElemBytes, Index>, run_scalar)) {
+      run_scalar(src, s_stride, dst, d_stride, R, C);
+    }
+  }
+};
+
+template <size_t ElemBytes, typename Scalar, typename Index,
+          bool Supported = std::is_trivially_copyable<Scalar>::value &&
+                           (ElemBytes == 1 || ElemBytes == 2 || ElemBytes == 4 || ElemBytes == 8 || ElemBytes == 16)>
+struct Transpose2DKernelBytesDispatch {
+  static void run(const Scalar* EIGEN_RESTRICT src, Index src_row_stride, Scalar* EIGEN_RESTRICT dst,
+                  Index dst_row_stride, Index dst_cols, Index src_cols) {
+    transpose_2d_blocked_scalar(src, src_row_stride, dst, dst_row_stride, dst_cols, src_cols);
+  }
+};
+
+template <size_t ElemBytes, typename Scalar, typename Index>
+struct Transpose2DKernelBytesDispatch<ElemBytes, Scalar, Index, true> {
+  static void run(const Scalar* EIGEN_RESTRICT src, Index src_row_stride, Scalar* EIGEN_RESTRICT dst,
+                  Index dst_row_stride, Index dst_cols, Index src_cols) {
+    const Index elem_bytes = static_cast<Index>(ElemBytes);
+    Transpose2DBytes<static_cast<int>(ElemBytes), Index>::run(
+        static_cast<const char*>(static_cast<const void*>(src)), src_row_stride * elem_bytes,
+        static_cast<char*>(static_cast<void*>(dst)), dst_row_stride * elem_bytes, dst_cols, src_cols);
+  }
+};
 
 template <typename Scalar, typename Index>
 struct Transpose2DKernel {
@@ -432,7 +787,8 @@ struct Transpose2DKernel {
         return;
       }
     }
-    transpose_2d_blocked_scalar(src, src_row_stride, dst, dst_row_stride, dst_cols, src_cols);
+    Transpose2DKernelBytesDispatch<sizeof(Scalar), Scalar, Index>::run(src, src_row_stride, dst, dst_row_stride,
+                                                                       dst_cols, src_cols);
   }
 };
 
@@ -441,6 +797,29 @@ template <typename Scalar, typename Index>
 struct Transpose2DWordsKernel {
   static void run(const Scalar* EIGEN_RESTRICT src, Index src_row_stride, Scalar* EIGEN_RESTRICT dst,
                   Index dst_row_stride, Index dst_cols, Index src_cols, Index word_elems) {
+    EIGEN_IF_CONSTEXPR (std::is_trivially_copyable<Scalar>::value) {
+      const Index s_bytes = src_row_stride * static_cast<Index>(sizeof(Scalar));
+      const Index d_bytes = dst_row_stride * static_cast<Index>(sizeof(Scalar));
+      const Index word_bytes = word_elems * static_cast<Index>(sizeof(Scalar));
+      const char* s_ptr = static_cast<const char*>(static_cast<const void*>(src));
+      char* d_ptr = static_cast<char*>(static_cast<void*>(dst));
+      switch (word_bytes) {
+        case 2:
+          Transpose2DBytes<2, Index>::run(s_ptr, s_bytes, d_ptr, d_bytes, dst_cols, src_cols);
+          return;
+        case 4:
+          Transpose2DBytes<4, Index>::run(s_ptr, s_bytes, d_ptr, d_bytes, dst_cols, src_cols);
+          return;
+        case 8:
+          Transpose2DBytes<8, Index>::run(s_ptr, s_bytes, d_ptr, d_bytes, dst_cols, src_cols);
+          return;
+        case 16:
+          Transpose2DBytes<16, Index>::run(s_ptr, s_bytes, d_ptr, d_bytes, dst_cols, src_cols);
+          return;
+        default:
+          break;
+      }
+    }
     constexpr Index kTile = 8;
     for (Index r0 = 0; r0 < dst_cols; r0 += kTile) {
       const Index r1 = numext::mini(r0 + kTile, dst_cols);

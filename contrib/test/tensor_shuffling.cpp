@@ -437,6 +437,31 @@ static void test_shuffling_raw_fast_path() {
     for (int j = 0; j < 6; ++j) VERIFY_IS_EQUAL(dst_view(j, i), src_copy(i, j));
 }
 
+template <typename T, int DataLayout>
+static void check_2d_microkernel_edges() {
+  const Index edge_sizes[] = {1, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33};
+  for (Index r : edge_sizes) {
+    for (Index c : edge_sizes) {
+      check_raw_shuffle<T, 2, DataLayout>(DSizes<Index, 2>(r, c), array<int, 2>{1, 0});
+    }
+  }
+}
+
+template <int DataLayout>
+static void test_shuffling_2d_microkernel_edges() {
+  check_2d_microkernel_edges<uint8_t, DataLayout>();
+  check_2d_microkernel_edges<uint16_t, DataLayout>();
+  check_2d_microkernel_edges<uint32_t, DataLayout>();
+  check_2d_microkernel_edges<uint64_t, DataLayout>();
+  check_2d_microkernel_edges<std::complex<double>, DataLayout>();
+
+  // Power-of-2 strided 2D & 4D shuffles exercising cache-conflict fallbacks.
+  check_raw_shuffle<uint8_t, 4, DataLayout>(DSizes<Index, 4>(2, 32, 64, 64), array<int, 4>{0, 2, 3, 1});
+  check_raw_shuffle<uint8_t, 4, DataLayout>(DSizes<Index, 4>(2, 64, 64, 32), array<int, 4>{0, 3, 1, 2});
+  check_raw_shuffle<uint16_t, 4, DataLayout>(DSizes<Index, 4>(2, 32, 64, 64), array<int, 4>{0, 2, 3, 1});
+  check_raw_shuffle<uint16_t, 4, DataLayout>(DSizes<Index, 4>(4, 33, 19, 17), array<int, 4>{0, 3, 1, 2});
+}
+
 EIGEN_DECLARE_TEST(tensor_shuffling) {
   CALL_SUBTEST(test_simple_shuffling<ColMajor>());
   CALL_SUBTEST(test_simple_shuffling<RowMajor>());
@@ -458,4 +483,6 @@ EIGEN_DECLARE_TEST(tensor_shuffling) {
   CALL_SUBTEST((test_identity_shuffling_without_impl_packet_access<float, RowMajor>()));
   CALL_SUBTEST(test_shuffling_raw_fast_path<ColMajor>());
   CALL_SUBTEST(test_shuffling_raw_fast_path<RowMajor>());
+  CALL_SUBTEST(test_shuffling_2d_microkernel_edges<ColMajor>());
+  CALL_SUBTEST(test_shuffling_2d_microkernel_edges<RowMajor>());
 }
