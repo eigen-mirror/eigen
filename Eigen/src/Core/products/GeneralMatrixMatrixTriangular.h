@@ -170,7 +170,10 @@ struct tribb_kernel {
         (EIGEN_STACK_ALLOCATION_LIMIT == 0 || BlockSize * BlockSize * sizeof(ResScalar) <= EIGEN_STACK_ALLOCATION_LIMIT)
             ? int(BlockSize)
             : Dynamic;
-    Matrix<ResScalar, BufferCapacity, BufferCapacity, ColMajor> buffer(BlockSize, BlockSize);
+    // Not buffer(BlockSize, BlockSize): GCC 13 compiles that constructor into a fill of the whole fixed-size buffer,
+    // which it cannot remove as dead next to the EIGEN_GEMM_NO_CLONE gebp_kernel calls below.
+    Matrix<ResScalar, BufferCapacity, BufferCapacity, ColMajor> buffer;
+    buffer.resize(BlockSize, BlockSize);
 
     // let's process the block per panel of actual_mc x BlockSize,
     // again, each is split into three parts, etc.

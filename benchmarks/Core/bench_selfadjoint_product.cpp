@@ -108,4 +108,11 @@ BENCHMARK(BM_SYMM_Right_Thin<float>)->ArgsProduct({{256, 512, 1024, 2048}, {4, 8
 BENCHMARK(BM_SYMM_Right_Thin<double>)->ArgsProduct({{256, 512, 1024, 2048}, {4, 8, 32}})->Name("SYMM_Right_Thin_double");
 BENCHMARK(BM_RankUpdate<float>)->ArgsProduct({{64, 128, 256, 512}, {16, 64, 256}})->Name("RankUpdate_float");
 BENCHMARK(BM_RankUpdate<double>)->ArgsProduct({{64, 128, 256, 512}, {16, 64, 256}})->Name("RankUpdate_double");
+// Square updates small enough that the kernel's fixed costs, not its flops, set the time.
+BENCHMARK(BM_RankUpdate<float>)
+    ->Args({2, 2})->Args({4, 4})->Args({8, 8})->Args({12, 12})->Args({16, 16})->Args({24, 24})
+    ->Name("RankUpdate_Small_float");
+BENCHMARK(BM_RankUpdate<double>)
+    ->Args({2, 2})->Args({4, 4})->Args({8, 8})->Args({12, 12})->Args({16, 16})->Args({24, 24})
+    ->Name("RankUpdate_Small_double");
 // clang-format on
