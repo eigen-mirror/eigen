@@ -556,6 +556,32 @@ EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE void gemv_add_scaled_product(Dest& dst, cons
     for (Index i = 0; i < dst.rows(); ++i) dst.coeffRef(i, j) += alpha * product.coeff(i, j);
 }
 
+template <typename Scalar, typename = void>
+struct gemv_has_literal_equality : std::false_type {};
+
+template <typename Scalar>
+struct gemv_has_literal_equality<Scalar, void_t<decltype(std::declval<const Scalar&>() ==
+                                                         std::declval<const typename NumTraits<Scalar>::Literal&>())>>
+    : std::true_type {};
+
+template <typename Scalar>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool gemv_is_zero_scalar(std::false_type, const Scalar&) {
+  return false;
+}
+template <typename Scalar>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool gemv_is_zero_scalar(std::true_type, const Scalar& alpha) {
+  return numext::is_exactly_zero(alpha);
+}
+
+template <typename Scalar>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool gemv_is_unit_scalar(std::false_type, const Scalar&) {
+  return false;
+}
+template <typename Scalar>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool gemv_is_unit_scalar(std::true_type, const Scalar& alpha) {
+  return numext::is_exactly_one(alpha);
+}
+
 template <typename Lhs, typename Rhs>
 struct generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>
     : generic_product_impl_base<Lhs, Rhs, generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>> {
@@ -569,17 +595,29 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>
   using MatrixType = internal::remove_all_t<std::conditional_t<int(Side) == OnTheRight, LhsNested, RhsNested>>;
 
   template <typename Dest>
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs) {
+    scaleAndEvalTo(dst, lhs, rhs, Scalar(1));
+  }
+
+  template <typename Dest>
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void scaleAndEvalTo(Dest& dst, const Lhs& lhs, const Rhs& rhs,
+                                                                   const Scalar& alpha) {
+    run(dst, lhs, rhs, alpha, blas_product_is_commutative<typename Lhs::Scalar, typename Rhs::Scalar>(), true);
+  }
+
+  template <typename Dest>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void scaleAndAddTo(Dest& dst, const Lhs& lhs, const Rhs& rhs,
                                                                   const Scalar& alpha) {
-    run(dst, lhs, rhs, alpha, blas_product_is_commutative<typename Lhs::Scalar, typename Rhs::Scalar>());
+    run(dst, lhs, rhs, alpha, blas_product_is_commutative<typename Lhs::Scalar, typename Rhs::Scalar>(), false);
   }
 
  private:
   template <typename Dest>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void run(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha,
-                                                        std::false_type) {
-    if (lhs.cols() == 0 || numext::is_exactly_zero(alpha) || blas_traits<Lhs>::hasZeroScalarFactor(lhs) ||
-        blas_traits<Rhs>::hasZeroScalarFactor(rhs))
+                                                        std::false_type, bool overwrite) {
+    if (overwrite) dst.setZero();
+    if (lhs.cols() == 0 || gemv_is_zero_scalar(gemv_has_literal_equality<Scalar>(), alpha) ||
+        blas_traits<Lhs>::hasZeroScalarFactor(lhs) || blas_traits<Rhs>::hasZeroScalarFactor(rhs))
       return;
     run_ordered(dst, lhs, rhs, alpha, gemv_leading_constant<Lhs, Rhs, Scalar>());
   }
@@ -589,10 +627,12 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>
                                                                 const Scalar& alpha, std::true_type) {
     const Scalar scale = lhs.lhs().functor().m_other;
     // A zero that is part of a constant expression must still multiply its coefficients and propagate NaNs.
-    if (numext::is_exactly_zero(scale)) return run_ordered(dst, lhs, rhs, alpha, std::false_type());
+    if (gemv_is_zero_scalar(gemv_has_literal_equality<Scalar>(), scale))
+      return run_ordered(dst, lhs, rhs, alpha, std::false_type());
     using Inner = typename gemv_leading_constant<Lhs, Rhs, Scalar>::Inner;
     using Impl = generic_product_impl<Inner, Rhs, DenseShape, DenseShape, GemvProduct>;
-    if (numext::is_exactly_one(alpha)) return Impl::scaleAndAddTo(dst, lhs.rhs(), rhs, scale);
+    if (gemv_is_unit_scalar(gemv_has_literal_equality<Scalar>(), alpha))
+      return Impl::scaleAndAddTo(dst, lhs.rhs(), rhs, scale);
     // Keep alpha * (scale * sum) separate: forming alpha * scale can underflow or overflow.
     gemv_add_scaled_product<typename Product<Lhs, Rhs>::PlainObject>(
         dst, alpha, [&](auto& product) { Impl::scaleAndAddTo(product, lhs.rhs(), rhs, scale); });
@@ -604,7 +644,7 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>
     // Factor extraction and alpha folding need not preserve the written scalar order.
     LhsNested actual_lhs(lhs);
     RhsNested actual_rhs(rhs);
-    const bool unit_alpha = numext::is_exactly_one(alpha);
+    const bool unit_alpha = gemv_is_unit_scalar(gemv_has_literal_equality<Scalar>(), alpha);
     const Index size = OnRight ? lhs.rows() : rhs.cols();
     const Index depth = lhs.cols();
     const auto out = [&](Index i) -> decltype(auto) { return OnRight ? dst.coeffRef(i, 0) : dst.coeffRef(0, i); };
@@ -663,14 +703,17 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>
 
   template <typename Dest>
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void run(Dest& dst, const Lhs& lhs, const Rhs& rhs, const Scalar& alpha,
-                                                        std::true_type) {
+                                                        std::true_type, bool overwrite) {
     // Fallback to inner product if both the lhs and rhs is a runtime vector.
     if (lhs.rows() == 1 && rhs.cols() == 1) {
-      // Same zero-factor contract as the kernels below: a zero must not multiply the operands.
-      if (numext::is_exactly_zero(alpha) || blas_traits<Lhs>::hasZeroScalarFactor(lhs) ||
-          blas_traits<Rhs>::hasZeroScalarFactor(rhs))
+      if (lhs.cols() == 0 || gemv_is_zero_scalar(gemv_has_literal_equality<Scalar>(), alpha) ||
+          blas_traits<Lhs>::hasZeroScalarFactor(lhs) || blas_traits<Rhs>::hasZeroScalarFactor(rhs)) {
+        if (overwrite) dst.coeffRef(0, 0) = typename Dest::Scalar(0);
         return;
-      dst.coeffRef(0, 0) += alpha * lhs.row(0).conjugate().dot(rhs.col(0));
+      }
+      const Scalar dot_val = static_cast<Scalar>(lhs.row(0).conjugate().dot(rhs.col(0)));
+      if (overwrite) dst.coeffRef(0, 0) = typename Dest::Scalar(0);
+      dst.coeffRef(0, 0) += internal::mul(alpha, dot_val);
       return;
     }
     LhsNested actual_lhs(lhs);
@@ -678,7 +721,8 @@ struct generic_product_impl<Lhs, Rhs, DenseShape, DenseShape, GemvProduct>
     internal::gemv_dense_selector<Side, (int(MatrixType::Flags) & RowMajorBit) ? RowMajor : ColMajor,
                                   bool(internal::blas_traits<MatrixType>::HasUsableDirectAccess)>::run(actual_lhs,
                                                                                                        actual_rhs, dst,
-                                                                                                       alpha);
+                                                                                                       alpha,
+                                                                                                       overwrite);
   }
 };
 

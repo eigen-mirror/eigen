@@ -151,6 +151,67 @@ struct gemv_segment_loader<Packet, Order, Mapper, true> {
   }
 };
 
+// Stores (overwrite) or accumulates (!overwrite) one scalar GEMV output alpha * c into dst.
+// Non-integer overwrites add ResScalar(0) to clear -0 so overwriting matches accumulating onto zero.
+template <typename ResScalar, typename Alpha, typename Acc>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void gemv_store_scalar_impl(std::false_type /*CanOverwrite*/, bool,
+                                                                  ResScalar& dst, const Alpha& alpha, const Acc& c) {
+  dst += internal::mul(alpha, c);
+}
+template <typename ResScalar, typename Alpha, typename Acc,
+          std::enable_if_t<std::is_same<Alpha, ResScalar>::value && std::is_same<Acc, ResScalar>::value &&
+                               std::is_floating_point<ResScalar>::value,
+                           int> = 0>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void gemv_store_scalar_impl(std::true_type /*CanOverwrite*/, bool overwrite,
+                                                                  ResScalar& dst, const Alpha& alpha, const Acc& c) {
+  if (overwrite) {
+    dst = ResScalar(0) + alpha * c;
+  } else {
+    dst += alpha * c;
+  }
+}
+template <typename Alpha, typename Acc>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void gemv_store_scalar_impl(std::true_type /*CanOverwrite*/, bool overwrite,
+                                                                  bool& dst, const Alpha& alpha, const Acc& c) {
+  const bool prod = static_cast<bool>(alpha) && static_cast<bool>(c);
+  dst = overwrite ? prod : (dst || prod);
+}
+template <typename ResScalar, typename Alpha, typename Acc,
+          std::enable_if_t<!std::is_same<ResScalar, bool>::value &&
+                               !(std::is_same<Alpha, ResScalar>::value && std::is_same<Acc, ResScalar>::value &&
+                                 std::is_floating_point<ResScalar>::value),
+                           int> = 0>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void gemv_store_scalar_impl(std::true_type /*CanOverwrite*/, bool overwrite,
+                                                                  ResScalar& dst, const Alpha& alpha, const Acc& c) {
+  const ResScalar prod = static_cast<ResScalar>(internal::mul(alpha, c));
+  if (overwrite) {
+    dst = static_cast<ResScalar>(ResScalar(0) + prod);
+  } else {
+    dst = static_cast<ResScalar>(dst + prod);
+  }
+}
+template <bool CanOverwrite, typename ResScalar, typename Alpha, typename Acc>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void gemv_store_scalar(bool overwrite, ResScalar& dst, const Alpha& alpha,
+                                                             const Acc& c) {
+  gemv_store_scalar_impl(bool_constant<CanOverwrite>(), overwrite, dst, alpha, c);
+}
+template <bool CanOverwrite, typename ResScalar, typename Index, typename Alpha, typename... Accs, std::size_t... K>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void gemv_store_scalars_impl(std::index_sequence<K...>, bool overwrite,
+                                                                   ResScalar* res, Index resIncr, Index i,
+                                                                   const Alpha& alpha, const Accs&... accs) {
+  int unused[] = {0, (gemv_store_scalar<CanOverwrite>(overwrite, res[(i + Index(K)) * resIncr], alpha, accs), 0)...};
+  EIGEN_UNUSED_VARIABLE(unused);
+}
+template <bool CanOverwrite, typename ResScalar, typename Index, typename Alpha, typename... Accs>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void gemv_store_scalars(bool overwrite, ResScalar* res, Index resIncr, Index i,
+                                                              const Alpha& alpha, const Accs&... accs) {
+  if (overwrite) {
+    gemv_store_scalars_impl<CanOverwrite>(std::index_sequence_for<Accs...>{}, true, res, resIncr, i, alpha, accs...);
+  } else {
+    gemv_store_scalars_impl<CanOverwrite>(std::index_sequence_for<Accs...>{}, false, res, resIncr, i, alpha, accs...);
+  }
+}
+
 /* Optimized col-major matrix * vector product:
  * This algorithm processes the matrix per vertical panels,
  * which are then processed horizontally per chunk of 8*PacketSize x 1 vertical segments.
@@ -186,15 +247,27 @@ struct general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, Conj
   using RhsPacketQuarter = typename QuarterTraits::RhsPacket;
   using ResPacketQuarter = typename QuarterTraits::ResPacket;
 
-  EIGEN_DEVICE_FUNC inline static void run(Index rows, Index cols, const LhsMapper& lhs, const RhsMapper& rhs,
-                                           ResScalar* res, Index resIncr, RhsScalar alpha);
+  static constexpr bool CanOverwrite = gebp_overwritable_scalar<ResScalar>::value;
+
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE static void run(Index rows, Index cols, const LhsMapper& lhs,
+                                                        const RhsMapper& rhs, ResScalar* res, Index resIncr,
+                                                        RhsScalar alpha) {
+    run_impl(rows, cols, lhs, rhs, res, resIncr, alpha, false);
+  }
+
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE static void run_overwrite(Index rows, Index cols, const LhsMapper& lhs,
+                                                                  const RhsMapper& rhs, ResScalar* res, Index resIncr,
+                                                                  RhsScalar alpha) {
+    run_impl(rows, cols, lhs, rhs, res, resIncr, alpha, true);
+  }
 
   // Processes N full packets of rows starting at row i and, if Segment, the next count < ResPacketSize rows as one
   // masked packet, all in a single pass over the columns [j2, jend).
   template <int N, bool Segment = false>
   EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void process_rows(
       Index i, Index j2, Index jend, const LhsMapper& lhs, const RhsMapper& rhs, ResScalar* res,
-      const ResPacket& palpha, conj_helper<LhsPacket, RhsPacket, ConjugateLhs, ConjugateRhs>& pcj, Index count = 0);
+      const ResPacket& palpha, conj_helper<LhsPacket, RhsPacket, ConjugateLhs, ConjugateRhs>& pcj, bool overwrite,
+      Index count = 0);
 
   // Finishes the rows from i on, full_packets < 10 full packets followed by 0 < count < ResPacketSize rows, in one
   // process_rows pass. Out of line: it runs at most once per column block, and only when rows is not a multiple of
@@ -203,10 +276,17 @@ struct general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, Conj
   EIGEN_DEVICE_FUNC static EIGEN_DONT_INLINE void process_segment_tail(
       std::true_type, Index full_packets, Index i, Index j2, Index jend, LhsMapper lhs, const RhsMapper& rhs,
       ResScalar* res, const ResPacket& palpha, conj_helper<LhsPacket, RhsPacket, ConjugateLhs, ConjugateRhs>& pcj,
-      Index count);
+      bool overwrite, Index count);
   EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void process_segment_tail(
       std::false_type, Index, Index, Index, Index, const LhsMapper&, const RhsMapper&, ResScalar*, const ResPacket&,
-      conj_helper<LhsPacket, RhsPacket, ConjugateLhs, ConjugateRhs>&, Index) {}
+      conj_helper<LhsPacket, RhsPacket, ConjugateLhs, ConjugateRhs>&, bool, Index) {}
+
+ private:
+  EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE EIGEN_GEMM_NO_CLONE static void run_impl(Index rows, Index cols,
+                                                                             const LhsMapper& lhs,
+                                                                             const RhsMapper& rhs, ResScalar* res,
+                                                                             Index resIncr, RhsScalar alpha,
+                                                                             bool overwrite);
 };
 
 // Apple AArch64 cores have four FMA pipes of latency four: the col-major kernel's eight accumulator chains sustain half
@@ -221,19 +301,19 @@ static constexpr bool kGemvColMajorSixteenPackets = false;
 template <int N>
 struct gemv_colmajor_unroller {
   template <typename Packet, int... K>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void init_zero_impl(std::integer_sequence<int, K...>, Packet* c) {
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void init_zero_impl(std::integer_sequence<int, K...>, Packet* c) {
     int unused[] = {0, ((c[K] = pzero(Packet{})), 0)...};
     EIGEN_UNUSED_VARIABLE(unused);
   }
 
   template <typename Packet>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void init_zero(Packet* c) {
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void init_zero(Packet* c) {
     init_zero_impl(std::make_integer_sequence<int, N>{}, c);
   }
 
   template <typename LhsPacket, int LhsStride, int Alignment, typename AccPacket, typename RhsPacket,
             typename ConjHelper, typename LhsMapper, typename Index, int... K>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void madd_impl(std::integer_sequence<int, K...>, AccPacket* c,
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void madd_impl(std::integer_sequence<int, K...>, AccPacket* c,
                                                               const LhsMapper& lhs, Index i, Index j,
                                                               const RhsPacket& b0, ConjHelper& pcj) {
     int unused[] = {
@@ -246,29 +326,34 @@ struct gemv_colmajor_unroller {
 
   template <typename LhsPacket, int LhsStride, int Alignment, typename AccPacket, typename RhsPacket,
             typename ConjHelper, typename LhsMapper, typename Index>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void madd(AccPacket* c, const LhsMapper& lhs, Index i, Index j,
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void madd(AccPacket* c, const LhsMapper& lhs, Index i, Index j,
                                                          const RhsPacket& b0, ConjHelper& pcj) {
     madd_impl<LhsPacket, LhsStride, Alignment>(std::make_integer_sequence<int, N>{}, c, lhs, i, j, b0, pcj);
   }
 
   template <int K, typename ResPacket, int ResStride, typename ResScalar, typename Index>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void store_one(const ResPacket* c, ResScalar* res, Index i,
-                                                              const ResPacket& palpha) {
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void store_one(const ResPacket* c, ResScalar* res, Index i,
+                                                              const ResPacket& palpha, bool overwrite) {
     ResScalar* r = res + i + ResStride * K;
-    pstoreu(r, pmadd(c[K], palpha, ploadu<ResPacket>(r)));
+    pstoreu(r, pmadd(c[K], palpha, overwrite ? pzero(ResPacket{}) : ploadu<ResPacket>(r)));
   }
 
   template <typename ResPacket, int ResStride, typename ResScalar, typename Index, int... K>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void store_impl(std::integer_sequence<int, K...>, const ResPacket* c,
-                                                               ResScalar* res, Index i, const ResPacket& palpha) {
-    int unused[] = {0, (store_one<K, ResPacket, ResStride>(c, res, i, palpha), 0)...};
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void store_impl(std::integer_sequence<int, K...>, const ResPacket* c,
+                                                               ResScalar* res, Index i, const ResPacket& palpha,
+                                                               bool overwrite) {
+    int unused[] = {0, (store_one<K, ResPacket, ResStride>(c, res, i, palpha, overwrite), 0)...};
     EIGEN_UNUSED_VARIABLE(unused);
   }
 
   template <typename ResPacket, int ResStride, typename ResScalar, typename Index>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void store(const ResPacket* c, ResScalar* res, Index i,
-                                                          const ResPacket& palpha) {
-    store_impl<ResPacket, ResStride>(std::make_integer_sequence<int, N>{}, c, res, i, palpha);
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void store(const ResPacket* c, ResScalar* res, Index i,
+                                                          const ResPacket& palpha, bool overwrite) {
+    if (overwrite) {
+      store_impl<ResPacket, ResStride>(std::make_integer_sequence<int, N>{}, c, res, i, palpha, true);
+    } else {
+      store_impl<ResPacket, ResStride>(std::make_integer_sequence<int, N>{}, c, res, i, palpha, false);
+    }
   }
 };
 
@@ -276,15 +361,16 @@ struct gemv_colmajor_unroller {
 template <>
 struct gemv_colmajor_unroller<0> {
   template <typename Packet>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void init_zero(Packet*) {}
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void init_zero(Packet*) {}
 
   template <typename LhsPacket, int LhsStride, int Alignment, typename AccPacket, typename RhsPacket,
             typename ConjHelper, typename LhsMapper, typename Index>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void madd(AccPacket*, const LhsMapper&, Index, Index, const RhsPacket&,
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void madd(AccPacket*, const LhsMapper&, Index, Index, const RhsPacket&,
                                                          ConjHelper&) {}
 
   template <typename ResPacket, int ResStride, typename ResScalar, typename Index>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void store(const ResPacket*, ResScalar*, Index, const ResPacket&) {}
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void store(const ResPacket*, ResScalar*, Index, const ResPacket&, bool) {
+  }
 };
 
 template <typename Index, typename LhsScalar, typename LhsMapper, bool ConjugateLhs, typename RhsScalar,
@@ -295,26 +381,33 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, ConjugateLh
                               Version>::process_rows(Index i, Index j2, Index jend, const LhsMapper& lhs,
                                                      const RhsMapper& rhs, ResScalar* res, const ResPacket& palpha,
                                                      conj_helper<LhsPacket, RhsPacket, ConjugateLhs, ConjugateRhs>& pcj,
-                                                     Index count) {
+                                                     bool overwrite, Index count) {
   enum { LhsAlignment = Unaligned, LhsPacketSize = Traits::LhsPacketSize, ResPacketSize = Traits::ResPacketSize };
   using Unroller = gemv_colmajor_unroller<N>;
   const Index iseg = i + N * ResPacketSize;
 
-  // c_seg accumulates the masked partial packet when Segment is set. It is not part of c: a wider array grows the
-  // stack frame GCC estimates for run() and stops it from being inlined.
+  // c_seg accumulates the masked partial packet when Segment is set. It is not part of c: a wider array increases
+  // stack-frame pressure on run_impl() and hurts register allocation.
   ResPacket c[N > 0 ? N : 1];
   Unroller::init_zero(c);
   ResPacket c_seg = pzero(ResPacket{});
-  for (Index j = j2; j < jend; ++j) {
+  // j2 < jend holds because cols > 0 and block_cols >= 1; do-while avoids a zero-trip guard whose exit PHIs spill
+  // complex accumulators in the inner loop.
+  eigen_internal_assert(j2 < jend);
+  Index j = j2;
+  do {
     RhsPacket b0 = pset1<RhsPacket>(rhs(j, 0));
     Unroller::template madd<LhsPacket, LhsPacketSize, LhsAlignment>(c, lhs, i, j, b0, pcj);
     EIGEN_IF_CONSTEXPR (Segment) {
       c_seg = pcj.pmadd(gemv_segment_loader<LhsPacket, ColMajor, LhsMapper>::run(lhs, iseg, j, count), b0, c_seg);
     }
-  }
-  Unroller::template store<ResPacket, ResPacketSize>(c, res, i, palpha);
+  } while (++j < jend);
+  Unroller::template store<ResPacket, ResPacketSize>(c, res, i, palpha, overwrite);
   EIGEN_IF_CONSTEXPR (Segment) {
-    pstoreuSegment(res + iseg, pmadd(c_seg, palpha, ploaduSegment<ResPacket>(res + iseg, 0, count)), 0, count);
+    pstoreuSegment(
+        res + iseg,
+        pmadd(c_seg, palpha, overwrite ? pzero(ResPacket{}) : ploaduSegment<ResPacket>(res + iseg, 0, count)), 0,
+        count);
   }
 }
 
@@ -324,10 +417,11 @@ EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE void general_matrix_vector_product<
     Index, LhsScalar, LhsMapper, ColMajor, ConjugateLhs, RhsScalar, RhsMapper, ConjugateRhs,
     Version>::process_segment_tail(std::true_type, Index full_packets, Index i, Index j2, Index jend, LhsMapper lhs,
                                    const RhsMapper& rhs, ResScalar* res, const ResPacket& palpha,
-                                   conj_helper<LhsPacket, RhsPacket, ConjugateLhs, ConjugateRhs>& pcj, Index count) {
-#define EIGEN_GEMV_PROCESS_ROW(n)                                          \
-  case n:                                                                  \
-    process_rows<n, true>(i, j2, jend, lhs, rhs, res, palpha, pcj, count); \
+                                   conj_helper<LhsPacket, RhsPacket, ConjugateLhs, ConjugateRhs>& pcj, bool overwrite,
+                                   Index count) {
+#define EIGEN_GEMV_PROCESS_ROW(n)                                                     \
+  case n:                                                                             \
+    process_rows<n, true>(i, j2, jend, lhs, rhs, res, palpha, pcj, overwrite, count); \
     break
   switch (full_packets) {
     EIGEN_GEMV_PROCESS_ROW(0);
@@ -349,15 +443,25 @@ EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE void general_matrix_vector_product<
 
 template <typename Index, typename LhsScalar, typename LhsMapper, bool ConjugateLhs, typename RhsScalar,
           typename RhsMapper, bool ConjugateRhs, int Version>
-EIGEN_DEVICE_FUNC inline void
+EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE EIGEN_GEMM_NO_CLONE void
 general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, ConjugateLhs, RhsScalar, RhsMapper, ConjugateRhs,
-                              Version>::run(Index rows, Index cols, const LhsMapper& alhs, const RhsMapper& rhs,
-                                            ResScalar* res, Index resIncr, RhsScalar alpha) {
+                              Version>::run_impl(Index rows, Index cols, const LhsMapper& alhs, const RhsMapper& rhs,
+                                                 ResScalar* res, Index resIncr, RhsScalar alpha, bool overwrite) {
   EIGEN_UNUSED_VARIABLE(resIncr);
   eigen_internal_assert(resIncr == 1);
 
-  // BLAS contract: if alpha == 0, the result is unchanged (and lhs/rhs need not be read).
-  if (is_identically_zero(alpha)) return;
+  if (rows <= 0) return;
+  // BLAS contract: if alpha == 0, the result is unchanged (or zeroed when overwriting) and lhs/rhs need not be read.
+  if (cols <= 0 || is_identically_zero(alpha)) {
+    if (overwrite) gemv_zero_result(res, rows, Index(1));
+    return;
+  }
+  EIGEN_IF_CONSTEXPR (!CanOverwrite) {
+    if (overwrite) {
+      gemv_zero_result(res, rows, Index(1));
+      overwrite = false;
+    }
+  }
 
   // The following copy tells the compiler that lhs's attributes are not modified outside this function
   // This helps GCC to generate proper code.
@@ -415,24 +519,26 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, ConjugateLh
 
   for (Index j2 = 0; j2 < cols; j2 += block_cols) {
     Index jend = numext::mini(j2 + block_cols, cols);
+    const bool overwrite_pass = CanOverwrite && overwrite && (j2 == 0);
     Index i = 0;
     EIGEN_IF_CONSTEXPR (Sixteen) {
       // A batch of more than 16 columns spanning over l2 / 4 bytes of A runs about 12% slower in 16-packet passes.
       if (jend - j2 <= 16 ||
           (l2 > 0 && static_cast<std::size_t>(rows) * static_cast<std::size_t>(jend - j2) * sizeof(LhsScalar) <=
                          static_cast<std::size_t>(l2) / 4))
-        for (; i < n16; i += ResPacketSize * 16) process_rows<16>(i, j2, jend, lhs, rhs, res, palpha, pcj);
+        for (; i < n16; i += ResPacketSize * 16)
+          process_rows<16>(i, j2, jend, lhs, rhs, res, palpha, pcj, overwrite_pass);
     }
-    for (; i < n8; i += ResPacketSize * 8) process_rows<8>(i, j2, jend, lhs, rhs, res, palpha, pcj);
+    for (; i < n8; i += ResPacketSize * 8) process_rows<8>(i, j2, jend, lhs, rhs, res, palpha, pcj, overwrite_pass);
     if (count > 0) {
       process_segment_tail(bool_constant<UseSegment>(), Index(UnsignedIndex(rows - i) / ResPacketSize), i, j2, jend,
-                           lhs, rhs, res, palpha, pcj, count);
+                           lhs, rhs, res, palpha, pcj, overwrite_pass, count);
     } else {
-#define EIGEN_GEMV_PROCESS_ROW(k)                             \
-  if (i < n##k) {                                             \
-    process_rows<k>(i, j2, jend, lhs, rhs, res, palpha, pcj); \
-    i += ResPacketSize * (k);                                 \
-  }                                                           \
+#define EIGEN_GEMV_PROCESS_ROW(k)                                             \
+  if (i < n##k) {                                                             \
+    process_rows<k>(i, j2, jend, lhs, rhs, res, palpha, pcj, overwrite_pass); \
+    i += ResPacketSize * (k);                                                 \
+  }                                                                           \
   static_assert(true, "Trailing semicolon required")
       EIGEN_GEMV_PROCESS_ROW(4);
       EIGEN_GEMV_PROCESS_ROW(3);
@@ -447,8 +553,8 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, ConjugateLh
             c0 = pcj_half.pmadd(
                 gemv_packet_loader<LhsPacketHalf, RhsPacketHalf, ColMajor, LhsAlignment>::run(lhs, i + 0, j), b0, c0);
           }
-          pstoreu(res + i + ResPacketSizeHalf * 0,
-                  pmadd(c0, palpha_half, ploadu<ResPacketHalf>(res + i + ResPacketSizeHalf * 0)));
+          ResScalar* r = res + i;
+          pstoreu(r, pmadd(c0, palpha_half, overwrite_pass ? pzero(ResPacketHalf{}) : ploadu<ResPacketHalf>(r)));
           i += ResPacketSizeHalf;
         }
       }
@@ -461,15 +567,16 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, ConjugateLh
                 gemv_packet_loader<LhsPacketQuarter, RhsPacketQuarter, ColMajor, LhsAlignment>::run(lhs, i + 0, j), b0,
                 c0);
           }
-          pstoreu(res + i + ResPacketSizeQuarter * 0,
-                  pmadd(c0, palpha_quarter, ploadu<ResPacketQuarter>(res + i + ResPacketSizeQuarter * 0)));
+          ResScalar* r = res + i;
+          pstoreu(r,
+                  pmadd(c0, palpha_quarter, overwrite_pass ? pzero(ResPacketQuarter{}) : ploadu<ResPacketQuarter>(r)));
           i += ResPacketSizeQuarter;
         }
       }
       for (; i < rows; ++i) {
         ResScalar c0(0);
         for (Index j = j2; j < jend; j += 1) c0 += cj.pmul(lhs(i, j), rhs(j, 0));
-        res[i] += alpha * c0;
+        gemv_store_scalar<CanOverwrite>(overwrite_pass, res[i], alpha, c0);
       }
     }
   }
@@ -507,13 +614,24 @@ struct general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, Conj
   using RhsPacketQuarter = typename QuarterTraits::RhsPacket;
   using ResPacketQuarter = typename QuarterTraits::ResPacket;
 
-  EIGEN_DEVICE_FUNC static inline void run(Index rows, Index cols, const LhsMapper& lhs, const RhsMapper& rhs,
-                                           ResScalar* res, Index resIncr, ResScalar alpha);
+  static constexpr bool CanOverwrite = gebp_overwritable_scalar<ResScalar>::value;
+
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE static void run(Index rows, Index cols, const LhsMapper& lhs,
+                                                        const RhsMapper& rhs, ResScalar* res, Index resIncr,
+                                                        ResScalar alpha) {
+    run_impl(rows, cols, lhs, rhs, res, resIncr, alpha, false);
+  }
+
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE static void run_overwrite(Index rows, Index cols, const LhsMapper& lhs,
+                                                                  const RhsMapper& rhs, ResScalar* res, Index resIncr,
+                                                                  ResScalar alpha) {
+    run_impl(rows, cols, lhs, rhs, res, resIncr, alpha, true);
+  }
 
   // Specialized path for when cols < full packet size.
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE static void run_small_cols(Index rows, Index cols, const LhsMapper& lhs,
                                                                    const RhsMapper& rhs, ResScalar* res, Index resIncr,
-                                                                   ResScalar alpha);
+                                                                   ResScalar alpha, bool overwrite);
 
   // Templated helper that processes N rows in run_small_cols. N is a compile-time
   // constant; row-dimension unrolling is done inside flat helper loops.
@@ -522,17 +640,34 @@ struct general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, Conj
                                                                             const RhsMapper& rhs, ResScalar* res,
                                                                             Index resIncr, ResScalar alpha,
                                                                             Index halfColBlockEnd,
-                                                                            Index quarterColBlockEnd);
+                                                                            Index quarterColBlockEnd, bool overwrite);
+
+ private:
+  EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE EIGEN_GEMM_NO_CLONE static void run_impl(Index rows, Index cols,
+                                                                             const LhsMapper& lhs,
+                                                                             const RhsMapper& rhs, ResScalar* res,
+                                                                             Index resIncr, ResScalar alpha,
+                                                                             bool overwrite);
 };
 
 template <typename Index, typename LhsScalar, typename LhsMapper, bool ConjugateLhs, typename RhsScalar,
           typename RhsMapper, bool ConjugateRhs, int Version>
-EIGEN_DEVICE_FUNC inline void
+EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE EIGEN_GEMM_NO_CLONE void
 general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLhs, RhsScalar, RhsMapper, ConjugateRhs,
-                              Version>::run(Index rows, Index cols, const LhsMapper& alhs, const RhsMapper& rhs,
-                                            ResScalar* res, Index resIncr, ResScalar alpha) {
-  // BLAS contract: if alpha == 0, the result is unchanged (and lhs/rhs need not be read).
-  if (is_identically_zero(alpha)) return;
+                              Version>::run_impl(Index rows, Index cols, const LhsMapper& alhs, const RhsMapper& rhs,
+                                                 ResScalar* res, Index resIncr, ResScalar alpha, bool overwrite) {
+  if (rows <= 0) return;
+  // BLAS contract: if alpha == 0, the result is unchanged (or zeroed when overwriting) and lhs/rhs need not be read.
+  if (cols <= 0 || is_identically_zero(alpha)) {
+    if (overwrite) gemv_zero_result(res, rows, resIncr);
+    return;
+  }
+  EIGEN_IF_CONSTEXPR (!CanOverwrite) {
+    if (overwrite) {
+      gemv_zero_result(res, rows, resIncr);
+      overwrite = false;
+    }
+  }
 
   // When cols < full packet size, the main vectorized loops are empty.
   // Use the sub-packet helper only when half or quarter packets can do useful work;
@@ -554,7 +689,7 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
   EIGEN_IF_CONSTEXPR (HasSubPackets_) {
     if (cols >= MinUsefulCols_) {
       if (cols < SmallColsEnd_ && cols < LhsPacketSize_) {
-        run_small_cols(rows, cols, alhs, rhs, res, resIncr, alpha);
+        run_small_cols(rows, cols, alhs, rhs, res, resIncr, alpha, overwrite);
         return;
       }
     }
@@ -654,14 +789,7 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
       cc6 += cj.pmul(lhs(i + 6, j), b0);
       cc7 += cj.pmul(lhs(i + 7, j), b0);
     }
-    res[(i + 0) * resIncr] += alpha * cc0;
-    res[(i + 1) * resIncr] += alpha * cc1;
-    res[(i + 2) * resIncr] += alpha * cc2;
-    res[(i + 3) * resIncr] += alpha * cc3;
-    res[(i + 4) * resIncr] += alpha * cc4;
-    res[(i + 5) * resIncr] += alpha * cc5;
-    res[(i + 6) * resIncr] += alpha * cc6;
-    res[(i + 7) * resIncr] += alpha * cc7;
+    gemv_store_scalars<CanOverwrite>(overwrite, res, resIncr, i, alpha, cc0, cc1, cc2, cc3, cc4, cc5, cc6, cc7);
   }
   for (; i < n4; i += 4) {
     ResPacket c0 = pzero(ResPacket{}), c1 = pzero(ResPacket{}), c2 = pzero(ResPacket{}), c3 = pzero(ResPacket{});
@@ -694,10 +822,7 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
       cc2 += cj.pmul(lhs(i + 2, j), b0);
       cc3 += cj.pmul(lhs(i + 3, j), b0);
     }
-    res[(i + 0) * resIncr] += alpha * cc0;
-    res[(i + 1) * resIncr] += alpha * cc1;
-    res[(i + 2) * resIncr] += alpha * cc2;
-    res[(i + 3) * resIncr] += alpha * cc3;
+    gemv_store_scalars<CanOverwrite>(overwrite, res, resIncr, i, alpha, cc0, cc1, cc2, cc3);
   }
   for (; i < n2; i += 2) {
     ResPacket c0 = pzero(ResPacket{}), c1 = pzero(ResPacket{});
@@ -722,8 +847,7 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
       cc0 += cj.pmul(lhs(i + 0, j), b0);
       cc1 += cj.pmul(lhs(i + 1, j), b0);
     }
-    res[(i + 0) * resIncr] += alpha * cc0;
-    res[(i + 1) * resIncr] += alpha * cc1;
+    gemv_store_scalars<CanOverwrite>(overwrite, res, resIncr, i, alpha, cc0, cc1);
   }
   for (; i < rows; ++i) {
     ResPacket c0 = pzero(ResPacket{});
@@ -759,7 +883,7 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
     for (Index j = UseSegment ? cols : quarterColBlockEnd; j < cols; ++j) {
       cc0 += cj.pmul(lhs(i, j), rhs(j, 0));
     }
-    res[i * resIncr] += alpha * cc0;
+    gemv_store_scalar<CanOverwrite>(overwrite, res[i * resIncr], alpha, cc0);
   }
 }
 
@@ -768,7 +892,7 @@ template <int N>
 struct gemv_small_cols_unroller {
   template <typename LhsPacket, typename AccPacket, int Alignment, typename RhsType, typename ConjHelper,
             typename LhsMapper, typename Index, int... K>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void madd_impl(std::integer_sequence<int, K...>, AccPacket* acc,
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void madd_impl(std::integer_sequence<int, K...>, AccPacket* acc,
                                                               const LhsMapper& lhs, Index i, Index j, const RhsType& b0,
                                                               ConjHelper& pcj) {
     int unused[] = {
@@ -780,13 +904,13 @@ struct gemv_small_cols_unroller {
 
   template <typename LhsPacket, typename AccPacket, int Alignment, typename RhsType, typename ConjHelper,
             typename LhsMapper, typename Index>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void madd(AccPacket* acc, const LhsMapper& lhs, Index i, Index j,
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void madd(AccPacket* acc, const LhsMapper& lhs, Index i, Index j,
                                                          const RhsType& b0, ConjHelper& pcj) {
     madd_impl<LhsPacket, AccPacket, Alignment>(std::make_integer_sequence<int, N>{}, acc, lhs, i, j, b0, pcj);
   }
 
   template <typename ResScalar, typename RhsScalar, typename ConjHelper, typename LhsMapper, typename Index, int... K>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void scalar_madd_impl(std::integer_sequence<int, K...>, ResScalar* cc,
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void scalar_madd_impl(std::integer_sequence<int, K...>, ResScalar* cc,
                                                                      const LhsMapper& lhs, Index i, Index j,
                                                                      const RhsScalar& b0, ConjHelper& cj) {
     int unused[] = {0, ((cc[K] += cj.pmul(lhs(i + K, j), b0)), 0)...};
@@ -794,46 +918,50 @@ struct gemv_small_cols_unroller {
   }
 
   template <typename ResScalar, typename RhsScalar, typename ConjHelper, typename LhsMapper, typename Index>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void scalar_madd(ResScalar* cc, const LhsMapper& lhs, Index i, Index j,
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void scalar_madd(ResScalar* cc, const LhsMapper& lhs, Index i, Index j,
                                                                 const RhsScalar& b0, ConjHelper& cj) {
     scalar_madd_impl(std::make_integer_sequence<int, N>{}, cc, lhs, i, j, b0, cj);
   }
 
   template <typename Scalar, typename Packet, int... K>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void predux_accum_impl(std::integer_sequence<int, K...>, Scalar* cc,
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void predux_accum_impl(std::integer_sequence<int, K...>, Scalar* cc,
                                                                       const Packet* acc) {
     int unused[] = {0, ((cc[K] += predux(acc[K])), 0)...};
     EIGEN_UNUSED_VARIABLE(unused);
   }
 
   template <typename Scalar, typename Packet>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void predux_accum(Scalar* cc, const Packet* acc) {
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void predux_accum(Scalar* cc, const Packet* acc) {
     predux_accum_impl(std::make_integer_sequence<int, N>{}, cc, acc);
   }
 
   template <typename Packet, int... K>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void init_zero_impl(std::integer_sequence<int, K...>, Packet* acc) {
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void init_zero_impl(std::integer_sequence<int, K...>, Packet* acc) {
     int unused[] = {0, ((acc[K] = pzero(Packet{})), 0)...};
     EIGEN_UNUSED_VARIABLE(unused);
   }
 
   template <typename Packet>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void init_zero(Packet* acc) {
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void init_zero(Packet* acc) {
     init_zero_impl(std::make_integer_sequence<int, N>{}, acc);
   }
 
-  template <typename Scalar, typename Index, int... K>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void write_result_impl(std::integer_sequence<int, K...>, Scalar* res,
+  template <bool CanOverwrite, typename Scalar, typename Index, int... K>
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void write_result_impl(std::integer_sequence<int, K...>, Scalar* res,
                                                                       Index resIncr, Index i, Scalar alpha,
-                                                                      const Scalar* cc) {
-    int unused[] = {0, ((res[(i + K) * resIncr] += alpha * cc[K]), 0)...};
+                                                                      const Scalar* cc, bool overwrite) {
+    int unused[] = {0, (gemv_store_scalar<CanOverwrite>(overwrite, res[(i + K) * resIncr], alpha, cc[K]), 0)...};
     EIGEN_UNUSED_VARIABLE(unused);
   }
 
-  template <typename Scalar, typename Index>
-  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void write_result(Scalar* res, Index resIncr, Index i, Scalar alpha,
-                                                                 const Scalar* cc) {
-    write_result_impl(std::make_integer_sequence<int, N>{}, res, resIncr, i, alpha, cc);
+  template <bool CanOverwrite, typename Scalar, typename Index>
+  EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE void write_result(Scalar* res, Index resIncr, Index i, Scalar alpha,
+                                                                 const Scalar* cc, bool overwrite) {
+    if (overwrite) {
+      write_result_impl<CanOverwrite>(std::make_integer_sequence<int, N>{}, res, resIncr, i, alpha, cc, true);
+    } else {
+      write_result_impl<CanOverwrite>(std::make_integer_sequence<int, N>{}, res, resIncr, i, alpha, cc, false);
+    }
   }
 };
 
@@ -845,7 +973,7 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
                               Version>::process_rows_small_cols(Index i, Index cols, const LhsMapper& lhs,
                                                                 const RhsMapper& rhs, ResScalar* res, Index resIncr,
                                                                 ResScalar alpha, Index halfColBlockEnd,
-                                                                Index quarterColBlockEnd) {
+                                                                Index quarterColBlockEnd, bool overwrite) {
   conj_helper<LhsScalar, RhsScalar, ConjugateLhs, ConjugateRhs> cj;
   conj_helper<LhsPacketHalf, RhsPacketHalf, ConjugateLhs, ConjugateRhs> pcj_half;
   conj_helper<LhsPacketQuarter, RhsPacketQuarter, ConjugateLhs, ConjugateRhs> pcj_quarter;
@@ -885,7 +1013,7 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
     RhsScalar b0 = rhs(j, 0);
     Unroll::scalar_madd(cc, lhs, i, j, b0, cj);
   }
-  Unroll::write_result(res, resIncr, i, alpha, cc);
+  Unroll::template write_result<CanOverwrite>(res, resIncr, i, alpha, cc, overwrite);
 }
 
 template <typename Index, typename LhsScalar, typename LhsMapper, bool ConjugateLhs, typename RhsScalar,
@@ -894,7 +1022,7 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void
 general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLhs, RhsScalar, RhsMapper, ConjugateRhs,
                               Version>::run_small_cols(Index rows, Index cols, const LhsMapper& alhs,
                                                        const RhsMapper& rhs, ResScalar* res, Index resIncr,
-                                                       ResScalar alpha) {
+                                                       ResScalar alpha, bool overwrite) {
   LhsMapper lhs(alhs);
   eigen_internal_assert(rhs.stride() == 1);
 
@@ -917,18 +1045,18 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
 
   Index i = 0;
   for (; i < n8; i += 8) {
-    process_rows_small_cols<8>(i, cols, lhs, rhs, res, resIncr, alpha, halfColBlockEnd, quarterColBlockEnd);
+    process_rows_small_cols<8>(i, cols, lhs, rhs, res, resIncr, alpha, halfColBlockEnd, quarterColBlockEnd, overwrite);
   }
   // Process remaining groups of 4 rows in case n8 was 0.
   for (; i < n4; i += 4) {
-    process_rows_small_cols<4>(i, cols, lhs, rhs, res, resIncr, alpha, halfColBlockEnd, quarterColBlockEnd);
+    process_rows_small_cols<4>(i, cols, lhs, rhs, res, resIncr, alpha, halfColBlockEnd, quarterColBlockEnd, overwrite);
   }
   if (i < n2) {
-    process_rows_small_cols<2>(i, cols, lhs, rhs, res, resIncr, alpha, halfColBlockEnd, quarterColBlockEnd);
+    process_rows_small_cols<2>(i, cols, lhs, rhs, res, resIncr, alpha, halfColBlockEnd, quarterColBlockEnd, overwrite);
     i += 2;
   }
   if (i < rows) {
-    process_rows_small_cols<1>(i, cols, lhs, rhs, res, resIncr, alpha, halfColBlockEnd, quarterColBlockEnd);
+    process_rows_small_cols<1>(i, cols, lhs, rhs, res, resIncr, alpha, halfColBlockEnd, quarterColBlockEnd, overwrite);
   }
 }
 

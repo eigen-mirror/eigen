@@ -136,7 +136,7 @@ inline void manage_caching_sizes(Action action, std::ptrdiff_t* l1, std::ptrdiff
 
 // GCC clones a function for constant arguments (IPA-CP, IPA-SRA), which would compile a runtime overwrite flag's
 // body twice again; clang 18 and Apple clang 21 did not in our builds.
-#if EIGEN_COMP_GNUC_STRICT
+#if EIGEN_COMP_GNUC_STRICT && !defined(EIGEN_GPUCC) && !defined(__SYCL_DEVICE_ONLY__)
 #define EIGEN_GEMM_NO_CLONE __attribute__((noclone))
 #else
 #define EIGEN_GEMM_NO_CLONE

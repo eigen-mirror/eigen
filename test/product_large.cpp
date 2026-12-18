@@ -10,6 +10,7 @@
 
 #include "product.h"
 #include "guard_page_buffer.h"
+#include "NonCommutativeScalar.h"
 #include <Eigen/LU>
 
 // The GEMV kernels take the addressable-coefficient fast path only for the BLAS mappers with a unit inner stride whose
@@ -615,6 +616,938 @@ void bfloat16_products_above_stack_limit() {
   VERIFY_IS_CWISE_EQUAL(product.cast<float>(), FloatMatrix(C * B));
 }
 
+template <typename Real>
+bool gemv_real_bits_equal(const Real& a, const Real& b) {
+  using Bits = typename numext::get_integer_by_size<sizeof(Real)>::unsigned_type;
+  return numext::bit_cast<Bits>(a) == numext::bit_cast<Bits>(b);
+}
+
+template <typename Scalar>
+bool gemv_scalar_bits_equal(const Scalar& a, const Scalar& b) {
+  return gemv_real_bits_equal(numext::real(a), numext::real(b)) &&
+         gemv_real_bits_equal(numext::imag(a), numext::imag(b));
+}
+
+template <typename VecA, typename VecB>
+void gemv_verify_bitwise_equal(const VecA& a, const VecB& b) {
+  VERIFY_IS_EQUAL(a.size(), b.size());
+  for (Index i = 0; i < a.size(); ++i) VERIFY(gemv_scalar_bits_equal(a(i), b(i)));
+}
+
+template <typename Scalar>
+void gemv_signed_zero_parity() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  const Scalar nan_s(NumTraits<RealScalar>::quiet_NaN());
+  const Scalar neg_one(RealScalar(-1));
+  const Index rows_sz[] = {15, 135};
+  const Index cols_sz[] = {3, 19};
+  for (int ri = 0; ri < 2; ++ri) {
+    for (int ci = 0; ci < 2; ++ci) {
+      const Index rows = rows_sz[ri];
+      const Index cols = cols_sz[ci];
+      Matrix<Scalar, Dynamic, Dynamic, ColMajor> Acm = Matrix<Scalar, Dynamic, Dynamic, ColMajor>::Ones(rows, cols);
+      Matrix<Scalar, Dynamic, Dynamic, RowMajor> Arm = Acm;
+      Matrix<Scalar, Dynamic, 1> x = Matrix<Scalar, Dynamic, 1>::Zero(cols);
+      Matrix<Scalar, Dynamic, 1> deq(rows), dadd(rows);
+
+      const auto check_parity = [&](const auto& lhs, const auto& rhs) {
+        deq.setConstant(nan_s);
+        dadd.setZero();
+        deq.noalias() = neg_one * lhs * rhs;
+        dadd.noalias() += neg_one * lhs * rhs;
+        gemv_verify_bitwise_equal(deq, dadd);
+      };
+      check_parity(Acm, x);
+      check_parity(Arm, x);
+      check_parity(Acm + Acm, x);
+      check_parity(Arm + Arm, x);
+    }
+  }
+
+  // Single-column Matrix and 1xKx1 GemvProduct signed-zero parity.
+  Matrix<Scalar, Dynamic, Dynamic, ColMajor> A1cm = Matrix<Scalar, Dynamic, Dynamic, ColMajor>::Ones(17, 1);
+  Matrix<Scalar, Dynamic, Dynamic, RowMajor> A1rm = A1cm;
+  Matrix<Scalar, Dynamic, 1> x1 = Matrix<Scalar, Dynamic, 1>::Zero(1);
+  Matrix<Scalar, Dynamic, 1> d1eq = Matrix<Scalar, Dynamic, 1>::Constant(17, nan_s);
+  Matrix<Scalar, Dynamic, 1> d1add = Matrix<Scalar, Dynamic, 1>::Zero(17);
+  d1eq.noalias() = neg_one * A1cm * x1;
+  d1add.noalias() += neg_one * A1cm * x1;
+  gemv_verify_bitwise_equal(d1eq, d1add);
+  d1eq.setConstant(nan_s);
+  d1add.setZero();
+  d1eq.noalias() = neg_one * A1rm * x1;
+  d1add.noalias() += neg_one * A1rm * x1;
+  gemv_verify_bitwise_equal(d1eq, d1add);
+
+  Matrix<Scalar, Dynamic, 1> d1s = Matrix<Scalar, Dynamic, 1>::Constant(34, nan_s);
+  Matrix<Scalar, Dynamic, 1> d1s_add = Matrix<Scalar, Dynamic, 1>::Zero(34);
+  Map<Matrix<Scalar, Dynamic, 1>, 0, InnerStride<2>> d1s_eq(d1s.data(), 17);
+  Map<Matrix<Scalar, Dynamic, 1>, 0, InnerStride<2>> d1s_acc(d1s_add.data(), 17);
+  d1s_eq.noalias() = neg_one * A1cm * x1;
+  d1s_acc.noalias() += neg_one * A1cm * x1;
+  gemv_verify_bitwise_equal(d1s_eq, d1s_acc);
+
+  Matrix<Scalar, Dynamic, Dynamic> A1x9 = Matrix<Scalar, Dynamic, Dynamic>::Ones(1, 9);
+  Matrix<Scalar, Dynamic, 1> x9 = Matrix<Scalar, Dynamic, 1>::Zero(9);
+  Matrix<Scalar, 1, 1> s1_eq, s1_add;
+  s1_eq(0, 0) = nan_s;
+  s1_add(0, 0) = Scalar(RealScalar(0));
+  s1_eq.noalias() = neg_one * A1x9 * x9;
+  s1_add.noalias() += neg_one * A1x9 * x9;
+  gemv_verify_bitwise_equal(s1_eq.reshaped(), s1_add.reshaped());
+}
+
+template <typename Scalar, int StorageOrder>
+void gemv_overwrite_edge_cases_impl() {
+  using Mat = Matrix<Scalar, Dynamic, Dynamic, StorageOrder>;
+  using Vec = Matrix<Scalar, Dynamic, 1>;
+  using RowVec = Matrix<Scalar, 1, Dynamic>;
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  const Scalar nan(NumTraits<RealScalar>::quiet_NaN());
+
+  const Index row_sizes[] = {1, 3, 4, 7, 17, 65, 67, 167};
+  const Index col_sizes[] = {0, 1, 3, 7, 11, 19, 65, 133};
+  const Scalar alpha = (internal::random<int>(0, 1) ? Scalar(RealScalar(1.5)) : Scalar(RealScalar(-2.25))) +
+                       Scalar(RealScalar(0.25)) * internal::random<Scalar>();
+  const Scalar inf_val(NumTraits<RealScalar>::infinity());
+
+  for (Index ri = 0; ri < 8; ++ri) {
+    for (Index ci = 0; ci < 8; ++ci) {
+      const Index rows = row_sizes[ri];
+      const Index cols = col_sizes[ci];
+      Mat A = Mat::Random(rows, cols);
+      Vec x = Vec::Random(cols);
+      Mat A_poison(rows, cols);
+      Vec x_poison(cols);
+      for (Index i = 0; i < rows; ++i)
+        for (Index j = 0; j < cols; ++j) A_poison(i, j) = ((i + j) % 2 == 0) ? nan : inf_val;
+      for (Index j = 0; j < cols; ++j) x_poison(j) = (j % 2 == 0) ? inf_val : nan;
+
+      Vec expected = Vec::Zero(rows);
+      for (Index i = 0; i < rows; ++i)
+        for (Index j = 0; j < cols; ++j) expected(i) += A(i, j) * x(j);
+
+      // Overwrite from NaN without alpha and with non-trivial alpha.
+      Vec dst = Vec::Constant(rows, nan);
+      dst.noalias() = A * x;
+      VERIFY(dst.allFinite());
+      if (cols == 0)
+        VERIFY_IS_EQUAL(dst, expected);
+      else
+        VERIFY_IS_APPROX(dst, expected);
+
+      dst.setConstant(nan);
+      dst.noalias() = alpha * A * x;
+      VERIFY(dst.allFinite());
+      if (cols == 0)
+        VERIFY_IS_EQUAL(dst, Vec::Zero(rows));
+      else
+        VERIFY_IS_APPROX(dst, alpha * expected);
+
+      // Overwrite with alpha == 0 from NaN and poisoned NaN/Inf operands.
+      dst.setConstant(nan);
+      dst.noalias() = Scalar(0) * A_poison * x_poison;
+      VERIFY(dst.allFinite());
+      VERIFY_IS_EQUAL(dst, Vec::Zero(rows));
+
+      // Accumulate (+=) after overwrite.
+      dst.noalias() = A * x;
+      dst.noalias() += Scalar(2) * A * x;
+      if (cols == 0)
+        VERIFY_IS_EQUAL(dst, expected);
+      else
+        VERIFY_IS_APPROX(dst, Scalar(3) * expected);
+
+      // OnTheLeft (row * A) overwrite from NaN and accumulate.
+      RowVec rv = RowVec::Random(rows);
+      RowVec rv_poison(rows);
+      for (Index i = 0; i < rows; ++i) rv_poison(i) = (i % 2 == 0) ? nan : inf_val;
+      RowVec rv_expected = RowVec::Zero(cols);
+      for (Index i = 0; i < rows; ++i)
+        for (Index j = 0; j < cols; ++j) rv_expected(j) += rv(i) * A(i, j);
+      RowVec rv_dst = RowVec::Constant(cols, nan);
+      rv_dst.noalias() = rv * A;
+      VERIFY(rv_dst.allFinite());
+      if (cols > 0) VERIFY_IS_APPROX(rv_dst, rv_expected);
+      rv_dst.setConstant(nan);
+      rv_dst.noalias() = Scalar(0) * rv_poison * A_poison;
+      VERIFY(rv_dst.allFinite());
+      VERIFY_IS_EQUAL(rv_dst, RowVec::Zero(cols));
+      rv_dst.noalias() = rv * A;
+      rv_dst.noalias() += alpha * rv * A;
+      if (cols > 0) VERIFY_IS_APPROX(rv_dst, (Scalar(1) + alpha) * rv_expected);
+    }
+  }
+
+  // Non-unit-stride dest and non-unit-stride rhs (overwrite from NaN, +=, and finite gap sentinel).
+  {
+    const Index rows = 37, cols = 29;
+    Mat A = Mat::Random(rows, cols);
+    Vec x_raw = Vec::Random(cols * 2);
+    Map<const Vec, 0, InnerStride<2>> x_strided(x_raw.data(), cols);
+    Mat A_poison = Mat::Constant(rows, cols, nan);
+    Vec x_poison_raw = Vec::Constant(cols * 2, inf_val);
+    Map<const Vec, 0, InnerStride<2>> x_poison_strided(x_poison_raw.data(), cols);
+
+    Vec expected = Vec::Zero(rows);
+    for (Index i = 0; i < rows; ++i)
+      for (Index j = 0; j < cols; ++j) expected(i) += A(i, j) * x_strided(j);
+
+    const Scalar sentinel(RealScalar(42.5));
+    Vec dst_raw = Vec::Constant(rows * 2, sentinel);
+    Map<Vec, 0, InnerStride<2>> dst_strided(dst_raw.data(), rows);
+    dst_strided.setConstant(nan);
+    dst_strided.noalias() = A * x_strided;
+    VERIFY(dst_strided.allFinite());
+    VERIFY_IS_APPROX(dst_strided, expected);
+    dst_strided.noalias() += alpha * A * x_strided;
+    VERIFY_IS_APPROX(dst_strided, (Scalar(1) + alpha) * expected);
+
+    // Zero alpha overwrite on strided dest with poisoned operands.
+    dst_strided.setConstant(nan);
+    dst_strided.noalias() = Scalar(0) * A_poison * x_poison_strided;
+    VERIFY(dst_strided.allFinite());
+    VERIFY_IS_EQUAL(dst_strided, Vec::Zero(rows));
+    for (Index i = 0; i < rows; ++i) VERIFY_IS_EQUAL(dst_raw(2 * i + 1), sentinel);
+  }
+
+  // 1 x K x 1 via GemvProduct and GeneralMatrixMatrix::evalWithoutGemm (plus 1 x N / M x 1 evalWithoutGemm).
+  {
+    const Index ks[] = {0, 1, 7, 33, 65};
+    for (Index ki = 0; ki < 5; ++ki) {
+      const Index k = ks[ki];
+      Mat m_row = Mat::Random(1, k);
+      Mat m_col = Mat::Random(k, 1);
+      RowVec rv = m_row;
+      Vec v = m_col;
+      Scalar expected(0);
+      for (Index j = 0; j < k; ++j) expected += m_row(0, j) * m_col(j, 0);
+
+      // Mat(1, k) * Vec(k) -> GemvProduct
+      Matrix<Scalar, 1, 1> res;
+      res(0, 0) = nan;
+      res.noalias() = m_row * v;
+      VERIFY(res.allFinite());
+      VERIFY_IS_APPROX(res(0, 0), expected);
+
+      // RowVec(k) * Mat(k, 1) -> GemvProduct
+      res(0, 0) = nan;
+      res.noalias() = rv * m_col;
+      VERIFY(res.allFinite());
+      VERIFY_IS_APPROX(res(0, 0), expected);
+
+      // Mat(1, k) * Mat(k, 1) -> GemmProduct -> evalWithoutGemm
+      Mat res_mat(1, 1);
+      res_mat(0, 0) = nan;
+      res_mat.noalias() = m_row * m_col;
+      VERIFY(res_mat.allFinite());
+      VERIFY_IS_APPROX(res_mat(0, 0), expected);
+
+      Mat m_row_poison = Mat::Constant(1, k, nan);
+      Mat m_col_poison = Mat::Constant(k, 1, inf_val);
+      res_mat(0, 0) = nan;
+      res_mat.noalias() = Scalar(0) * m_row_poison * m_col_poison;
+      VERIFY(res_mat.allFinite());
+      VERIFY_IS_EQUAL(res_mat(0, 0), Scalar(0));
+
+      res(0, 0) = alpha;
+      res.noalias() += m_row * v;
+      VERIFY(numext::abs(res(0, 0) - (alpha + expected)) <=
+             test_precision<Scalar>() * (numext::abs(alpha) + m_row.norm() * v.norm() + RealScalar(1)));
+      res_mat(0, 0) = alpha;
+      res_mat.noalias() += m_row * m_col;
+      VERIFY(numext::abs(res_mat(0, 0) - (alpha + expected)) <=
+             test_precision<Scalar>() * (numext::abs(alpha) + m_row.norm() * m_col.norm() + RealScalar(1)));
+    }
+    // GeneralMatrixMatrix::evalWithoutGemm for Mat(m, k) * Mat(k, 1) and Mat(1, k) * Mat(k, n).
+    Mat A_mxk = Mat::Random(17, 19);
+    Mat B_kx1 = Mat::Random(19, 1);
+    Mat C_mx1 = Mat::Constant(17, 1, nan);
+    C_mx1.noalias() = A_mxk * B_kx1;
+    VERIFY(C_mx1.allFinite());
+    VERIFY_IS_APPROX(C_mx1, A_mxk.lazyProduct(B_kx1.col(0)));
+    C_mx1.noalias() += A_mxk * B_kx1;
+    VERIFY_IS_APPROX(C_mx1, Scalar(2) * A_mxk.lazyProduct(B_kx1.col(0)));
+
+    Mat A_1xk = Mat::Random(1, 19);
+    Mat B_kxn = Mat::Random(19, 17);
+    Mat C_1xn = Mat::Constant(1, 17, nan);
+    C_1xn.noalias() = A_1xk * B_kxn;
+    VERIFY(C_1xn.allFinite());
+    VERIFY_IS_APPROX(C_1xn, A_1xk.row(0).lazyProduct(B_kxn));
+    C_1xn.noalias() += A_1xk * B_kxn;
+    VERIFY_IS_APPROX(C_1xn, Scalar(2) * A_1xk.row(0).lazyProduct(B_kxn));
+  }
+}
+
+struct MockGemvAccumOnly {
+  static void run(Index rows, Index, const int*, const int*, double* res, Index resIncr, double alpha) {
+    for (Index i = 0; i < rows; ++i) res[i * resIncr] += alpha * 3.0;
+  }
+};
+
+struct MockGemvOptOut {
+  static constexpr bool CanOverwrite = false;
+  static void run(Index rows, Index, const int*, const int*, double* res, Index resIncr, double alpha) {
+    for (Index i = 0; i < rows; ++i) res[i * resIncr] += alpha * 5.0;
+  }
+  static void run_overwrite(Index, Index, const int*, const int*, double*, Index, double) {
+    VERIFY(false && "run_overwrite must not be called when CanOverwrite is false");
+  }
+};
+
+template <typename Scalar, int Order>
+void verify_gemv_indexed_view() {
+  const Scalar nan_s = NumTraits<Scalar>::quiet_NaN();
+  const Index cols_list[] = {1, 7};
+  VectorXi idx(5);
+  idx << 0, 2, 4, 6, 8;
+  for (int ci = 0; ci < 2; ++ci) {
+    const Index cols = cols_list[ci];
+    Matrix<Scalar, Dynamic, Dynamic, Order> A = Matrix<Scalar, Dynamic, Dynamic, Order>::Random(5, cols);
+    Matrix<Scalar, Dynamic, 1> x = Matrix<Scalar, Dynamic, 1>::Random(cols);
+    Matrix<Scalar, Dynamic, 1> expected = A.lazyProduct(x);
+    Matrix<Scalar, Dynamic, 1> storage = Matrix<Scalar, Dynamic, 1>::Constant(10, Scalar(42.5));
+    storage(idx).setConstant(nan_s);
+    storage(idx).noalias() = A * x;
+    VERIFY(storage(idx).allFinite());
+    VERIFY_IS_APPROX(storage(idx), expected);
+    storage(idx).noalias() += A * x;
+    VERIFY_IS_APPROX(storage(idx), Scalar(2) * expected);
+    for (Index k = 0; k < 5; ++k) VERIFY_IS_EQUAL(storage(2 * k + 1), Scalar(42.5));
+  }
+}
+
+template <typename S>
+void gemv_16bit_overwrite_edge_cases() {
+  const S nan_s = NumTraits<S>::quiet_NaN();
+  const S inf_s = NumTraits<S>::infinity();
+  const auto check_pz = [](const S& v) { VERIFY(v == S(0.0f) && !(numext::signbit)(v)); };
+
+  gemv_signed_zero_parity<S>();
+
+  // 1xKx1 zero-factor short-circuit must match multi-row zero on poisoned operands (0 * poison -> 0, not NaN).
+  Matrix<S, Dynamic, Dynamic> A_1x5_poison = Matrix<S, Dynamic, Dynamic>::Constant(1, 5, nan_s);
+  Matrix<S, Dynamic, 1> x_5_poison = Matrix<S, Dynamic, 1>::Constant(5, inf_s);
+  Matrix<S, 1, 1> s1_p;
+  s1_p(0, 0) = nan_s;
+  s1_p.noalias() = S(0.0f) * A_1x5_poison * x_5_poison;
+  check_pz(s1_p(0, 0));
+  s1_p(0, 0) = nan_s;
+  internal::generic_product_impl<Matrix<S, Dynamic, Dynamic>, Matrix<S, Dynamic, 1>, DenseShape, DenseShape,
+                                 GemvProduct>::scaleAndEvalTo(s1_p, A_1x5_poison, x_5_poison, S(0.0f));
+  check_pz(s1_p(0, 0));
+
+  // Multi-column ColMajor and RowMajor overwrite from NaN and +=.
+  Matrix<S, Dynamic, Dynamic, ColMajor> A_cm_mc = Matrix<S, Dynamic, Dynamic, ColMajor>::Random(15, 13);
+  Matrix<S, Dynamic, Dynamic, RowMajor> A_rm_mc = A_cm_mc;
+  Matrix<S, Dynamic, 1> x_mc = Matrix<S, Dynamic, 1>::Random(13);
+  Matrix<S, Dynamic, 1> exp_mc = A_cm_mc.lazyProduct(x_mc);
+  Matrix<S, Dynamic, 1> dst_mc = Matrix<S, Dynamic, 1>::Constant(15, nan_s);
+  dst_mc.noalias() = A_cm_mc * x_mc;
+  VERIFY(dst_mc.allFinite());
+  VERIFY_IS_APPROX(dst_mc, exp_mc);
+  dst_mc.noalias() += A_cm_mc * x_mc;
+  VERIFY_IS_APPROX(dst_mc, S(2.0f) * exp_mc);
+  dst_mc.setConstant(nan_s);
+  dst_mc.noalias() = A_rm_mc * x_mc;
+  VERIFY(dst_mc.allFinite());
+  VERIFY_IS_APPROX(dst_mc, exp_mc);
+  dst_mc.noalias() += A_rm_mc * x_mc;
+  VERIFY_IS_APPROX(dst_mc, S(2.0f) * exp_mc);
+}
+
+template <int>
+void gemv_can_overwrite_and_indexed_checks() {
+  // Compile-time CanOverwrite checks for built-in vs unsupported kernels.
+  {
+#if defined(EIGEN_VECTORIZE_GENERIC) || !defined(EIGEN_VECTORIZE_VSX) || defined(EIGEN_USE_BLAS) || \
+    defined(EIGEN_VECTORIZE_SME)
+    using LhsMapF = internal::const_blas_data_mapper<float, Index, ColMajor>;
+    using RhsMapF = internal::const_blas_data_mapper<float, Index, RowMajor>;
+#endif
+#if defined(EIGEN_VECTORIZE_GENERIC) || !defined(EIGEN_VECTORIZE_VSX)
+    using LhsMapD = internal::const_blas_data_mapper<double, Index, ColMajor>;
+    using RhsMapD = internal::const_blas_data_mapper<double, Index, RowMajor>;
+    using CF = std::complex<float>;
+    using LhsMapCF = internal::const_blas_data_mapper<CF, Index, ColMajor>;
+    using RhsMapCF = internal::const_blas_data_mapper<CF, Index, RowMajor>;
+    STATIC_CHECK((internal::gemv_can_overwrite<internal::general_matrix_vector_product<
+                      Index, float, LhsMapF, ColMajor, false, float, RhsMapF, false, BuiltIn>>::value));
+    STATIC_CHECK((internal::gemv_can_overwrite<internal::general_matrix_vector_product<
+                      Index, double, LhsMapD, ColMajor, false, double, RhsMapD, false, BuiltIn>>::value));
+    STATIC_CHECK((internal::gemv_can_overwrite<internal::general_matrix_vector_product<
+                      Index, CF, LhsMapCF, ColMajor, false, CF, RhsMapCF, false, BuiltIn>>::value));
+#endif
+#if defined(EIGEN_USE_BLAS) || (!defined(EIGEN_VECTORIZE_GENERIC) && defined(EIGEN_VECTORIZE_SME))
+    STATIC_CHECK((!internal::gemv_can_overwrite<internal::general_matrix_vector_product<
+                      Index, float, LhsMapF, ColMajor, false, float, RhsMapF, false>>::value));
+#endif
+    using LhsMapH = internal::const_blas_data_mapper<Eigen::half, Index, ColMajor>;
+    using RhsMapH = internal::const_blas_data_mapper<Eigen::half, Index, RowMajor>;
+    STATIC_CHECK((!internal::gemv_can_overwrite<internal::general_matrix_vector_product<
+                      Index, Eigen::half, LhsMapH, ColMajor, false, Eigen::half, RhsMapH, false>>::value));
+    using LhsMapBF = internal::const_blas_data_mapper<Eigen::bfloat16, Index, ColMajor>;
+    using RhsMapBF = internal::const_blas_data_mapper<Eigen::bfloat16, Index, RowMajor>;
+    STATIC_CHECK((!internal::gemv_can_overwrite<internal::general_matrix_vector_product<
+                      Index, Eigen::bfloat16, LhsMapBF, ColMajor, false, Eigen::bfloat16, RhsMapBF, false>>::value));
+    STATIC_CHECK((!internal::gemv_can_overwrite<MockGemvAccumOnly>::value));
+    STATIC_CHECK((!internal::gemv_can_overwrite<MockGemvOptOut>::value));
+  }
+}
+
+struct EtGemvProduct {
+  double v;
+};
+struct EtGemvScalar {
+  double v = 0;
+  EtGemvScalar() = default;
+  EtGemvScalar(double x) : v(x) {}
+  EtGemvScalar& operator=(const EtGemvProduct& p) {
+    v = p.v;
+    return *this;
+  }
+  EtGemvScalar& operator+=(const EtGemvProduct& p) {
+    v += p.v;
+    return *this;
+  }
+  EtGemvScalar& operator+=(const EtGemvScalar& o) {
+    v += o.v;
+    return *this;
+  }
+  EtGemvScalar operator+(const EtGemvScalar& o) const { return EtGemvScalar(v + o.v); }
+  bool operator==(const EtGemvScalar& o) const { return v == o.v; }
+};
+inline EtGemvScalar operator*(const EtGemvScalar& a, const EtGemvScalar& b) { return EtGemvScalar(a.v * b.v); }
+namespace Eigen {
+namespace internal {
+template <>
+EIGEN_DEVICE_FUNC inline EtGemvScalar pmul(const EtGemvScalar& a, const EtGemvScalar& b) {
+  return EtGemvScalar(a.v * b.v);
+}
+template <>
+struct mul_impl<EtGemvScalar, EtGemvScalar> {
+  EIGEN_DEVICE_FUNC static inline EtGemvProduct run(const EtGemvScalar& a, const EtGemvScalar& b) {
+    return EtGemvProduct{a.v * b.v};
+  }
+};
+}  // namespace internal
+}  // namespace Eigen
+
+struct NoEqScalar {
+  double v = 0;
+  NoEqScalar() = default;
+  NoEqScalar(double x) : v(x) {}
+  NoEqScalar& operator+=(const NoEqScalar& o) {
+    v += o.v;
+    return *this;
+  }
+  NoEqScalar operator+(const NoEqScalar& o) const { return NoEqScalar(v + o.v); }
+  NoEqScalar operator*(const NoEqScalar& o) const { return NoEqScalar(v * o.v); }
+};
+namespace Eigen {
+template <>
+struct NumTraits<NoEqScalar> : NumTraits<double> {
+  using Real = NoEqScalar;
+  using NonInteger = NoEqScalar;
+  using Nested = NoEqScalar;
+  enum { RequireInitialization = 0 };
+};
+}  // namespace Eigen
+
+template <int>
+void gemv_complex_overwrite_edge_cases() {
+  // Mixed real-complex GEMV (ColMajor and RowMajor: overwrite from NaN, alpha=0, cols=0, and +=).
+  {
+    const float nan_f = NumTraits<float>::quiet_NaN();
+    const std::complex<float> nan_cf(nan_f, nan_f);
+    const Index rows = 35;
+    const Index mixed_cols[] = {0, 27};
+    for (int ci = 0; ci < 2; ++ci) {
+      const Index cols = mixed_cols[ci];
+      MatrixXcf Ac = MatrixXcf::Random(rows, cols);
+      VectorXf xr = VectorXf::Random(cols);
+      VectorXcf expected_cr = Ac.lazyProduct(xr.cast<std::complex<float>>());
+
+      Matrix<std::complex<float>, Dynamic, Dynamic, RowMajor> Ac_row = Ac;
+      MatrixXf Ar = MatrixXf::Random(rows, cols);
+      Matrix<float, Dynamic, Dynamic, RowMajor> Ar_row = Ar;
+      VectorXcf xc = VectorXcf::Random(cols);
+      VectorXcf expected_rc = Ar.cast<std::complex<float>>().lazyProduct(xc);
+
+      std::complex<float> calpha(1.5f, -0.75f);
+      const auto verify_order = [&](const auto& Am_c, const auto& Am_r) {
+        VectorXcf dst_c = VectorXcf::Constant(rows, nan_cf);
+        dst_c.noalias() = Am_c * xr;
+        VERIFY(dst_c.allFinite());
+        if (cols == 0)
+          VERIFY_IS_EQUAL(dst_c, VectorXcf::Zero(rows));
+        else
+          VERIFY_IS_APPROX(dst_c, expected_cr);
+
+        dst_c.setConstant(nan_cf);
+        dst_c.noalias() = 2.0f * Am_c * xr;
+        VERIFY(dst_c.allFinite());
+        if (cols > 0) VERIFY_IS_APPROX(dst_c, 2.0f * expected_cr);
+
+        dst_c.setConstant(nan_cf);
+        dst_c.noalias() = calpha * Am_c * xr;
+        VERIFY(dst_c.allFinite());
+        if (cols > 0) VERIFY_IS_APPROX(dst_c, calpha * expected_cr);
+
+        dst_c.noalias() += 2.0f * Am_c * xr;
+        if (cols > 0) VERIFY_IS_APPROX(dst_c, (calpha + std::complex<float>(2.0f)) * expected_cr);
+
+        dst_c.setConstant(nan_cf);
+        dst_c.noalias() = Am_r * xc;
+        VERIFY(dst_c.allFinite());
+        if (cols == 0)
+          VERIFY_IS_EQUAL(dst_c, VectorXcf::Zero(rows));
+        else
+          VERIFY_IS_APPROX(dst_c, expected_rc);
+
+        dst_c.setConstant(nan_cf);
+        dst_c.noalias() = calpha * Am_r * xc;
+        VERIFY(dst_c.allFinite());
+        if (cols > 0) VERIFY_IS_APPROX(dst_c, calpha * expected_rc);
+
+        dst_c.setConstant(nan_cf);
+        dst_c.noalias() = std::complex<float>(0) * Am_r * xc;
+        VERIFY(dst_c.allFinite());
+        VERIFY_IS_EQUAL(dst_c, VectorXcf::Zero(rows));
+      };
+      verify_order(Ac, Ar);
+      verify_order(Ac_row, Ar_row);
+    }
+  }
+
+  // RealView of strided complex vector (OnTheRight and OnTheLeft) and RowMajor matrix column.
+  {
+    const float nan_f = NumTraits<float>::quiet_NaN();
+    const Index c_len = 9;
+    const Index r_len = 2 * c_len;
+    const Index cols = 13;
+    MatrixXf A_col = MatrixXf::Random(r_len, cols);
+    Matrix<float, Dynamic, Dynamic, RowMajor> A_row = A_col;
+    VectorXf x = VectorXf::Random(cols);
+    VectorXf expected = A_col.lazyProduct(x);
+
+    VectorXcf storage(c_len * 2);
+    const std::complex<float> sentinel_cf(42.5f, -13.25f);
+    storage.setConstant(sentinel_cf);
+    Map<VectorXcf, 0, InnerStride<Dynamic>> strided_map(storage.data(), c_len, InnerStride<Dynamic>(2));
+    strided_map.realView().setConstant(nan_f);
+    strided_map.realView().noalias() = A_col * x;
+    VERIFY(strided_map.realView().allFinite());
+    VERIFY_IS_APPROX(strided_map.realView().matrix(), expected);
+    strided_map.realView().noalias() += A_col * x;
+    VERIFY_IS_APPROX(strided_map.realView().matrix(), 2.0f * expected);
+    for (Index i = 0; i < c_len; ++i) VERIFY_IS_EQUAL(storage(2 * i + 1), sentinel_cf);
+
+    strided_map.realView().setConstant(nan_f);
+    strided_map.realView().noalias() = A_row * x;
+    VERIFY(strided_map.realView().allFinite());
+    VERIFY_IS_APPROX(strided_map.realView().matrix(), expected);
+
+    // OnTheLeft strided RealView destination.
+    strided_map.realView().setConstant(nan_f);
+    strided_map.realView().transpose().noalias() = x.transpose() * A_col.transpose();
+    VERIFY(strided_map.realView().allFinite());
+    VERIFY_IS_APPROX(strided_map.realView().matrix(), expected);
+    strided_map.realView().transpose().noalias() += x.transpose() * A_row.transpose();
+    VERIFY_IS_APPROX(strided_map.realView().matrix(), 2.0f * expected);
+    for (Index i = 0; i < c_len; ++i) VERIFY_IS_EQUAL(storage(2 * i + 1), sentinel_cf);
+
+    Matrix<std::complex<float>, Dynamic, Dynamic, RowMajor> mat_rm =
+        Matrix<std::complex<float>, Dynamic, Dynamic, RowMajor>::Constant(c_len, 3, sentinel_cf);
+    mat_rm.col(1).realView().setConstant(nan_f);
+    mat_rm.col(1).realView().noalias() = A_col * x;
+    VERIFY(mat_rm.col(1).realView().allFinite());
+    VERIFY_IS_APPROX(mat_rm.col(1).realView().matrix(), expected);
+    mat_rm.col(1).realView().noalias() += A_col * x;
+    VERIFY_IS_APPROX(mat_rm.col(1).realView().matrix(), 2.0f * expected);
+    VERIFY_IS_EQUAL(mat_rm.col(0), VectorXcf::Constant(c_len, sentinel_cf));
+    VERIFY_IS_EQUAL(mat_rm.col(2), VectorXcf::Constant(c_len, sentinel_cf));
+  }
+
+  // Complex Inf parity: (1, 0) * (inf, inf) must match += (and stay (inf, inf) on RowMajor & 1xKx1).
+  {
+    const float inf_f = NumTraits<float>::infinity();
+    const std::complex<float> c_inf(inf_f, inf_f);
+    const std::complex<float> c_inf_real(inf_f, 0.0f);
+    const std::complex<float> c_one_one(1.0f, 1.0f);
+    const std::complex<float> c_one(1.0f, 0.0f);
+    const Index rows = 17, cols = 11;
+
+    // A_rm = (inf, 0), xc = (1, 1): inner product is (inf, inf) without 0*inf.
+    Matrix<std::complex<float>, Dynamic, Dynamic, RowMajor> A_rm =
+        Matrix<std::complex<float>, Dynamic, Dynamic, RowMajor>::Constant(rows, cols, c_inf_real);
+    Matrix<std::complex<float>, Dynamic, Dynamic, RowMajor> A_rm_cinf =
+        Matrix<std::complex<float>, Dynamic, Dynamic, RowMajor>::Constant(rows, cols, c_inf);
+    MatrixXcf A_cm = A_rm;
+    VectorXcf xc = VectorXcf::Constant(cols, c_one_one);
+    VectorXcf xc_inf = VectorXcf::Constant(cols, c_inf);
+    VectorXf xr = VectorXf::Constant(cols, 1.0f);
+    Matrix<float, Dynamic, Dynamic, RowMajor> Ar_rm =
+        Matrix<float, Dynamic, Dynamic, RowMajor>::Constant(rows, cols, 1.0f);
+
+    const auto verify_inf = [&](const VectorXcf& v) {
+      for (Index i = 0; i < v.size(); ++i) VERIFY_IS_EQUAL(v(i), c_inf);
+    };
+    const auto verify_parity = [](const VectorXcf& a, const VectorXcf& b) {
+      VERIFY_IS_EQUAL(a.size(), b.size());
+      for (Index i = 0; i < a.size(); ++i) {
+        VERIFY_IS_EQUAL((numext::isnan)(a(i).real()), (numext::isnan)(b(i).real()));
+        VERIFY_IS_EQUAL((numext::isnan)(a(i).imag()), (numext::isnan)(b(i).imag()));
+        if (!(numext::isnan)(a(i).real())) VERIFY_IS_EQUAL(a(i).real(), b(i).real());
+        if (!(numext::isnan)(a(i).imag())) VERIFY_IS_EQUAL(a(i).imag(), b(i).imag());
+      }
+    };
+
+    VectorXcf dst(rows);
+    dst.setZero();
+    dst.noalias() = c_one * A_rm * xc;
+    verify_inf(dst);
+    dst.setZero();
+    dst.noalias() += c_one * A_rm * xc;
+    verify_inf(dst);
+
+    dst.setZero();
+    dst.noalias() = c_one * A_rm_cinf * xr;
+    verify_inf(dst);
+    dst.setZero();
+    dst.noalias() += c_one * A_rm_cinf * xr;
+    verify_inf(dst);
+
+    dst.setZero();
+    dst.noalias() = c_one * Ar_rm * xc_inf;
+    verify_inf(dst);
+    dst.setZero();
+    dst.noalias() += c_one * Ar_rm * xc_inf;
+    verify_inf(dst);
+
+    // ColMajor overwrite matches += parity; real scalar 1.0f scales components without 0*inf NaN.
+    VectorXcf dst_eq = VectorXcf::Zero(rows);
+    VectorXcf dst_add = VectorXcf::Zero(rows);
+    dst_eq.noalias() = c_one * A_cm * xc;
+    dst_add.noalias() += c_one * A_cm * xc;
+    verify_parity(dst_eq, dst_add);
+    dst.setZero();
+    dst.noalias() = 1.0f * A_cm * xc;
+    verify_inf(dst);
+    dst.setZero();
+    dst.noalias() += 1.0f * A_cm * xc;
+    verify_inf(dst);
+
+    MatrixXcf r_1xk = MatrixXcf::Constant(1, cols, c_inf_real);
+    VectorXcf v_kx1 = VectorXcf::Constant(cols, c_one_one);
+    MatrixXcf m_kx1 = v_kx1;
+    Matrix<std::complex<float>, 1, 1> d1, d1_add;
+    // When scalar alpha=(1,0) reaches GemvProduct (via evalWithoutGemm or scaleAndEvalTo),
+    // internal::mul preserves (inf, inf) for both = and +=.
+    d1(0, 0) = std::complex<float>(0);
+    d1.noalias() = c_one * (r_1xk * m_kx1);
+    VERIFY_IS_EQUAL(d1(0, 0), c_inf);
+    d1(0, 0) = std::complex<float>(0);
+    d1.noalias() += c_one * (r_1xk * m_kx1);
+    VERIFY_IS_EQUAL(d1(0, 0), c_inf);
+    using Gemv1x1 = internal::generic_product_impl<MatrixXcf, VectorXcf, DenseShape, DenseShape, GemvProduct>;
+    d1(0, 0) = std::complex<float>(0);
+    Gemv1x1::scaleAndEvalTo(d1, r_1xk, v_kx1, c_one);
+    VERIFY_IS_EQUAL(d1(0, 0), c_inf);
+    d1(0, 0) = std::complex<float>(0);
+    Gemv1x1::scaleAndAddTo(d1, r_1xk, v_kx1, c_one);
+    VERIFY_IS_EQUAL(d1(0, 0), c_inf);
+    // When c_one folds into r_1xk, overwrite and += stay identical.
+    d1(0, 0) = std::complex<float>(0);
+    d1_add(0, 0) = std::complex<float>(0);
+    d1.noalias() = c_one * r_1xk * v_kx1;
+    d1_add.noalias() += c_one * r_1xk * v_kx1;
+    verify_parity(VectorXcf::Constant(1, d1(0, 0)), VectorXcf::Constant(1, d1_add(0, 0)));
+  }
+
+  // ComplexByReal signed-zero with complex alpha (copy_back overwrite path).
+  {
+    const float nan_f = NumTraits<float>::quiet_NaN();
+    const std::complex<float> nan_cf(nan_f, nan_f);
+    MatrixXcf Ac_real_rhs = MatrixXcf::Ones(11, 7);
+    VectorXf xr_zero = VectorXf::Zero(7);
+    VectorXcf dc = VectorXcf::Constant(11, nan_cf);
+    dc.noalias() = std::complex<float>(-1.0f, -1.0f) * Ac_real_rhs * xr_zero;
+    for (Index i = 0; i < 11; ++i) {
+      VERIFY(dc(i).real() == 0.0f && !(numext::signbit)(dc(i).real()));
+      VERIFY(dc(i).imag() == 0.0f && !(numext::signbit)(dc(i).imag()));
+    }
+  }
+}
+
+template <int>
+void gemv_int_bool_overwrite_edge_cases() {
+  // int & uint16_t (including narrow unsigned wrapping under UBSan and direct scaleAndEvalTo/-= with alpha != 1).
+  {
+    MatrixXi Ai = random_for_arithmetic<MatrixXi>(17, 13);
+    VectorXi xi = random_for_arithmetic<VectorXi>(13);
+    VectorXi ei = VectorXi::Zero(17);
+    for (Index i = 0; i < 17; ++i)
+      for (Index j = 0; j < 13; ++j) ei(i) += Ai(i, j) * xi(j);
+    const auto check_int = [&](const auto& Am) {
+      VectorXi di = VectorXi::Constant(17, 999);
+      di.noalias() = Am * xi;
+      VERIFY_IS_EQUAL(di, ei);
+      di.noalias() += 2 * Am * xi;
+      VERIFY_IS_EQUAL(di, 3 * ei);
+      di.noalias() = 0 * Am * xi;
+      VERIFY_IS_EQUAL(di, VectorXi::Zero(17));
+    };
+    check_int(Ai);
+    check_int(Matrix<int, Dynamic, Dynamic, RowMajor>(Ai));
+
+    using U16 = std::uint16_t;
+    const U16 ualpha = U16(0x8003);
+    Matrix<U16, Dynamic, Dynamic, ColMajor> Au_cm(13, 11);
+    for (Index i = 0; i < 13; ++i)
+      for (Index j = 0; j < 11; ++j) Au_cm(i, j) = static_cast<U16>(0xFFFCu + ((i * 7 + j * 3) & 3));
+    Matrix<U16, Dynamic, 1> xu(11);
+    for (Index j = 0; j < 11; ++j) xu(j) = static_cast<U16>(0xFFF0u + j);
+    Matrix<U16, Dynamic, 1> xu_onehot = Matrix<U16, Dynamic, 1>::Zero(11);
+    xu_onehot(3) = U16(0xFFFF);
+    Matrix<U16, Dynamic, 1> eu(13), eu_onehot(13), eu_nonblas(13), eu_nonblas_unit(13);
+    for (Index i = 0; i < 13; ++i) {
+      unsigned sum_u = 0, sum_oh = 0, sum_nb = 0;
+      for (Index j = 0; j < 11; ++j) {
+        sum_u += unsigned(Au_cm(i, j)) * unsigned(xu(j));
+        sum_oh += unsigned(Au_cm(i, j)) * unsigned(xu_onehot(j));
+        sum_nb += unsigned(U16(Au_cm(i, j) + U16(1))) * unsigned(xu(j));
+      }
+      eu(i) = static_cast<U16>(unsigned(ualpha) * sum_u);
+      eu_onehot(i) = static_cast<U16>(unsigned(ualpha) * sum_oh);
+      eu_nonblas(i) = static_cast<U16>(unsigned(ualpha) * sum_nb);
+      eu_nonblas_unit(i) = static_cast<U16>(sum_nb);
+    }
+    const auto check_u16 = [&](const auto& Am) {
+      Matrix<U16, Dynamic, 1> du = Matrix<U16, Dynamic, 1>::Constant(13, U16(77));
+      du.noalias() = ualpha * Am * xu;
+      VERIFY_IS_EQUAL(du, eu);
+      du.noalias() += ualpha * Am * xu;
+      VERIFY_IS_EQUAL(du, (U16(2) * eu).eval());
+      du.noalias() = ualpha * Am * xu_onehot;
+      VERIFY_IS_EQUAL(du, eu_onehot);
+    };
+    check_u16(Au_cm);
+    Matrix<U16, Dynamic, Dynamic, RowMajor> Au_rm = Au_cm;
+    check_u16(Au_rm);
+
+    // Direct ColMajor & RowMajor non-BLAS scaleAndEvalTo with alpha != 1, and public -=.
+    Matrix<U16, Dynamic, Dynamic, ColMajor> ones_cm = Matrix<U16, Dynamic, Dynamic, ColMajor>::Constant(13, 11, U16(1));
+    Matrix<U16, Dynamic, Dynamic, RowMajor> ones_rm = ones_cm;
+    Matrix<U16, Dynamic, 1> du(13);
+    const auto check_nonblas_u16 = [&](const auto& expr_nb) {
+      using Expr = internal::remove_all_t<decltype(expr_nb)>;
+      du.setConstant(U16(77));
+      internal::generic_product_impl<Expr, Matrix<U16, Dynamic, 1>, DenseShape, DenseShape, GemvProduct>::scaleAndEvalTo(
+          du, expr_nb, xu, ualpha);
+      VERIFY_IS_EQUAL(du, eu_nonblas);
+      du.setConstant(U16(5));
+      du.noalias() -= expr_nb * xu;
+      for (Index i = 0; i < 13; ++i) VERIFY_IS_EQUAL(du(i), static_cast<U16>(5u - unsigned(eu_nonblas_unit(i))));
+    };
+    check_nonblas_u16(Au_cm + ones_cm);
+    check_nonblas_u16(Au_rm + ones_rm);
+
+    Matrix<U16, Dynamic, Dynamic> Au_1xk = Au_cm.row(0);
+    Matrix<U16, 1, 1> du1;
+    du1(0, 0) = U16(9);
+    du1.noalias() = ualpha * Au_1xk * xu;
+    VERIFY_IS_EQUAL(du1(0, 0), eu(0));
+  }
+
+  // bool scalar overwrite across Packet16b (rows >= 16), cols=0, alpha=false, and +=.
+  {
+    using MatB_cm = Matrix<bool, Dynamic, Dynamic, ColMajor>;
+    using MatB_rm = Matrix<bool, Dynamic, Dynamic, RowMajor>;
+    using VecB = Matrix<bool, Dynamic, 1>;
+    const Index rows = 23, cols = 9;
+    MatB_cm Ab_cm = MatB_cm::Random(rows, cols);
+    MatB_rm Ab_rm = Ab_cm;
+    VecB xb = VecB::Random(cols);
+    VecB eb = VecB::Zero(rows);
+    for (Index i = 0; i < rows; ++i)
+      for (Index j = 0; j < cols; ++j) eb(i) = eb(i) || (Ab_cm(i, j) && xb(j));
+    VecB db = VecB::Constant(rows, true);
+    db.noalias() = Ab_cm * xb;
+    VERIFY_IS_EQUAL(db, eb);
+    db.setConstant(true);
+    db.noalias() = Ab_rm * xb;
+    VERIFY_IS_EQUAL(db, eb);
+    db.noalias() += Ab_rm * xb;
+    VERIFY_IS_EQUAL(db, eb);
+    db.setConstant(true);
+    internal::generic_product_impl<MatB_rm, VecB, DenseShape, DenseShape, GemvProduct>::scaleAndEvalTo(db, Ab_rm, xb,
+                                                                                                       false);
+    VERIFY_IS_EQUAL(db, VecB::Zero(rows));
+    db.setConstant(true);
+    db.noalias() = Ab_cm.leftCols(0) * xb.head(0);
+    VERIFY_IS_EQUAL(db, VecB::Zero(rows));
+  }
+}
+
+template <int>
+void gemv_custom_and_dispatch_edge_cases() {
+  gemv_can_overwrite_and_indexed_checks<0>();
+
+  // rows == 0 overwrite, non-commutative scalars, EtGemvScalar, NoEqScalar, and mock dispatchers.
+  {
+    MatrixXf A0(0, 5);
+    VectorXf x0 = VectorXf::Random(5);
+    VectorXf dst0(0);
+    dst0.noalias() = A0 * x0;
+    VERIFY_IS_EQUAL(dst0.size(), Index(0));
+    Matrix<float, Dynamic, Dynamic, RowMajor> A0_rm(0, 5);
+    dst0.noalias() = A0_rm * x0;
+    VERIFY_IS_EQUAL(dst0.size(), Index(0));
+
+    // Non-commutative scalar overwrite and accumulate (OnTheRight and OnTheLeft).
+    {
+      using NC = noncommutative_scalar::Quaternion;
+      using MatNC = Matrix<NC, Dynamic, Dynamic, ColMajor>;
+      using VecNC = Matrix<NC, Dynamic, 1>;
+      using RowVecNC = Matrix<NC, 1, Dynamic>;
+      MatNC A_nc(5, 4);
+      VecNC x_nc(4);
+      RowVecNC rv_nc(5);
+      for (Index i = 0; i < 5; ++i)
+        for (Index j = 0; j < 4; ++j) A_nc(i, j) = NC(double(i + 1), double(j + 2), -1.0, double(i + j));
+      for (Index j = 0; j < 4; ++j) x_nc(j) = NC(double(j + 3), -2.0, double(j + 1), 4.0);
+      for (Index i = 0; i < 5; ++i) rv_nc(i) = NC(double(i + 2), 1.5, double(-i), 2.5);
+      VecNC expected_nc = VecNC::Zero(5);
+      for (Index i = 0; i < 5; ++i)
+        for (Index j = 0; j < 4; ++j) expected_nc(i) += A_nc(i, j) * x_nc(j);
+      VecNC dst_nc = VecNC::Constant(5, NC(99.0));
+      dst_nc.noalias() = A_nc * x_nc;
+      for (Index i = 0; i < 5; ++i) VERIFY(dst_nc(i) == expected_nc(i));
+      dst_nc.noalias() += A_nc * x_nc;
+      VecNC expected2 = expected_nc + expected_nc;
+      for (Index i = 0; i < 5; ++i) VERIFY(dst_nc(i) == expected2(i));
+
+      RowVecNC rv_expected = RowVecNC::Zero(4);
+      for (Index j = 0; j < 4; ++j)
+        for (Index i = 0; i < 5; ++i) rv_expected(j) += rv_nc(i) * A_nc(i, j);
+      RowVecNC rv_dst = RowVecNC::Constant(4, NC(99.0));
+      rv_dst.noalias() = rv_nc * A_nc;
+      for (Index j = 0; j < 4; ++j) VERIFY(rv_dst(j) == rv_expected(j));
+      rv_dst.noalias() += rv_nc * A_nc;
+      RowVecNC rv_expected2 = rv_expected + rv_expected;
+      for (Index j = 0; j < 4; ++j) VERIFY(rv_dst(j) == rv_expected2(j));
+      rv_dst.noalias() = NC(0.0) * rv_nc * A_nc;
+      for (Index j = 0; j < 4; ++j) VERIFY(rv_dst(j) == NC(0.0));
+      rv_dst.setConstant(NC(7.0));
+      rv_dst.noalias() = rv_nc.head(0) * A_nc.topRows(0);
+      for (Index j = 0; j < 4; ++j) VERIFY(rv_dst(j) == NC(0.0));
+    }
+
+    // Expression-template scalar where internal::mul returns an unevaluated product.
+    {
+      using MatET = Matrix<EtGemvScalar, Dynamic, Dynamic>;
+      using VecET = Matrix<EtGemvScalar, Dynamic, 1>;
+      using GemvET = internal::generic_product_impl<MatET, VecET, DenseShape, DenseShape, GemvProduct>;
+      STATIC_CHECK(
+          (std::is_same<decltype(internal::mul(EtGemvScalar(1), EtGemvScalar(1))), EtGemvProduct>::value));
+      MatET A_et(3, 2);
+      VecET x_et(2);
+      for (Index i = 0; i < 3; ++i)
+        for (Index j = 0; j < 2; ++j) A_et(i, j) = EtGemvScalar(double(i + j + 1));
+      x_et(0) = EtGemvScalar(2.0);
+      x_et(1) = EtGemvScalar(3.0);
+      VecET dst_et = VecET::Constant(3, EtGemvScalar(99.0));
+      dst_et.noalias() = A_et * x_et;
+      for (Index i = 0; i < 3; ++i) {
+        VERIFY_IS_EQUAL(dst_et(i).v, A_et(i, 0).v * x_et(0).v + A_et(i, 1).v * x_et(1).v);
+      }
+      GemvET::scaleAndEvalTo(dst_et, A_et, x_et, EtGemvScalar(2.0));
+      for (Index i = 0; i < 3; ++i) {
+        VERIFY_IS_EQUAL(dst_et(i).v, 2.0 * (A_et(i, 0).v * x_et(0).v + A_et(i, 1).v * x_et(1).v));
+      }
+      dst_et.noalias() += A_et * x_et;
+      for (Index i = 0; i < 3; ++i) {
+        VERIFY_IS_EQUAL(dst_et(i).v, 3.0 * (A_et(i, 0).v * x_et(0).v + A_et(i, 1).v * x_et(1).v));
+      }
+      MatET A_1x2 = A_et.row(0);
+      Matrix<EtGemvScalar, 1, 1> d1_et;
+      d1_et(0, 0) = EtGemvScalar(99.0);
+      internal::generic_product_impl<MatET, VecET, DenseShape, DenseShape, GemvProduct>::scaleAndEvalTo(
+          d1_et, A_1x2, x_et, EtGemvScalar(2.0));
+      VERIFY_IS_EQUAL(d1_et(0, 0).v, 2.0 * (A_et(0, 0).v * x_et(0).v + A_et(0, 1).v * x_et(1).v));
+
+      // Direct RowMajor EtGemvScalar::run_overwrite exercises gemv_store_scalar<false>.
+      using RowMatET = Matrix<EtGemvScalar, Dynamic, Dynamic, RowMajor>;
+      using LhsMapETRM = internal::const_blas_data_mapper<EtGemvScalar, Index, RowMajor>;
+      using RhsMapETCM = internal::const_blas_data_mapper<EtGemvScalar, Index, ColMajor>;
+      using GemvETRM = internal::general_matrix_vector_product<Index, EtGemvScalar, LhsMapETRM, RowMajor, false,
+                                                               EtGemvScalar, RhsMapETCM, false>;
+      RowMatET A_et_rm = A_et;
+      dst_et = VecET::Constant(3, EtGemvScalar(99.0));
+      GemvETRM::run_overwrite(3, 2, LhsMapETRM(A_et_rm.data(), A_et_rm.outerStride()),
+                              RhsMapETCM(x_et.data(), x_et.innerStride()), dst_et.data(), Index(1), EtGemvScalar(2.0));
+      for (Index i = 0; i < 3; ++i) {
+        VERIFY_IS_EQUAL(dst_et(i).v, 2.0 * (A_et(i, 0).v * x_et(0).v + A_et(i, 1).v * x_et(1).v));
+      }
+    }
+
+    // Custom scalar lacking operator== must compile on non-BLAS (A + A) * x (= and +=) and 1xKx1.
+    {
+      using MatNE = Matrix<NoEqScalar, Dynamic, Dynamic>;
+      using VecNE = Matrix<NoEqScalar, Dynamic, 1>;
+      MatNE A_ne(3, 2);
+      VecNE x_ne(2);
+      for (Index i = 0; i < 3; ++i)
+        for (Index j = 0; j < 2; ++j) A_ne(i, j) = NoEqScalar(double(i + j + 1));
+      x_ne(0) = NoEqScalar(2.0);
+      x_ne(1) = NoEqScalar(3.0);
+      VecNE dst_ne(3);
+      dst_ne.noalias() = (A_ne + A_ne) * x_ne;
+      for (Index i = 0; i < 3; ++i) {
+        VERIFY_IS_EQUAL(dst_ne(i).v, 2.0 * (A_ne(i, 0).v * x_ne(0).v + A_ne(i, 1).v * x_ne(1).v));
+      }
+      dst_ne.noalias() += (A_ne + A_ne) * x_ne;
+      for (Index i = 0; i < 3; ++i) {
+        VERIFY_IS_EQUAL(dst_ne(i).v, 4.0 * (A_ne(i, 0).v * x_ne(0).v + A_ne(i, 1).v * x_ne(1).v));
+      }
+      MatNE A_ne_1x2 = A_ne.row(0);
+      Matrix<NoEqScalar, 1, 1> d1_ne;
+      d1_ne.noalias() = (A_ne_1x2 + A_ne_1x2) * x_ne;
+      VERIFY_IS_EQUAL(d1_ne(0, 0).v, 2.0 * (A_ne(0, 0).v * x_ne(0).v + A_ne(0, 1).v * x_ne(1).v));
+      d1_ne.noalias() += (A_ne_1x2 + A_ne_1x2) * x_ne;
+      VERIFY_IS_EQUAL(d1_ne(0, 0).v, 4.0 * (A_ne(0, 0).v * x_ne(0).v + A_ne(0, 1).v * x_ne(1).v));
+    }
+
+    // gemv_run_overwrite dispatch: accumulate-only mock and CanOverwrite = false opt-out mock.
+    {
+      int dummy = 0;
+      const double sentinel = 42.5;
+      double buf[10];
+      for (int i = 0; i < 10; ++i) buf[i] = (i % 2 == 0) ? NumTraits<double>::quiet_NaN() : sentinel;
+      internal::gemv_run_overwrite<MockGemvAccumOnly>(5, 4, &dummy, &dummy, buf, Index(2), 2.0);
+      for (Index i = 0; i < 5; ++i) {
+        VERIFY_IS_EQUAL(buf[2 * i], 6.0);
+        VERIFY_IS_EQUAL(buf[2 * i + 1], sentinel);
+      }
+      for (int i = 0; i < 10; ++i) buf[i] = (i % 2 == 0) ? NumTraits<double>::quiet_NaN() : sentinel;
+      internal::gemv_run_overwrite<MockGemvOptOut>(5, 4, &dummy, &dummy, buf, Index(2), 2.0);
+      for (Index i = 0; i < 5; ++i) {
+        VERIFY_IS_EQUAL(buf[2 * i], 10.0);
+        VERIFY_IS_EQUAL(buf[2 * i + 1], sentinel);
+      }
+      for (int i = 0; i < 10; ++i) buf[i] = NumTraits<double>::quiet_NaN();
+      internal::gemv_run_overwrite<MockGemvOptOut>(5, 0, &dummy, &dummy, buf, Index(2), 2.0);
+      for (Index i = 0; i < 5; ++i) VERIFY_IS_EQUAL(buf[2 * i], 0.0);
+      for (int i = 0; i < 10; ++i) buf[i] = NumTraits<double>::quiet_NaN();
+      internal::gemv_run_overwrite<MockGemvOptOut>(5, 4, &dummy, &dummy, buf, Index(2), 0.0);
+      for (Index i = 0; i < 5; ++i) VERIFY_IS_EQUAL(buf[2 * i], 0.0);
+      internal::gemv_run_overwrite<MockGemvOptOut>(0, 4, &dummy, &dummy, static_cast<double*>(nullptr), Index(1), 2.0);
+    }
+  }
+}
+
 EIGEN_DECLARE_TEST(product_large) {
   CALL_SUBTEST_11(gemv_mapper_contiguity<0>());
   CALL_SUBTEST_11(bfloat16_products_above_stack_limit<0>());
@@ -665,6 +1598,26 @@ EIGEN_DECLARE_TEST(product_large) {
   CALL_SUBTEST_6(gemv_small_cols_systematic<0>());
   CALL_SUBTEST_6(gemv_rowmajor_large_stride_varied_rows<0>());
   CALL_SUBTEST_6(product_extreme_aspect_ratios<0>());
+  CALL_SUBTEST_1((gemv_overwrite_edge_cases_impl<float, ColMajor>()));
+  CALL_SUBTEST_1((gemv_overwrite_edge_cases_impl<float, RowMajor>()));
+  CALL_SUBTEST_1(gemv_signed_zero_parity<float>());
+  CALL_SUBTEST_1((verify_gemv_indexed_view<float, ColMajor>()));
+  CALL_SUBTEST_1((verify_gemv_indexed_view<float, RowMajor>()));
+  CALL_SUBTEST_2((gemv_overwrite_edge_cases_impl<double, ColMajor>()));
+  CALL_SUBTEST_2((gemv_overwrite_edge_cases_impl<double, RowMajor>()));
+  CALL_SUBTEST_2(gemv_signed_zero_parity<double>());
+  CALL_SUBTEST_2((verify_gemv_indexed_view<double, ColMajor>()));
+  CALL_SUBTEST_2((verify_gemv_indexed_view<double, RowMajor>()));
+  CALL_SUBTEST_3(gemv_int_bool_overwrite_edge_cases<0>());
+  CALL_SUBTEST_4((gemv_overwrite_edge_cases_impl<std::complex<float>, ColMajor>()));
+  CALL_SUBTEST_4((gemv_overwrite_edge_cases_impl<std::complex<float>, RowMajor>()));
+  CALL_SUBTEST_4(gemv_signed_zero_parity<std::complex<float>>());
+  CALL_SUBTEST_4(gemv_complex_overwrite_edge_cases<0>());
+  CALL_SUBTEST_6(gemv_custom_and_dispatch_edge_cases<0>());
+  CALL_SUBTEST_7((gemv_overwrite_edge_cases_impl<std::complex<double>, ColMajor>()));
+  CALL_SUBTEST_7((gemv_overwrite_edge_cases_impl<std::complex<double>, RowMajor>()));
+  CALL_SUBTEST_11(gemv_16bit_overwrite_edge_cases<Eigen::bfloat16>());
+  CALL_SUBTEST_12(gemv_16bit_overwrite_edge_cases<Eigen::half>());
 #if defined(__unix__) && \
     ((defined(EIGEN_VECTORIZE_AVX512) && EIGEN_USE_AVX512_GEMM_KERNELS) || defined(EIGEN_VECTORIZE_VSX))
   CALL_SUBTEST_6(gebp_guard_page_tail<float>());
