@@ -2496,11 +2496,11 @@ EIGEN_STRONG_INLINE Packet8f Bf16ToF32(const Packet8bf& a) {
   __m256i extend = _mm256_cvtepu16_epi32(a);
   return _mm256_castsi256_ps(_mm256_slli_epi32(extend, 16));
 #else
-  __m128i lo = _mm_cvtepu16_epi32(a);
-  __m128i hi = _mm_cvtepu16_epi32(_mm_srli_si128(a, 8));
-  __m128i lo_shift = _mm_slli_epi32(lo, 16);
-  __m128i hi_shift = _mm_slli_epi32(hi, 16);
-  return _mm256_castsi256_ps(_mm256_insertf128_si256(_mm256_castsi128_si256(lo_shift), hi_shift, 1));
+  const __m128i zero = _mm_setzero_si128();
+  // Place each bfloat16 in the upper 16 bits of its 32-bit lane with a zero lower half.
+  __m128i lo = _mm_unpacklo_epi16(zero, a);
+  __m128i hi = _mm_unpackhi_epi16(zero, a);
+  return _mm256_castsi256_ps(_mm256_insertf128_si256(_mm256_castsi128_si256(lo), hi, 1));
 #endif
 }
 
