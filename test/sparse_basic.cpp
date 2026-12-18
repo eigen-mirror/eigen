@@ -26,6 +26,7 @@ static long g_dense_op_sparse_count = 0;
 #include "sparse.h"
 #include "sparse_test_helpers.h"
 #include "MovableScalar.h"
+#include "overaligned_scalar.h"
 
 template <typename SparseMatrixType>
 void sparse_basic(const SparseMatrixType& ref) {
@@ -2804,7 +2805,36 @@ void sparse_resize_invalid_sizes() {
   VERIFY_IS_EQUAL(m.coeff(0, 2), 1.0);
 }
 
+// The values of a SparseMatrix of a scalar aligned beyond what malloc provides are stored at an aligned address.
+template <typename Scalar>
+void sparse_overaligned_scalar() {
+  using SparseType = SparseMatrix<Scalar>;
+  overaligned_scalar_misplaced_objects() = 0;
+  std::vector<void*> perturbation;
+  for (int n = 1; n <= 12; ++n) {
+    perturbation.push_back(std::malloc(8 * n));
+    SparseType m(n + 3, n + 3);
+    VERIFY(std::uintptr_t(m.valuePtr()) % alignof(Scalar) == 0);
+    for (int k = 0; k < 4 * n; ++k) {  // grows the storage through reallocation
+      m.insert(k % (n + 3), k / (n + 3)).value = 1;
+      VERIFY(std::uintptr_t(m.valuePtr()) % alignof(Scalar) == 0);
+    }
+    m.makeCompressed();
+    VERIFY(std::uintptr_t(m.valuePtr()) % alignof(Scalar) == 0);
+    m.reserve(Eigen::VectorXi::Constant(n + 3, 5));
+    VERIFY(std::uintptr_t(m.valuePtr()) % alignof(Scalar) == 0);
+    SparseType copy(m);
+    VERIFY(std::uintptr_t(copy.valuePtr()) % alignof(Scalar) == 0);
+    VERIFY_IS_EQUAL(copy.nonZeros(), m.nonZeros());
+  }
+  for (void* p : perturbation) std::free(p);
+  VERIFY_IS_EQUAL(overaligned_scalar_misplaced_objects(), 0);
+}
+
 EIGEN_DECLARE_TEST(sparse_basic) {
+  CALL_SUBTEST_3((sparse_overaligned_scalar<OverAlignedScalar<32, false>>()));
+  CALL_SUBTEST_3((sparse_overaligned_scalar<OverAlignedScalar<128, false>>()));
+  CALL_SUBTEST_3((sparse_overaligned_scalar<OverAlignedScalar<64, true>>()));
   CALL_SUBTEST_3(sparse_wide_outer_triplets<ColMajor>());
   CALL_SUBTEST_3(sparse_wide_outer_triplets<RowMajor>());
   CALL_SUBTEST_3(sparse_nonrepeatable_selfadjoint());

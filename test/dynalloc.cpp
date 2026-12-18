@@ -10,6 +10,7 @@
 
 #include "main.h"
 #include "exception_test_helpers.h"
+#include "overaligned_scalar.h"
 
 #if EIGEN_MAX_ALIGN_BYTES > 0
 #define ALIGNMENT EIGEN_MAX_ALIGN_BYTES
@@ -228,7 +229,85 @@ void check_typed_scratch() {
 #endif
 }
 
+// A scalar aligned beyond what malloc and Eigen's default storage alignment provide must still be constructed at an
+// aligned address. The allocations in between shift where malloc places the next block.
+template <typename Scalar>
+void check_overaligned_dynamic_storage() {
+  using Vec = Matrix<Scalar, Dynamic, 1, DontAlign>;
+  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+  using StdVec = std::vector<Scalar, aligned_allocator<Scalar>>;
+  const auto aligned = [](const Scalar *p) { return std::uintptr_t(p) % alignof(Scalar) == 0; };
+  overaligned_scalar_misplaced_objects() = 0;
+  std::vector<void *> perturbation;
+  for (int n = 1; n <= 24; ++n) {
+    perturbation.push_back(std::malloc(8 * n));
+    Vec v(n);
+    VERIFY(aligned(v.data()));
+    v.conservativeResize(n + 5);
+    VERIFY(aligned(v.data()));
+    v.resize(2 * n + 1);
+    VERIFY(aligned(v.data()));
+    Vec copy(v);
+    VERIFY(aligned(copy.data()));
+    Mat m(n, 3);
+    VERIFY(aligned(m.data()));
+    m.conservativeResize(n + 1, 4);
+    VERIFY(aligned(m.data()));
+    StdVec std_vec(n);
+    VERIFY(aligned(std_vec.data()));
+    std_vec.resize(3 * n);
+    VERIFY(aligned(std_vec.data()));
+    Scalar *array = internal::aligned_new<Scalar>(n);
+    VERIFY(aligned(array));
+    internal::aligned_delete(array, n);
+  }
+  for (void *p : perturbation) std::free(p);
+  VERIFY_IS_EQUAL(overaligned_scalar_misplaced_objects(), 0);
+}
+
+// Alignments above 256 bytes, which the byte-offset allocator cannot represent, with the values kept across
+// reallocation.
+template <typename Scalar>
+void check_page_aligned_storage() {
+  using Vec = Matrix<Scalar, Dynamic, 1, DontAlign>;
+  using StdVec = std::vector<Scalar, aligned_allocator<Scalar>>;
+  const auto aligned = [](const Scalar *p) { return std::uintptr_t(p) % alignof(Scalar) == 0; };
+  overaligned_scalar_misplaced_objects() = 0;
+  std::vector<void *> perturbation;
+  for (int n = 1; n <= 12; ++n) {
+    perturbation.push_back(std::malloc(24 * n));
+    Vec v(n);
+    for (int i = 0; i < n; ++i) v(i) = Scalar(i);
+    for (int size : {n + 1, 7 * n, 3 * n, n}) {
+      v.conservativeResize(size);
+      VERIFY(aligned(v.data()));
+      for (int i = 0; i < (std::min)(n, size); ++i) VERIFY_IS_EQUAL(v(i).value, float(i));
+    }
+    StdVec std_vec;
+    for (int i = 0; i < 3 * n; ++i) {
+      std_vec.push_back(Scalar(i));
+      VERIFY(aligned(std_vec.data()));
+    }
+    for (int i = 0; i < 3 * n; ++i) VERIFY_IS_EQUAL(std_vec[i].value, float(i));
+    Scalar *array = internal::aligned_new<Scalar>(n);
+    VERIFY(aligned(array));
+    internal::aligned_delete(array, n);
+  }
+  for (void *p : perturbation) std::free(p);
+  VERIFY_IS_EQUAL(overaligned_scalar_misplaced_objects(), 0);
+}
+
 EIGEN_DECLARE_TEST(dynalloc) {
+  CALL_SUBTEST((check_page_aligned_storage<OverAlignedScalar<512, false>>()));
+  CALL_SUBTEST((check_page_aligned_storage<OverAlignedScalar<512, true>>()));
+  CALL_SUBTEST((check_page_aligned_storage<OverAlignedScalar<4096, false>>()));
+  CALL_SUBTEST((check_page_aligned_storage<OverAlignedScalar<4096, true>>()));
+  CALL_SUBTEST((check_overaligned_dynamic_storage<OverAlignedScalar<32, false>>()));
+  CALL_SUBTEST((check_overaligned_dynamic_storage<OverAlignedScalar<64, false>>()));
+  CALL_SUBTEST((check_overaligned_dynamic_storage<OverAlignedScalar<128, false>>()));
+  CALL_SUBTEST((check_overaligned_dynamic_storage<OverAlignedScalar<32, true>>()));
+  CALL_SUBTEST((check_overaligned_dynamic_storage<OverAlignedScalar<64, true>>()));
+  CALL_SUBTEST((check_overaligned_dynamic_storage<OverAlignedScalar<128, true>>()));
   CALL_SUBTEST(check_typed_scratch<16>());
   CALL_SUBTEST(check_typed_scratch<64>());
   CALL_SUBTEST(check_typed_scratch<512>());

@@ -10,6 +10,7 @@
 
 #include "main.h"
 #include "exception_test_helpers.h"
+#include "overaligned_scalar.h"
 
 #include <Eigen/Tensor>
 
@@ -439,7 +440,30 @@ static void test_narrowing_indices() {
   VERIFY_RAISES_ASSERT(wide_tensor(0, 0, std::size_t(-1)) = 1);
 }
 
+// A Tensor of a scalar aligned beyond what malloc provides, with or without Eigen's default storage alignment, stores
+// its coefficients at an aligned address.
+template <typename Scalar, int Options>
+static void test_overaligned_scalar() {
+  using TensorType = Tensor<Scalar, 2, Options>;
+  overaligned_scalar_misplaced_objects() = 0;
+  std::vector<void*> perturbation;
+  for (int n = 1; n <= 12; ++n) {
+    perturbation.push_back(std::malloc(8 * n));
+    TensorType t(n, 3);
+    VERIFY_IS_EQUAL(std::uintptr_t(t.data()) % alignof(Scalar), std::uintptr_t(0));
+    t.resize(2 * n + 1, 2);
+    VERIFY_IS_EQUAL(std::uintptr_t(t.data()) % alignof(Scalar), std::uintptr_t(0));
+    TensorType copy(t);
+    VERIFY_IS_EQUAL(std::uintptr_t(copy.data()) % alignof(Scalar), std::uintptr_t(0));
+  }
+  for (void* p : perturbation) std::free(p);
+  VERIFY_IS_EQUAL(overaligned_scalar_misplaced_objects(), 0);
+}
+
 EIGEN_DECLARE_TEST(tensor_simple) {
+  CALL_SUBTEST((test_overaligned_scalar<OverAlignedScalar<32, false>, DontAlign>()));
+  CALL_SUBTEST((test_overaligned_scalar<OverAlignedScalar<128, false>, 0>()));
+  CALL_SUBTEST((test_overaligned_scalar<OverAlignedScalar<64, true>, DontAlign>()));
   CALL_SUBTEST(test_0d());
   CALL_SUBTEST(test_1d());
   CALL_SUBTEST(test_2d());

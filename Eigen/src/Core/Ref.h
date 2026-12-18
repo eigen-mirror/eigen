@@ -448,8 +448,60 @@ class Ref<const TPlainObjectType, Options, StrideType>
     }
   }
 
+ public:
+#if !EIGEN_HAS_CXX17_OVERALIGN && !defined(EIGEN_HIP_DEVICE_COMPILE)
+  // Before C++17, new ignores the alignas of m_object, so a heap-allocated Ref needs the aligned operators. They use
+  // plain malloc and free, which the default global operators of a C++17 translation unit call, unless alignof(Ref)
+  // exceeds alignof(std::max_align_t), so that only such an over-aligned Ref differs between C++14 and C++17 code.
+  EIGEN_DEVICE_FUNC static void* operator new(std::size_t size) {
+    return internal::typed_allocator<Ref, false>::allocate(size);
+  }
+  EIGEN_DEVICE_FUNC static void* operator new[](std::size_t size) {
+    return internal::typed_allocator<Ref, false>::allocate(size);
+  }
+  EIGEN_DEVICE_FUNC static void* operator new(std::size_t, void* ptr) noexcept { return ptr; }
+  EIGEN_DEVICE_FUNC static void* operator new[](std::size_t, void* ptr) noexcept { return ptr; }
+  EIGEN_DEVICE_FUNC static void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
+    EIGEN_TRY { return internal::typed_allocator<Ref, false>::allocate(size); }
+    EIGEN_CATCH(...) { return nullptr; }
+  }
+  EIGEN_DEVICE_FUNC static void* operator new[](std::size_t size, const std::nothrow_t&) noexcept {
+    EIGEN_TRY { return internal::typed_allocator<Ref, false>::allocate(size); }
+    EIGEN_CATCH(...) { return nullptr; }
+  }
+  EIGEN_DEVICE_FUNC static void operator delete(void* ptr) noexcept {
+    internal::typed_allocator<Ref, false>::deallocate(ptr);
+  }
+  EIGEN_DEVICE_FUNC static void operator delete[](void* ptr) noexcept {
+    internal::typed_allocator<Ref, false>::deallocate(ptr);
+  }
+  EIGEN_DEVICE_FUNC static void operator delete(void* ptr, std::size_t) noexcept {
+    internal::typed_allocator<Ref, false>::deallocate(ptr);
+  }
+  EIGEN_DEVICE_FUNC static void operator delete[](void* ptr, std::size_t) noexcept {
+    internal::typed_allocator<Ref, false>::deallocate(ptr);
+  }
+  EIGEN_DEVICE_FUNC static void operator delete(void* ptr, const std::nothrow_t&) noexcept {
+    internal::typed_allocator<Ref, false>::deallocate(ptr);
+  }
+  EIGEN_DEVICE_FUNC static void operator delete[](void* ptr, const std::nothrow_t&) noexcept {
+    internal::typed_allocator<Ref, false>::deallocate(ptr);
+  }
+  EIGEN_DEVICE_FUNC static void operator delete(void*, void*) noexcept {}
+  EIGEN_DEVICE_FUNC static void operator delete[](void*, void*) noexcept {}
+#endif
+
  protected:
-  TPlainObjectType m_object;
+  // The evaluator of Ref assumes Options & AlignedMask bytes of alignment, so an inline copy must honor it. Only an
+  // inline copy needs the alignas: a heap copy sits wherever the allocator put its data, so the Ref's own address says
+  // nothing about it, and the alignas would only grow the Ref. A heap copy gets the allocator's alignment, which is
+  // EIGEN_DEFAULT_ALIGN_BYTES, or alignof(Scalar) when that is larger; a larger AlignedN is not honored.
+  static constexpr int kRequestedAlignment = int(Options) & int(AlignedMask);
+  static constexpr int kObjectAlignment = int(TPlainObjectType::MaxSizeAtCompileTime) != Dynamic &&
+                                                  kRequestedAlignment > int(alignof(TPlainObjectType))
+                                              ? kRequestedAlignment
+                                              : int(alignof(TPlainObjectType));
+  EIGEN_ALIGN_TO_BOUNDARY(kObjectAlignment) TPlainObjectType m_object;
 };
 
 }  // end namespace Eigen

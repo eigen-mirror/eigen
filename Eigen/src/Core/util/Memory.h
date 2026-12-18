@@ -393,6 +393,110 @@ EIGEN_DEVICE_FUNC inline T* move_construct_elements_of_array(T* ptr, T* src, std
 }
 
 /*****************************************************************************
+*** Allocation of arrays of T, honoring alignof(T)                         ***
+*****************************************************************************/
+
+/** \internal The alignment, in bytes, that conditional_aligned_malloc<Align> guarantees: Eigen's configured alignment,
+ * and at least what malloc returns.
+ */
+template <bool Align>
+struct allocation_alignment {
+  static constexpr std::size_t value = alignof(std::max_align_t) > EIGEN_DEFAULT_ALIGN_BYTES
+                                           ? alignof(std::max_align_t)
+                                           : EIGEN_DEFAULT_ALIGN_BYTES;
+};
+template <>
+struct allocation_alignment<false> {
+  static constexpr std::size_t value = alignof(std::max_align_t);
+};
+
+/** \internal Allocates, reallocates and frees the storage of arrays of T. A T that needs no more alignment than
+ * conditional_aligned_malloc<Align> guarantees, which includes every built-in scalar, uses it unchanged. An
+ * over-aligned T, such as an alignas(32) struct with DontAlign or EIGEN_DONT_VECTORIZE, or a page-aligned one, is
+ * allocated aligned to alignof(T) by prefixed_aligned_malloc. Allocation, reallocation and release of an array must
+ * all go through the same specialization.
+ */
+template <typename T, bool Align, bool OverAligned = (alignof(T) > allocation_alignment<Align>::value)>
+struct typed_allocator {
+  static EIGEN_DEVICE_FUNC inline void* allocate(std::size_t size) { return conditional_aligned_malloc<Align>(size); }
+  static EIGEN_DEVICE_FUNC inline void deallocate(void* ptr) { conditional_aligned_free<Align>(ptr); }
+  static EIGEN_DEVICE_FUNC inline void* reallocate(void* ptr, std::size_t new_size, std::size_t old_size) {
+    return conditional_aligned_realloc<Align>(ptr, new_size, old_size);
+  }
+};
+
+/** \internal Like handmade_aligned_malloc, but for any power-of-two `alignment`, including those above 256: the pointer
+ * that malloc returned is stored in the sizeof(void*) bytes before the aligned block. Pair with
+ * prefixed_aligned_realloc and prefixed_aligned_free. Returns nullptr on failure.
+ */
+EIGEN_DEVICE_FUNC inline void* prefixed_aligned_malloc(std::size_t size, std::size_t alignment) {
+  check_that_malloc_is_allowed();
+  const std::size_t overhead = alignment - 1 + sizeof(void*);
+  if (size > static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)()) - overhead) return nullptr;
+  void* original = std::malloc(size + overhead);
+  if (!original) return nullptr;
+  const std::uintptr_t start = reinterpret_cast<std::uintptr_t>(original) + sizeof(void*);
+  char* aligned = static_cast<char*>(original) + sizeof(void*) + ((alignment - start % alignment) % alignment);
+  std::memcpy(aligned - sizeof(void*), reinterpret_cast<const void*>(&original), sizeof(void*));
+  return aligned;
+}
+
+/** \internal Frees memory allocated with prefixed_aligned_malloc or prefixed_aligned_realloc. */
+EIGEN_DEVICE_FUNC inline void prefixed_aligned_free(void* ptr) {
+  if (ptr == nullptr) return;
+  void* original;
+  std::memcpy(reinterpret_cast<void*>(&original), static_cast<char*>(ptr) - sizeof(void*), sizeof(void*));
+  check_that_free_is_allowed();
+  std::free(original);
+}
+
+/** \internal Reallocates memory from prefixed_aligned_malloc, keeping the first min(old_size, new_size) bytes.
+ * On failure it returns nullptr and leaves the old block untouched.
+ */
+EIGEN_DEVICE_FUNC inline void* prefixed_aligned_realloc(void* ptr, std::size_t new_size, std::size_t old_size,
+                                                        std::size_t alignment) {
+  if (ptr == nullptr) return prefixed_aligned_malloc(new_size, alignment);
+  void* old_original;
+  std::memcpy(reinterpret_cast<void*>(&old_original), static_cast<char*>(ptr) - sizeof(void*), sizeof(void*));
+  const std::size_t old_offset = static_cast<std::size_t>(static_cast<char*>(ptr) - static_cast<char*>(old_original));
+  check_that_malloc_is_allowed();
+  const std::size_t overhead = alignment - 1 + sizeof(void*);
+  if (new_size > static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)()) - overhead) return nullptr;
+  void* original = std::realloc(old_original, new_size + overhead);
+  if (!original) return nullptr;
+  // A block that stayed in place keeps its alignment offset.
+  if (original == old_original) return ptr;
+  const std::uintptr_t start = reinterpret_cast<std::uintptr_t>(original) + sizeof(void*);
+  char* aligned = static_cast<char*>(original) + sizeof(void*) + ((alignment - start % alignment) % alignment);
+  const char* payload = static_cast<char*>(original) + old_offset;
+  if (payload != aligned) std::memmove(aligned, payload, (std::min)(new_size, old_size));
+  std::memcpy(aligned - sizeof(void*), reinterpret_cast<const void*>(&original), sizeof(void*));
+  return aligned;
+}
+
+template <typename T, bool Align>
+struct typed_allocator<T, Align, true> {
+  static EIGEN_DEVICE_FUNC inline void* allocate(std::size_t size) {
+    if (size == 0) return nullptr;
+    void* result = prefixed_aligned_malloc(size, alignof(T));
+    if (!result) throw_std_bad_alloc();
+    return result;
+  }
+  static EIGEN_DEVICE_FUNC inline void deallocate(void* ptr) { prefixed_aligned_free(ptr); }
+  static EIGEN_DEVICE_FUNC inline void* reallocate(void* ptr, std::size_t new_size, std::size_t old_size) {
+    if (ptr == nullptr) return allocate(new_size);
+    if (old_size == new_size) return ptr;
+    if (new_size == 0) {
+      deallocate(ptr);
+      return nullptr;
+    }
+    void* result = prefixed_aligned_realloc(ptr, new_size, old_size, alignof(T));
+    if (!result) throw_std_bad_alloc();
+    return result;
+  }
+};
+
+/*****************************************************************************
 *** Implementation of aligned new/delete-like functions                    ***
 *****************************************************************************/
 
@@ -409,10 +513,10 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void check_size_for_overflow(std::size_t s
 template <typename T>
 EIGEN_DEVICE_FUNC inline T* aligned_new(std::size_t size) {
   check_size_for_overflow<T>(size);
-  T* result = static_cast<T*>(aligned_malloc(sizeof(T) * size));
+  T* result = static_cast<T*>(typed_allocator<T, true>::allocate(sizeof(T) * size));
   EIGEN_TRY { default_construct_elements_of_array(result, size); }
   EIGEN_CATCH(...) {
-    aligned_free(result);
+    typed_allocator<T, true>::deallocate(result);
     EIGEN_THROW;
   }
   return result;
@@ -424,13 +528,13 @@ EIGEN_DEVICE_FUNC inline T* aligned_new(std::size_t size) {
 template <typename T>
 EIGEN_DEVICE_FUNC inline void aligned_delete(T* ptr, std::size_t size) {
   destruct_elements_of_array<T>(ptr, size);
-  aligned_free(ptr);
+  typed_allocator<T, true>::deallocate(ptr);
 }
 
 template <typename T, bool Align>
 EIGEN_DEVICE_FUNC inline void conditional_aligned_delete(T* ptr, std::size_t size) {
   destruct_elements_of_array<T>(ptr, size);
-  conditional_aligned_free<Align>(ptr);
+  typed_allocator<T, Align>::deallocate(ptr);
 }
 
 template <typename T, bool Align>
@@ -442,7 +546,7 @@ EIGEN_DEVICE_FUNC inline T* conditional_aligned_realloc_new(T* pts, std::size_t 
   // (or memcpy) the memory block - each element needs to be reconstructed.
   // Otherwise, objects that contain internal pointers like mpfr or
   // AnnoyingScalar can be pointing to the wrong thing.
-  T* result = static_cast<T*>(conditional_aligned_malloc<Align>(sizeof(T) * new_size));
+  T* result = static_cast<T*>(typed_allocator<T, Align>::allocate(sizeof(T) * new_size));
   const std::size_t copy_size = (std::min)(old_size, new_size);
   bool tail_constructed = false;
   EIGEN_TRY {
@@ -459,7 +563,7 @@ EIGEN_DEVICE_FUNC inline T* conditional_aligned_realloc_new(T* pts, std::size_t 
   EIGEN_CATCH(...) {
     // The construction helpers clean up their own partial ranges, but not the completed tail.
     if (tail_constructed) destruct_elements_of_array(result + copy_size, new_size - copy_size);
-    conditional_aligned_free<Align>(result);
+    typed_allocator<T, Align>::deallocate(result);
     EIGEN_THROW;
   }
 
@@ -470,11 +574,11 @@ template <typename T, bool Align>
 EIGEN_DEVICE_FUNC inline T* conditional_aligned_new_auto(std::size_t size) {
   if (size == 0) return nullptr;  // short-cut. Also fixes Bug 884
   check_size_for_overflow<T>(size);
-  T* result = static_cast<T*>(conditional_aligned_malloc<Align>(sizeof(T) * size));
+  T* result = static_cast<T*>(typed_allocator<T, Align>::allocate(sizeof(T) * size));
   EIGEN_IF_CONSTEXPR (NumTraits<T>::RequireInitialization) {
     EIGEN_TRY { default_construct_elements_of_array(result, size); }
     EIGEN_CATCH(...) {
-      conditional_aligned_free<Align>(result);
+      typed_allocator<T, Align>::deallocate(result);
       EIGEN_THROW;
     }
   }
@@ -490,20 +594,20 @@ EIGEN_DEVICE_FUNC inline T* conditional_aligned_realloc_new_auto(T* pts, std::si
     check_size_for_overflow<T>(old_size);
     EIGEN_IF_CONSTEXPR (std::is_trivially_copyable<T>::value) {
       return static_cast<T*>(
-          conditional_aligned_realloc<Align>(static_cast<void*>(pts), sizeof(T) * new_size, sizeof(T) * old_size));
+          typed_allocator<T, Align>::reallocate(static_cast<void*>(pts), sizeof(T) * new_size, sizeof(T) * old_size));
     } else {
       // realloc relocates bytes, which only a trivially copyable T allows: move the elements instead. As in
       // conditional_aligned_new_auto and conditional_aligned_delete_auto, T gets no default constructor or destructor
       // call. Eigen's own callers do not reach this: dense conservativeResize() copies such a T into a new object, and
       // CompressedStorage relocates only its stored entries, since old_size counts its uninitialized capacity too.
       if (new_size == old_size) return pts;
-      T* result = static_cast<T*>(conditional_aligned_malloc<Align>(sizeof(T) * new_size));
+      T* result = static_cast<T*>(typed_allocator<T, Align>::allocate(sizeof(T) * new_size));
       EIGEN_TRY { move_construct_elements_of_array(result, pts, (std::min)(old_size, new_size)); }
       EIGEN_CATCH(...) {
-        conditional_aligned_free<Align>(result);
+        typed_allocator<T, Align>::deallocate(result);
         EIGEN_THROW;
       }
-      conditional_aligned_free<Align>(pts);
+      typed_allocator<T, Align>::deallocate(pts);
       return result;
     }
   }
@@ -512,7 +616,7 @@ EIGEN_DEVICE_FUNC inline T* conditional_aligned_realloc_new_auto(T* pts, std::si
 template <typename T, bool Align>
 EIGEN_DEVICE_FUNC inline void conditional_aligned_delete_auto(T* ptr, std::size_t size) {
   EIGEN_IF_CONSTEXPR (NumTraits<T>::RequireInitialization) destruct_elements_of_array<T>(ptr, size);
-  conditional_aligned_free<Align>(ptr);
+  typed_allocator<T, Align>::deallocate(ptr);
 }
 
 /****************************************************************************/
@@ -1077,10 +1181,10 @@ class aligned_allocator {
 
   pointer allocate(size_type num, const void* /*hint*/ = nullptr) {
     internal::check_size_for_overflow<T>(num);
-    return static_cast<pointer>(internal::aligned_malloc(num * sizeof(T)));
+    return static_cast<pointer>(internal::typed_allocator<T, true>::allocate(num * sizeof(T)));
   }
 
-  void deallocate(pointer p, size_type /*num*/) { internal::aligned_free(p); }
+  void deallocate(pointer p, size_type /*num*/) { internal::typed_allocator<T, true>::deallocate(p); }
 };
 
 //---------- Cache sizes ----------
