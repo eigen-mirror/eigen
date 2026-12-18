@@ -212,3 +212,61 @@ BENCHMARK_TEMPLATE(BM_ContractionTyped, float, ColMajor) TYPED_SIZES->UseRealTim
 BENCHMARK_TEMPLATE(BM_ContractionTyped, float, RowMajor) TYPED_SIZES->UseRealTime();
 BENCHMARK_TEMPLATE(BM_ContractionTyped, AutoDiffScalar<VectorXf>, ColMajor) TYPED_SIZES->UseRealTime();
 BENCHMARK_TEMPLATE(BM_ContractionTyped, AutoDiffScalar<VectorXf>, RowMajor) TYPED_SIZES->UseRealTime();
+
+// --- ThreadPoolDevice GEMV contractions (M == 1 or N == 1) ---
+template <int Layout>
+static void BM_ContractionGemv_ThreadPool(benchmark::State& state) {
+  const int M = state.range(0);
+  const int N = state.range(1);
+  const int K = state.range(2);
+  const int threads = state.range(3);
+
+  Tensor<Scalar, 2, Layout> A(M, K);
+  Tensor<Scalar, 2, Layout> B(K, N);
+  Tensor<Scalar, 2, Layout> C(M, N);
+  A.setRandom();
+  B.setRandom();
+
+  ThreadPool tp(threads);
+  ThreadPoolDevice dev(&tp, threads);
+
+  using ContractDims = typename Tensor<Scalar, 2, Layout>::DimensionPair;
+  Eigen::array<ContractDims, 1> contract_dims = {ContractDims(1, 0)};
+
+  C.device(dev) = A.contract(B, contract_dims);
+  for (int i = 0; i < M; ++i) {
+    for (int j = 0; j < N; ++j) {
+      double expected = 0.0;
+      double magnitude = 0.0;
+      for (int k = 0; k < K; ++k) {
+        const double term = static_cast<double>(A(i, k)) * static_cast<double>(B(k, j));
+        expected += term;
+        magnitude += numext::abs(term);
+      }
+      const double bound = 8.0 * (K + 1) * static_cast<double>(NumTraits<Scalar>::epsilon()) * magnitude;
+      if (!(numext::abs(static_cast<double>(C(i, j)) - expected) <= bound)) {
+        state.SkipWithError("ThreadPool GEMV contraction differs from reference");
+        return;
+      }
+    }
+  }
+
+  for (auto _ : state) {
+    C.device(dev) = A.contract(B, contract_dims);
+    benchmark::DoNotOptimize(C.data());
+    benchmark::ClobberMemory();
+  }
+  state.counters["GFLOPS"] =
+      benchmark::Counter(2.0 * M * N * K, benchmark::Counter::kIsIterationInvariantRate, benchmark::Counter::kIs1000);
+  state.counters["threads"] = threads;
+}
+
+// clang-format off
+#define GEMV_TP_SIZES \
+  ->Args({2048, 1, 512, 1})->Args({2048, 1, 512, 4})->Args({2048, 1, 512, 8}) \
+  ->Args({1024, 1, 1024, 1})->Args({1024, 1, 1024, 4})->Args({1024, 1, 1024, 8}) \
+  ->Args({1, 2048, 512, 1})->Args({1, 2048, 512, 4})->Args({1, 2048, 512, 8})
+// clang-format on
+
+BENCHMARK_TEMPLATE(BM_ContractionGemv_ThreadPool, ColMajor) GEMV_TP_SIZES->UseRealTime();
+BENCHMARK_TEMPLATE(BM_ContractionGemv_ThreadPool, RowMajor) GEMV_TP_SIZES->UseRealTime();

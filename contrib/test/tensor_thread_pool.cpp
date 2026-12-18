@@ -16,6 +16,7 @@
 #include <limits>
 #include <stdexcept>
 #include <thread>
+#include <type_traits>
 #include <Eigen/Tensor>
 
 #include "tensor_contraction_test_helpers.h"
@@ -1475,6 +1476,175 @@ void test_multithread_zero_dim_contraction() {
   tensor_test::test_rank0_operand_contraction<DataLayout>(assign);
 }
 
+struct CountingCoordinateKernel {
+  float bias;
+  Index total_rows;
+  bool expect_swapped;
+  std::atomic<int>& calls;
+  std::atomic<bool>& metadata_ok;
+  template <typename Idx, typename ResScalar>
+  EIGEN_ALWAYS_INLINE void operator()(const internal::blas_data_mapper<ResScalar, Idx, ColMajor>& output_mapper,
+                                      const TensorContractionParams& params, Idx i, Idx j, Idx num_rows,
+                                      Idx num_cols) const {
+    calls.fetch_add(1, std::memory_order_relaxed);
+    const Idx expected_stride = (num_rows == 1) ? Idx(1) : static_cast<Idx>(total_rows);
+    if (params.swapped_arguments != expect_swapped || output_mapper.stride() != expected_stride) {
+      metadata_ok.store(false, std::memory_order_relaxed);
+    }
+    for (Idx ii = 0; ii < num_rows; ++ii) {
+      for (Idx jj = 0; jj < num_cols; ++jj) {
+        const Idx lr = params.swapped_arguments ? (j + jj) : (i + ii);
+        const Idx lc = params.swapped_arguments ? (i + ii) : (j + jj);
+        output_mapper(ii, jj) += bias + static_cast<float>(lr + 1) + 2.0f * static_cast<float>(lc + 1);
+      }
+    }
+  }
+};
+
+template <int DataLayout>
+void test_parallel_gemv_contraction() {
+  TestAllocator test_allocator;
+  ThreadPool threads(4);
+  Eigen::ThreadPoolDevice device(&threads, 4, &test_allocator);
+  using DimPair = Tensor<float, 2>::DimensionPair;
+
+  const Index rows = 1025;
+  const Index k = 1025;
+  const float bias = 3.5f;
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+
+  auto verify_case = [&](Index r1, Index c1, Index r2, Index c2, DimPair dp) {
+    Tensor<float, 2, DataLayout> in1(r1, c1);
+    Tensor<float, 2, DataLayout> in2(r2, c2);
+    in1.setRandom();
+    in2.setRandom();
+
+    TensorMap<Tensor<const float, 2, DataLayout>> c1_map(in1.data(), r1, c1);
+    TensorMap<Tensor<const float, 2, DataLayout>> c2_map(in2.data(), r2, c2);
+    Eigen::array<DimPair, 1> dims{{dp}};
+
+    Tensor<float, 2, DataLayout> ref = c1_map.contract(c2_map, dims);
+    Tensor<float, 2, DataLayout> got(ref.dimensions());
+    got.setConstant(nan);
+    const int alloc_before_unbiased = test_allocator.alloc_count();
+    got.device(device) = c1_map.contract(in2, dims);
+    VERIFY_IS_EQUAL(test_allocator.alloc_count(), alloc_before_unbiased);
+    VERIFY_IS_EQUAL(got.dimension(0), ref.dimension(0));
+    VERIFY_IS_EQUAL(got.dimension(1), ref.dimension(1));
+    for (Index i = 0; i < got.size(); ++i) {
+      VERIFY_IS_APPROX(got.data()[i], ref.data()[i]);
+    }
+
+    std::atomic<int> calls{0};
+    std::atomic<bool> metadata_ok{true};
+    Tensor<float, 2, DataLayout> got_bias(ref.dimensions());
+    got_bias.setConstant(nan);
+    const int alloc_before_bias = test_allocator.alloc_count();
+    got_bias.device(device) = c1_map.contract(
+        c2_map, dims, CountingCoordinateKernel{bias, rows, DataLayout == RowMajor, calls, metadata_ok});
+    VERIFY(calls.load() > 1);
+    VERIFY(metadata_ok.load());
+    VERIFY_IS_EQUAL(test_allocator.alloc_count(), alloc_before_bias);
+    for (Index r = 0; r < got_bias.dimension(0); ++r) {
+      for (Index c = 0; c < got_bias.dimension(1); ++c) {
+        const float delta = bias + static_cast<float>(r + 1) + 2.0f * static_cast<float>(c + 1);
+        VERIFY(numext::abs((got_bias(r, c) - got(r, c)) - delta) < 1e-2f);
+      }
+    }
+  };
+
+  // A * v and A^T * v (n == 1 in ColMajor; m == 1 after operand swap in RowMajor).
+  verify_case(rows, k, k, 1, DimPair(1, 0));
+  verify_case(k, rows, k, 1, DimPair(0, 0));
+
+  // v * B and v * B^T (m == 1 in ColMajor; n == 1 after operand swap in RowMajor).
+  verify_case(1, k, k, rows, DimPair(1, 0));
+  verify_case(1, k, rows, k, DimPair(1, 1));
+
+  // Large same-scalar async contractions must bypass the synchronous fast path and invoke their callback.
+  {
+    Tensor<float, 2, DataLayout> lhs(rows, k), rhs(k, 1), async_got(rows, 1);
+    lhs.setRandom();
+    rhs.setRandom();
+    Eigen::array<DimPair, 1> dims{{DimPair(1, 0)}};
+    Tensor<float, 2, DataLayout> ref = lhs.contract(rhs, dims);
+    Eigen::Barrier barrier(1);
+    async_got.device(device, [&barrier]() { barrier.Notify(); }) = lhs.contract(rhs, dims);
+    barrier.Wait();
+    for (Index i = 0; i < async_got.size(); ++i) VERIFY_IS_APPROX(async_got.data()[i], ref.data()[i]);
+  }
+
+  // Narrow m == 1 deferral to shardByInnerDim and equal-thread tie retention.
+  {
+    const Index col_align = (std::max)(static_cast<Index>(internal::packet_traits<float>::size) * 8, Index(16));
+    const Index narrow_n = 2 * col_align;
+    const Index deep_k = 65536;
+    Tensor<float, 2, DataLayout> lhs(1, deep_k), rhs(narrow_n, deep_k);
+    lhs.setRandom();
+    rhs.setRandom();
+    Eigen::array<DimPair, 1> dims_dp{{DimPair(1, 1)}};
+    Tensor<float, 2, DataLayout> ref = lhs.contract(rhs, dims_dp);
+    Tensor<float, 2, DataLayout> got(1, narrow_n);
+    const int alloc_before = test_allocator.alloc_count();
+    got.device(device) = lhs.contract(rhs, dims_dp);
+    // ColMajor uses 2 chunks vs. 4 threads inner-dim (RowMajor swaps to n == 1 -> parallel GEMV).
+    if (DataLayout == ColMajor) VERIFY(test_allocator.alloc_count() > alloc_before);
+    for (Index i = 0; i < got.size(); ++i) VERIFY_IS_APPROX(got.data()[i], ref.data()[i]);
+
+    // Equal-thread tie (2 GEMV chunks == 2 inner-dim threads on 3-thread pool) stays allocation-free.
+    TestAllocator tie_alloc;
+    ThreadPool threads3(3);
+    Eigen::ThreadPoolDevice device3(&threads3, 3, &tie_alloc);
+    const Index tie_k = 13000;
+    Tensor<float, 2, DataLayout> tie_lhs(1, tie_k), tie_rhs(narrow_n, tie_k);
+    tie_lhs.setRandom();
+    tie_rhs.setRandom();
+    Tensor<float, 2, DataLayout> tie_ref = tie_lhs.contract(tie_rhs, dims_dp);
+    Tensor<float, 2, DataLayout> tie_got(1, narrow_n);
+    const int tie_before = tie_alloc.alloc_count();
+    tie_got.device(device3) = tie_lhs.contract(tie_rhs, dims_dp);
+    if (DataLayout == ColMajor) VERIFY_IS_EQUAL(tie_alloc.alloc_count(), tie_before);
+    for (Index i = 0; i < tie_got.size(); ++i) VERIFY_IS_APPROX(tie_got.data()[i], tie_ref.data()[i]);
+  }
+
+  // Reordered higher-rank contraction falls back cleanly when RHS contracted dims are reordered relative to LHS.
+  {
+    Tensor<float, 3, DataLayout> lhs(512, 17, 65);
+    Tensor<float, 3, DataLayout> rhs(65, 17, 1);
+    lhs.setRandom();
+    rhs.setRandom();
+    Eigen::array<DimPair, 2> dims2{{DimPair(1, 1), DimPair(2, 0)}};
+    Tensor<float, 2, DataLayout> ref = lhs.contract(rhs, dims2);
+    Tensor<float, 2, DataLayout> got(512, 1);
+    got.device(device) = lhs.contract(rhs, dims2);
+    for (Index i = 0; i < got.size(); ++i) {
+      VERIFY_IS_APPROX(got.data()[i], ref.data()[i]);
+    }
+  }
+
+  // Mixed-scalar vector contractions (sync and async) must compile cleanly in C++14.
+  {
+    using LhsMix = std::conditional_t<DataLayout == ColMajor, float, std::complex<float>>;
+    using RhsMix = std::conditional_t<DataLayout == ColMajor, std::complex<float>, float>;
+    Tensor<LhsMix, 2, DataLayout> lhs(4, 4);
+    Tensor<RhsMix, 2, DataLayout> rhs(4, 1);
+    lhs.setRandom();
+    rhs.setRandom();
+    Eigen::array<DimPair, 1> dims{{DimPair(1, 0)}};
+    Tensor<std::complex<float>, 2, DataLayout> ref = lhs.contract(rhs, dims);
+    Tensor<std::complex<float>, 2, DataLayout> sync_got(4, 1);
+    sync_got.device(device) = lhs.contract(rhs, dims);
+    Tensor<std::complex<float>, 2, DataLayout> async_got(4, 1);
+    Eigen::Barrier barrier(1);
+    async_got.device(device, [&barrier]() { barrier.Notify(); }) = lhs.contract(rhs, dims);
+    barrier.Wait();
+    for (Index i = 0; i < sync_got.size(); ++i) {
+      VERIFY_IS_APPROX(sync_got.data()[i], ref.data()[i]);
+      VERIFY_IS_APPROX(async_got.data()[i], ref.data()[i]);
+    }
+  }
+}
+
 EIGEN_DECLARE_TEST(tensor_thread_pool) {
   CALL_SUBTEST_1(test_multithread_elementwise<false>());
   CALL_SUBTEST_1(test_multithread_elementwise<true>());
@@ -1529,6 +1699,8 @@ EIGEN_DECLARE_TEST(tensor_thread_pool) {
   // Exercise various cases that have been problematic in the past.
   CALL_SUBTEST_9(test_contraction_corner_cases<ColMajor>());
   CALL_SUBTEST_9(test_contraction_corner_cases<RowMajor>());
+  CALL_SUBTEST_9(test_parallel_gemv_contraction<ColMajor>());
+  CALL_SUBTEST_9(test_parallel_gemv_contraction<RowMajor>());
 
   CALL_SUBTEST_10(test_full_contraction<ColMajor>());
   CALL_SUBTEST_10(test_full_contraction<RowMajor>());

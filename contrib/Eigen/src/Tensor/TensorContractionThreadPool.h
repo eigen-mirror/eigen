@@ -121,6 +121,12 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
       return;
     }
 
+    static constexpr bool kCanUseParallelGemv =
+        IsEvalInSyncMode && std::is_same<LhsScalar, Scalar>::value && std::is_same<RhsScalar, Scalar>::value;
+    if ((n == 1 || m == 1) && tryEvalParallelGemv(internal::bool_constant<kCanUseParallelGemv>{}, m, n, k, buffer)) {
+      return;
+    }
+
     // Compute a set of algorithm parameters:
     // - kernel block sizes (bm, bn, bk)
     // - task grain sizes (number of kernels executed per task: gm, gn)
@@ -292,6 +298,104 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
           }
         },
         this->m_lhs_inner_dim_contiguous, this->m_rhs_inner_dim_contiguous, this->m_rhs_inner_dim_reordered);
+  }
+
+  // Tag-dispatched so C++14 skips instantiating Scalar* pointer conversions for mismatched-scalar contractions.
+  bool tryEvalParallelGemv(internal::bool_constant<false>, Index, Index, Index, Scalar*) const { return false; }
+
+  static constexpr Index gemvChunkAlign(bool col_major) {
+    constexpr Index kCacheLineElems = static_cast<Index>((64 + sizeof(Scalar) - 1) / sizeof(Scalar));
+    constexpr Index kColAlign =
+        numext::maxi<Index>(static_cast<Index>(internal::packet_traits<Scalar>::size) * 8, kCacheLineElems);
+    constexpr Index kRowAlign = numext::maxi<Index>(static_cast<Index>(8), kCacheLineElems);
+    return col_major ? kColAlign : kRowAlign;
+  }
+
+  bool tryEvalParallelGemv(internal::bool_constant<true>, Index m, Index n, Index k, Scalar* buffer) const {
+    if (this->m_device.numThreads() <= 1) return false;
+    const bool matrix_is_right = (m == 1);
+    const Index rows = matrix_is_right ? n : m;
+    const bool col_major = matrix_is_right ? this->m_rhs_contracted_dims_trailing : this->m_lhs_inner_dim_contiguous;
+    const bool row_major =
+        matrix_is_right ? this->m_rhs_contracted_dims_leading : this->m_lhs_contracted_dims_leading;
+    if ((!col_major && !row_major) || (!matrix_is_right && this->m_rhs_inner_dim_reordered)) return false;
+
+    const Index chunk_align = gemvChunkAlign(col_major);
+    const Index total_blocks = rows / chunk_align;
+    if (total_blocks < 2) return false;
+
+    const Scalar* lhs_data = this->m_leftImpl.data();
+    const Scalar* rhs_data = this->m_rightImpl.data();
+    if (lhs_data == nullptr || rhs_data == nullptr) return false;
+
+    const TensorOpCost cost = contractionCost(m, n, m, n, k, /*shard_by_col=*/matrix_is_right, /*prepacked=*/false);
+    const int num_threads =
+        TensorCostModel<ThreadPoolDevice>::numThreads(static_cast<double>(rows), cost, this->m_device.numThreads());
+    if (num_threads <= 1) return false;
+
+    const int num_chunks = static_cast<int>(numext::mini<Index>(static_cast<Index>(num_threads), total_blocks));
+    // Let shardByInnerDim handle narrow m == 1 outputs when sharding along k offers strictly more threads.
+    if (matrix_is_right && num_chunks < this->m_device.numThreads()) {
+      const int num_threads_by_k = numThreadsInnerDim(m, n, k);
+      if (num_threads_by_k > num_chunks && shardByInnerDim(m, n, k, num_chunks, num_threads_by_k)) {
+        return false;
+      }
+    }
+
+    const Scalar* mat_data = matrix_is_right ? rhs_data : lhs_data;
+    const Scalar* vec_data = matrix_is_right ? lhs_data : rhs_data;
+    evalParallelGemv(mat_data, vec_data, rows, k, col_major, matrix_is_right, num_chunks, buffer);
+    return true;
+  }
+
+  // The calling thread executes chunk 0 after tasks are enqueued, and those tasks reference the local barrier and
+  // lambda. A throw here cannot unwind safely, so it terminates, matching EvalParallelContext::run().
+  void evalParallelGemv(const Scalar* mat_data, const Scalar* vec_data, Index rows, Index cols, bool col_major,
+                        bool matrix_is_right, int num_chunks, Scalar* buffer) const noexcept {
+    const Index chunk_align = gemvChunkAlign(col_major);
+    const Index total_blocks = rows / chunk_align;
+    const Index out_stride = matrix_is_right ? static_cast<Index>(1) : rows;
+    const Index base_rows = (total_blocks / static_cast<Index>(num_chunks)) * chunk_align;
+    const Index rem_blocks = total_blocks % static_cast<Index>(num_chunks);
+    using RhsMapper = internal::const_blas_data_mapper<Scalar, Index, ColMajor>;
+    using OutputMapper = internal::blas_data_mapper<Scalar, Index, ColMajor>;
+    const RhsMapper rhs(vec_data, /*stride=*/1);
+    Barrier barrier(static_cast<unsigned int>(num_chunks - 1));
+
+    auto run_chunk = [&](int t) {
+      const Index t_idx = static_cast<Index>(t);
+      const Index r0 = t_idx * base_rows + numext::mini<Index>(t_idx, rem_blocks) * chunk_align;
+      const Index r1 = (t + 1 == num_chunks)
+                           ? rows
+                           : r0 + base_rows + (t_idx < rem_blocks ? chunk_align : static_cast<Index>(0));
+      const Index chunk_rows = r1 - r0;
+      std::fill(buffer + r0, buffer + r1, Scalar(0));
+      // BuiltIn avoids dispatching into a potentially multi-threaded external BLAS backend from pool workers.
+      if (col_major) {
+        using LhsMapper = internal::const_blas_data_mapper<Scalar, Index, ColMajor>;
+        internal::general_matrix_vector_product<Index, Scalar, LhsMapper, ColMajor, false, Scalar, RhsMapper, false,
+                                                BuiltIn>::run(chunk_rows, cols, LhsMapper(mat_data + r0, rows), rhs,
+                                                              buffer + r0, /*resIncr=*/1, Scalar(1));
+      } else {
+        using LhsMapper = internal::const_blas_data_mapper<Scalar, Index, RowMajor>;
+        internal::general_matrix_vector_product<Index, Scalar, LhsMapper, RowMajor, false, Scalar, RhsMapper, false,
+                                                BuiltIn>::run(chunk_rows, cols, LhsMapper(mat_data + r0 * cols, cols),
+                                                              rhs, buffer + r0, /*resIncr=*/1, Scalar(1));
+      }
+      const OutputMapper out_mapper(buffer + r0, out_stride);
+      this->m_output_kernel(out_mapper, this->m_tensor_contraction_params,
+                            matrix_is_right ? static_cast<Index>(0) : r0,
+                            matrix_is_right ? r0 : static_cast<Index>(0),
+                            matrix_is_right ? static_cast<Index>(1) : chunk_rows,
+                            matrix_is_right ? chunk_rows : static_cast<Index>(1));
+      if (t != 0) barrier.Notify();
+    };
+
+    for (int t = 1; t < num_chunks; ++t) {
+      this->m_device.enqueue([&run_chunk, t]() { run_chunk(t); });
+    }
+    run_chunk(0);
+    barrier.Wait();
   }
 
   // ------------------------------------------------------------------------ //
