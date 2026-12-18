@@ -233,6 +233,21 @@ atan2(const Eigen::ArrayBase<LhsDerived>& x, const Eigen::ArrayBase<RhsDerived>&
       const RhsDerived>(x.derived(), exponents.derived());
 }
 
+/** \returns an expression of the coefficient-wise multiply-add \c a * b + c.
+ *
+ * Requires matching scalar types; use \c cast() on the operands to accumulate in wider precision.
+ *
+ * \sa ArrayBase::madd()
+ *
+ * \relates ArrayBase
+ */
+template <typename Arg1Derived, typename Arg2Derived, typename Arg3Derived>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE auto madd(const Eigen::ArrayBase<Arg1Derived>& a,
+                                                const Eigen::ArrayBase<Arg2Derived>& b,
+                                                const Eigen::ArrayBase<Arg3Derived>& c) -> decltype(a.madd(b, c)) {
+  return a.madd(b, c);
+}
+
 namespace internal {
 EIGEN_ARRAY_DECLARE_GLOBAL_EIGEN_UNARY(real, scalar_real_op)
 EIGEN_ARRAY_DECLARE_GLOBAL_EIGEN_UNARY(imag, scalar_imag_op)

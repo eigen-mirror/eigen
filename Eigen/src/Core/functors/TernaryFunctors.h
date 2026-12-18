@@ -47,6 +47,31 @@ struct functor_traits<scalar_boolean_select_op<ThenScalar, ElseScalar, Condition
   };
 };
 
+/** \internal
+ * \brief Template functor to compute the multiply-add \c a * b + c.
+ */
+template <typename Scalar>
+struct scalar_madd_op {
+  using result_type = std::remove_const_t<Scalar>;
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE result_type operator()(const Scalar& a, const Scalar& b,
+                                                               const Scalar& c) const {
+    return internal::pmadd<result_type>(a, b, c);
+  }
+  template <typename Packet>
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(const Packet& a, const Packet& b, const Packet& c) const {
+    return internal::pmadd(a, b, c);
+  }
+};
+
+template <typename Scalar>
+struct functor_traits<scalar_madd_op<Scalar>> {
+  using Scalar_ = std::remove_const_t<Scalar>;
+  enum {
+    Cost = int(NumTraits<Scalar_>::MulCost) + int(NumTraits<Scalar_>::AddCost),
+    PacketAccess = packet_traits<Scalar_>::HasMul && packet_traits<Scalar_>::HasAdd
+  };
+};
+
 }  // end namespace internal
 
 }  // end namespace Eigen

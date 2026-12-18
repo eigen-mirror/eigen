@@ -131,4 +131,87 @@ BENCHMARK_TEMPLATE(BM_AxpyLayout, double, false) AXPY_LAYOUT_SIZES ->Name("AxpyL
 BENCHMARK_TEMPLATE(BM_AxpyLayout, float, true) AXPY_LAYOUT_SIZES ->Name("AxpyMixed_float");
 BENCHMARK_TEMPLATE(BM_AxpyLayout, double, true) AXPY_LAYOUT_SIZES ->Name("AxpyMixed_double");
 #undef AXPY_LAYOUT_SIZES
+
+template <typename Scalar, bool UseMadd>
+static void BM_MulAdd(benchmark::State& state) {
+  const Index n = state.range(0);
+  using Arr = Array<Scalar, Dynamic, 1>;
+  Arr a = Arr::Random(n), b = Arr::Random(n), c = Arr::Random(n), dst(n);
+  EIGEN_IF_CONSTEXPR (UseMadd) {
+    dst = a.madd(b, c);
+  } else {
+    dst = a * b + c;
+  }
+  for (Index i = 0; i < n; ++i) {
+    const long double prod = static_cast<long double>(a(i)) * static_cast<long double>(b(i));
+    const long double expected = prod + static_cast<long double>(c(i));
+    const long double scale = numext::abs(prod) + numext::abs(static_cast<long double>(c(i)));
+    if (!(numext::abs(static_cast<long double>(dst(i)) - expected) <= 4 * NumTraits<Scalar>::epsilon() * scale)) {
+      state.SkipWithError("madd differs from scalar reference");
+      return;
+    }
+  }
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(a.data());
+    benchmark::DoNotOptimize(b.data());
+    benchmark::DoNotOptimize(c.data());
+    EIGEN_IF_CONSTEXPR (UseMadd) {
+      dst = a.madd(b, c);
+    } else {
+      dst = a * b + c;
+    }
+    benchmark::DoNotOptimize(dst.data());
+    benchmark::ClobberMemory();
+  }
+  state.SetItemsProcessed(state.iterations() * n);
+}
+
+template <typename SrcScalar, bool UseMadd>
+static void BM_WideMulAdd(benchmark::State& state) {
+  const Index n = state.range(0);
+  using SrcArr = Array<SrcScalar, Dynamic, 1>;
+  SrcArr a = SrcArr::Random(n), b = SrcArr::Random(n);
+  ArrayXf c = ArrayXf::Random(n), dst(n);
+  EIGEN_IF_CONSTEXPR (UseMadd) {
+    dst = a.template cast<float>().madd(b.template cast<float>(), c);
+  } else {
+    dst = a.template cast<float>() * b.template cast<float>() + c;
+  }
+  for (Index i = 0; i < n; ++i) {
+    const long double prod =
+        static_cast<long double>(static_cast<float>(a(i))) * static_cast<long double>(static_cast<float>(b(i)));
+    const long double expected = prod + static_cast<long double>(c(i));
+    const long double scale = numext::abs(prod) + numext::abs(static_cast<long double>(c(i)));
+    if (!(numext::abs(static_cast<long double>(dst(i)) - expected) <= 4 * NumTraits<float>::epsilon() * scale)) {
+      state.SkipWithError("widening madd differs from scalar reference");
+      return;
+    }
+  }
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(a.data());
+    benchmark::DoNotOptimize(b.data());
+    benchmark::DoNotOptimize(c.data());
+    EIGEN_IF_CONSTEXPR (UseMadd) {
+      dst = a.template cast<float>().madd(b.template cast<float>(), c);
+    } else {
+      dst = a.template cast<float>() * b.template cast<float>() + c;
+    }
+    benchmark::DoNotOptimize(dst.data());
+    benchmark::ClobberMemory();
+  }
+  state.SetItemsProcessed(state.iterations() * n);
+}
+
+#define MADD_SIZES ->Arg(64)->Arg(256)->Arg(1024)->Arg(4096)->Arg(65536)
+#define WIDE_MADD_SIZES ->Arg(64)->Arg(256)->Arg(1024)->Arg(4096)
+BENCHMARK_TEMPLATE(BM_MulAdd, float, false) MADD_SIZES ->Name("MulAdd_unfused_float");
+BENCHMARK_TEMPLATE(BM_MulAdd, float, true) MADD_SIZES ->Name("MulAdd_madd_float");
+BENCHMARK_TEMPLATE(BM_MulAdd, double, false) MADD_SIZES ->Name("MulAdd_unfused_double");
+BENCHMARK_TEMPLATE(BM_MulAdd, double, true) MADD_SIZES ->Name("MulAdd_madd_double");
+BENCHMARK_TEMPLATE(BM_WideMulAdd, bfloat16, false) WIDE_MADD_SIZES ->Name("WideMulAdd_unfused_bf16");
+BENCHMARK_TEMPLATE(BM_WideMulAdd, bfloat16, true) WIDE_MADD_SIZES ->Name("WideMulAdd_madd_bf16");
+BENCHMARK_TEMPLATE(BM_WideMulAdd, Eigen::half, false) WIDE_MADD_SIZES ->Name("WideMulAdd_unfused_half");
+BENCHMARK_TEMPLATE(BM_WideMulAdd, Eigen::half, true) WIDE_MADD_SIZES ->Name("WideMulAdd_madd_half");
+#undef WIDE_MADD_SIZES
+#undef MADD_SIZES
 // clang-format on

@@ -361,3 +361,39 @@ EIGEN_DEVICE_FUNC constexpr inline const CwiseBinaryOp<internal::scalar_zeta_op<
 zeta(const EIGEN_CURRENT_STORAGE_BASE_CLASS<DerivedQ> &q) const {
   return CwiseBinaryOp<internal::scalar_zeta_op<Scalar>, const Derived, const DerivedQ>(this->derived(), q.derived());
 }
+
+/** \returns an expression of the coefficient-wise multiply-add \c (*this) * b + c.
+ *
+ * Requires matching scalar types; use \c cast() on the operands to accumulate in wider precision.
+ * Evaluated through \c internal::pmadd(), so rounding follows the active FMA configuration.
+ *
+ * \sa Eigen::madd()
+ */
+template <typename Arg2Derived, typename Arg3Derived,
+          std::enable_if_t<std::is_same<Scalar, typename Arg2Derived::Scalar>::value &&
+                               std::is_same<Scalar, typename Arg3Derived::Scalar>::value,
+                           int> = 0>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const CwiseTernaryOp<internal::scalar_madd_op<Scalar>, const Derived,
+                                                           const Arg2Derived, const Arg3Derived>
+madd(const EIGEN_CURRENT_STORAGE_BASE_CLASS<Arg2Derived> &b,
+     const EIGEN_CURRENT_STORAGE_BASE_CLASS<Arg3Derived> &c) const {
+  return CwiseTernaryOp<internal::scalar_madd_op<Scalar>, const Derived, const Arg2Derived, const Arg3Derived>(
+      derived(), b.derived(), c.derived());
+}
+
+/** \returns an expression of the coefficient-wise multiply-add \c (*this) * b + c for scalar \a b.
+ *
+ * Requires matching scalar types; use \c cast() to accumulate in wider precision.
+ *
+ * \sa Eigen::madd()
+ */
+template <typename Arg3Derived,
+          std::enable_if_t<std::is_same<Scalar, typename Arg3Derived::Scalar>::value, int> = 0>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const CwiseTernaryOp<
+    internal::scalar_madd_op<Scalar>, const Derived,
+    const typename internal::plain_constant_type<Derived, Scalar>::type, const Arg3Derived>
+madd(const Scalar &b, const EIGEN_CURRENT_STORAGE_BASE_CLASS<Arg3Derived> &c) const {
+  using ConstantExpr = typename internal::plain_constant_type<Derived, Scalar>::type;
+  return CwiseTernaryOp<internal::scalar_madd_op<Scalar>, const Derived, const ConstantExpr, const Arg3Derived>(
+      derived(), ConstantExpr(rows(), cols(), internal::scalar_constant_op<Scalar>(b)), c.derived());
+}

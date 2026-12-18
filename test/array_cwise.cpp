@@ -1947,8 +1947,294 @@ void cast_widening_alignment() {
   cast_peeled_alignment_check_all<float, double>();
 }
 
+namespace test_madd_adl {
+struct AdlScalar {
+  float v;
+  AdlScalar() : v(0.0f) {}
+  explicit AdlScalar(float x) : v(x) {}
+  AdlScalar operator+(const AdlScalar& other) const { return AdlScalar(v + other.v); }
+  AdlScalar operator*(const AdlScalar& other) const { return AdlScalar(v * other.v); }
+  bool operator==(const AdlScalar& other) const { return v == other.v; }
+};
+inline AdlScalar pmadd(const AdlScalar& a, const AdlScalar& b, const AdlScalar& c) {
+  return AdlScalar(a.v * b.v + c.v);
+}
+}  // namespace test_madd_adl
+
+namespace Eigen {
+template <>
+struct NumTraits<test_madd_adl::AdlScalar> : NumTraits<float> {
+  using Real = test_madd_adl::AdlScalar;
+  using NonInteger = test_madd_adl::AdlScalar;
+  using Nested = test_madd_adl::AdlScalar;
+  enum { RequireInitialization = 0 };
+};
+}  // namespace Eigen
+
+template <typename ArrayType>
+void madd_test(const ArrayType& shape_hint) {
+  using Scalar = typename ArrayType::Scalar;
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  const Index rows = shape_hint.rows();
+  const Index cols = shape_hint.cols();
+
+  ArrayType a = random_for_arithmetic<ArrayType>(rows, cols);
+  ArrayType b = random_for_arithmetic<ArrayType>(rows, cols);
+  ArrayType c = random_for_arithmetic<ArrayType>(rows, cols);
+  const Scalar s = random_scalar_for_arithmetic<Scalar>();
+
+  ArrayType got_member = a.madd(b, c);
+  ArrayType got_global = Eigen::madd(a, b, c);
+  ArrayType got_scalar = a.madd(s, c);
+
+  ArrayType ref(rows, cols);
+  ArrayType ref_scalar(rows, cols);
+  for (Index j = 0; j < cols; ++j) {
+    for (Index i = 0; i < rows; ++i) {
+      ref(i, j) = numext::madd(a(i, j), b(i, j), c(i, j));
+      ref_scalar(i, j) = numext::madd(a(i, j), s, c(i, j));
+    }
+  }
+
+  EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsInteger) {
+    VERIFY_IS_CWISE_EQUAL(got_member, ref);
+    VERIFY_IS_CWISE_EQUAL(got_global, ref);
+    VERIFY_IS_CWISE_EQUAL(got_scalar, ref_scalar);
+  } else {
+    VERIFY_IS_CWISE_EQUAL(got_member, got_global);
+    const RealScalar scale = (std::max)(RealScalar(1), max_abs_coeff(a) * max_abs_coeff(b) + max_abs_coeff(c));
+    VERIFY_IS_APPROX_SCALED(got_member, ref, scale);
+    const RealScalar scale_s = (std::max)(RealScalar(1), max_abs_coeff(a) * numext::abs(s) + max_abs_coeff(c));
+    VERIFY_IS_APPROX_SCALED(got_scalar, ref_scalar, scale_s);
+  }
+}
+
+template <typename SrcScalar, typename AccScalar>
+void widening_madd_test(Index rows, Index cols) {
+  using SrcArray = Array<SrcScalar, Dynamic, Dynamic>;
+  using AccArray = Array<AccScalar, Dynamic, Dynamic>;
+  using RealScalar = typename NumTraits<AccScalar>::Real;
+  SrcArray a = SrcArray::Random(rows, cols);
+  SrcArray b = SrcArray::Random(rows, cols);
+  AccArray c = AccArray::Random(rows, cols);
+  const SrcScalar s = internal::random<SrcScalar>();
+
+  AccArray got_member = a.template cast<AccScalar>().madd(b.template cast<AccScalar>(), c);
+  AccArray got_global = Eigen::madd(a.template cast<AccScalar>(), b.template cast<AccScalar>(), c);
+  AccArray got_scalar = a.template cast<AccScalar>().madd(static_cast<AccScalar>(s), c);
+  AccArray ref(rows, cols);
+  AccArray ref_scalar(rows, cols);
+  for (Index j = 0; j < cols; ++j) {
+    for (Index i = 0; i < rows; ++i) {
+      ref(i, j) = numext::madd(static_cast<AccScalar>(a(i, j)), static_cast<AccScalar>(b(i, j)), c(i, j));
+      ref_scalar(i, j) = numext::madd(static_cast<AccScalar>(a(i, j)), static_cast<AccScalar>(s), c(i, j));
+    }
+  }
+  VERIFY_IS_CWISE_EQUAL(got_member, got_global);
+  const RealScalar scale =
+      (std::max)(RealScalar(1),
+                 max_abs_coeff(a.template cast<AccScalar>()) * max_abs_coeff(b.template cast<AccScalar>()) +
+                     max_abs_coeff(c));
+  VERIFY_IS_APPROX_SCALED(got_member, ref, scale);
+  const RealScalar scale_s =
+      (std::max)(RealScalar(1),
+                 max_abs_coeff(a.template cast<AccScalar>()) * numext::abs(static_cast<AccScalar>(s)) +
+                     max_abs_coeff(c));
+  VERIFY_IS_APPROX_SCALED(got_scalar, ref_scalar, scale_s);
+}
+
+template <typename SrcScalar, typename AccScalar>
+void widening_madd_deterministic_test() {
+  // Verify fixed-size and multi-tap accumulation avoids intermediate 16-bit truncation.
+  Array<SrcScalar, 4, 1> fa = Array<SrcScalar, 4, 1>::Constant(SrcScalar(1.0f));
+  Array<SrcScalar, 4, 1> fb = Array<SrcScalar, 4, 1>::Constant(SrcScalar(0.00025f));
+  Array<AccScalar, 4, 1> acc = Array<AccScalar, 4, 1>::Constant(AccScalar(1.0f));
+  for (int step = 0; step < 32; ++step) {
+    acc = Eigen::madd(fa.template cast<AccScalar>(), fb.template cast<AccScalar>(), acc);
+  }
+  const AccScalar expected_acc = AccScalar(1.0f) + AccScalar(32) * static_cast<AccScalar>(SrcScalar(0.00025f));
+  VERIFY_IS_APPROX(acc, (Array<AccScalar, 4, 1>::Constant(expected_acc)));
+
+  // Vectorized 16-bit product overflow check: 300 * 300 > 65504 (max half) without overflow in AccScalar.
+  Array<SrcScalar, 19, 1> oa = Array<SrcScalar, 19, 1>::Constant(SrcScalar(300.0f));
+  Array<SrcScalar, 19, 1> ob = Array<SrcScalar, 19, 1>::Constant(SrcScalar(300.0f));
+  Array<AccScalar, 19, 1> oc = Array<AccScalar, 19, 1>::Constant(AccScalar(-89999.0f));
+  VERIFY_IS_APPROX(Eigen::madd(oa.template cast<AccScalar>(), ob.template cast<AccScalar>(), oc),
+                   (Array<AccScalar, 19, 1>::Constant(AccScalar(1.0f))));
+
+  // Mixed Aligned16 destination with Aligned32 source buffers (guards ternary_evaluator LoadMode forwarding).
+  {
+    constexpr Index n = 64;
+    constexpr Index dst_offset = 16 / Index(sizeof(AccScalar));
+    EIGEN_ALIGN_TO_BOUNDARY(32) SrcScalar a_buf[n];
+    EIGEN_ALIGN_TO_BOUNDARY(32) SrcScalar b_buf[n];
+    EIGEN_ALIGN_TO_BOUNDARY(32) AccScalar c_buf[n];
+    EIGEN_ALIGN_TO_BOUNDARY(32) AccScalar d_buf[n + dst_offset];
+    for (Index i = 0; i < n; ++i) {
+      a_buf[i] = SrcScalar(static_cast<float>((i % 9) - 4) * 0.5f);
+      b_buf[i] = SrcScalar(static_cast<float>((i % 7) - 3) * 0.25f);
+      c_buf[i] = AccScalar(static_cast<double>(i) * 0.125);
+    }
+    for (Index i = 0; i < n + dst_offset; ++i) d_buf[i] = AccScalar(0);
+    const Index len = n - 4;
+    Map<const Array<SrcScalar, Dynamic, 1>, Aligned32> ma(a_buf, len);
+    Map<const Array<SrcScalar, Dynamic, 1>, Aligned32> mb(b_buf, len);
+    Map<const Array<AccScalar, Dynamic, 1>, Aligned32> mc(c_buf, len);
+    Map<Array<AccScalar, Dynamic, 1>, Aligned16> md(d_buf + dst_offset, len);
+    md = ma.template cast<AccScalar>().madd(mb.template cast<AccScalar>(), mc);
+    for (Index i = 0; i < len; ++i) {
+      VERIFY_IS_APPROX(md(i), numext::madd(static_cast<AccScalar>(ma(i)), static_cast<AccScalar>(mb(i)), mc(i)));
+    }
+  }
+}
+
+template <typename A, typename B, typename C, typename = void>
+struct can_member_madd : std::false_type {};
+template <typename A, typename B, typename C>
+struct can_member_madd<A, B, C, decltype(void(std::declval<const A&>().madd(std::declval<const B&>(), std::declval<const C&>())))>
+    : std::true_type {};
+
+template <typename A, typename S, typename C, typename = void>
+struct can_member_madd_scalar : std::false_type {};
+template <typename A, typename S, typename C>
+struct can_member_madd_scalar<
+    A, S, C, decltype(void(std::declval<const A&>().madd(std::declval<const S&>(), std::declval<const C&>())))>
+    : std::true_type {};
+
+template <typename A, typename B, typename C, typename = void>
+struct can_global_madd : std::false_type {};
+template <typename A, typename B, typename C>
+struct can_global_madd<
+    A, B, C, decltype(void(Eigen::madd(std::declval<const A&>(), std::declval<const B&>(), std::declval<const C&>())))>
+    : std::true_type {};
+
+void madd_edge_cases() {
+  // Compile-time SFINAE rejections: scalar types must match (use cast() for widening).
+  STATIC_CHECK((can_member_madd<ArrayXf, ArrayXf, ArrayXf>::value));
+  STATIC_CHECK((can_global_madd<ArrayXf, ArrayXf, ArrayXf>::value));
+  STATIC_CHECK((can_member_madd_scalar<ArrayXf, float, ArrayXf>::value));
+  STATIC_CHECK((!can_member_madd<ArrayXd, ArrayXd, ArrayXf>::value));
+  STATIC_CHECK((!can_global_madd<ArrayXd, ArrayXd, ArrayXf>::value));
+  STATIC_CHECK((!can_member_madd<ArrayXf, ArrayXd, ArrayXd>::value));
+  STATIC_CHECK((!can_global_madd<ArrayXf, ArrayXd, ArrayXd>::value));
+  STATIC_CHECK((!can_member_madd<ArrayXf, ArrayXf, ArrayXd>::value));
+  STATIC_CHECK((!can_global_madd<ArrayXf, ArrayXf, ArrayXd>::value));
+  STATIC_CHECK((!can_member_madd<ArrayXcf, ArrayXcf, ArrayXcd>::value));
+  STATIC_CHECK((!can_member_madd<ArrayX<Eigen::half>, ArrayX<Eigen::half>, ArrayXf>::value));
+  STATIC_CHECK((!can_member_madd<ArrayX<int16_t>, ArrayX<int16_t>, ArrayXf>::value));
+  STATIC_CHECK((!can_member_madd<ArrayX<int16_t>, ArrayX<int16_t>, ArrayX<int32_t>>::value));
+  STATIC_CHECK((!can_member_madd<ArrayX<bool>, ArrayX<bool>, ArrayXf>::value));
+  STATIC_CHECK((!can_member_madd<ArrayXi, ArrayXi, ArrayXcf>::value));
+  STATIC_CHECK((!can_member_madd<ArrayXf, ArrayXf, ArrayXcf>::value));
+  STATIC_CHECK((!can_member_madd_scalar<ArrayXf, float, ArrayXd>::value));
+  STATIC_CHECK((!can_member_madd_scalar<ArrayX<Eigen::half>, Eigen::half, ArrayXf>::value));
+  STATIC_CHECK((!can_member_madd_scalar<ArrayX<int>, int, ArrayXf>::value));
+#if defined(EIGEN_VECTORIZE_SSE2) && !defined(EIGEN_DONT_VECTORIZE)
+  STATIC_CHECK((int(internal::evaluator<decltype(std::declval<const ArrayXf&>().cast<double>().madd(
+                        std::declval<const ArrayXf&>().cast<double>(), std::declval<const ArrayXd&>()))>::Flags) &
+                PacketAccessBit) != 0);
+#endif
+
+#if defined(EIGEN_VECTORIZE_FMA)
+  // FMA contraction check: (1 + 2^-23) * (1 - 2^-23) - 1 == -2^-46 (unfused returns 0).
+  {
+    const float one_p = 1.0f + std::ldexp(1.0f, -23);
+    const float one_m = 1.0f - std::ldexp(1.0f, -23);
+    const float neg_eps2 = -std::ldexp(1.0f, -46);
+    ArrayXf f1 = ArrayXf::Constant(19, one_p);
+    ArrayXf f2 = ArrayXf::Constant(19, one_m);
+    ArrayXf fm1 = ArrayXf::Constant(19, -1.0f);
+    ArrayXf fres = Eigen::madd(f1, f2, fm1);
+    for (Index i = 0; i < fres.size(); ++i) VERIFY_IS_EQUAL(fres(i), neg_eps2);
+  }
+#endif
+
+  // Boundary sizes, in-place aliasing, RowMajor, strided Block, and unaligned Map.
+  for (Index len : {Index(0), Index(1), Index(7), Index(8), Index(9), Index(15), Index(16), Index(17)}) {
+    ArrayXf a = ArrayXf::Random(len);
+    ArrayXf b = ArrayXf::Random(len);
+    ArrayXf acc = ArrayXf::Random(len);
+    ArrayXf expected = acc;
+    for (Index i = 0; i < len; ++i) expected(i) = numext::madd(a(i), b(i), acc(i));
+    acc = a.madd(b, acc);
+    for (Index i = 0; i < len; ++i) VERIFY_IS_APPROX(acc(i), expected(i));
+  }
+  {
+    ArrayXXf empty00(0, 0), empty05(0, 5), empty50(5, 0);
+    VERIFY_IS_EQUAL(empty00.madd(empty00, empty00).eval().size(), Index(0));
+    VERIFY_IS_EQUAL(empty05.madd(empty05, empty05).eval().size(), Index(0));
+    VERIFY_IS_EQUAL(empty50.madd(empty50, empty50).eval().size(), Index(0));
+
+    Array<float, Dynamic, Dynamic, RowMajor> rm_a = Array<float, Dynamic, Dynamic, RowMajor>::Random(5, 19);
+    Array<float, Dynamic, Dynamic, RowMajor> rm_b = Array<float, Dynamic, Dynamic, RowMajor>::Random(5, 19);
+    Array<float, Dynamic, Dynamic, RowMajor> rm_c = Array<float, Dynamic, Dynamic, RowMajor>::Random(5, 19);
+    Array<float, Dynamic, Dynamic, RowMajor> blk_res =
+        rm_a.block(1, 1, 3, 17).madd(rm_b.block(1, 1, 3, 17), rm_c.block(1, 1, 3, 17));
+    for (Index i = 0; i < 3; ++i) {
+      for (Index j = 0; j < 17; ++j) {
+        VERIFY_IS_APPROX(blk_res(i, j), numext::madd(rm_a(i + 1, j + 1), rm_b(i + 1, j + 1), rm_c(i + 1, j + 1)));
+      }
+    }
+
+    float raw_a[24], raw_b[24], raw_c[24];
+    for (Index i = 0; i < 24; ++i) {
+      raw_a[i] = static_cast<float>(i + 1) * 0.25f;
+      raw_b[i] = static_cast<float>(24 - i) * 0.5f;
+      raw_c[i] = static_cast<float>(i) * 0.125f;
+    }
+    for (Index off = 0; off < 4; ++off) {
+      ArrayXf ua = Map<const ArrayXf>(raw_a + off, 19).madd(Map<const ArrayXf>(raw_b + off, 19),
+                                                             Map<const ArrayXf>(raw_c + off, 19));
+      for (Index i = 0; i < 19; ++i) {
+        VERIFY_IS_APPROX(ua(i), numext::madd(raw_a[off + i], raw_b[off + i], raw_c[off + i]));
+      }
+    }
+  }
+
+  // Special values: signed zero, Inf, and NaN.
+  {
+    const float inf = std::numeric_limits<float>::infinity();
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    ArrayXf sa = ArrayXf::Constant(19, -0.0f);
+    ArrayXf sb = ArrayXf::Constant(19, +0.0f);
+    ArrayXf sc = ArrayXf::Constant(19, -0.0f);
+    sa(0) = inf;
+    sb(0) = 2.0f;
+    sc(0) = 1.0f;
+    sa(1) = nan;
+    sb(1) = 1.0f;
+    sc(1) = 1.0f;
+    ArrayXf sres = sa.madd(sb, sc);
+    VERIFY((numext::isinf)(sres(0)) && sres(0) > 0.0f);
+    VERIFY((numext::isnan)(sres(1)));
+    for (Index i = 2; i < 19; ++i) {
+      VERIFY_IS_EQUAL(sres(i), 0.0f);
+      VERIFY((std::signbit)(sres(i)));
+    }
+  }
+
+  // Custom scalar with a sibling pmadd in its namespace must not fail C++14 ADL lookup.
+  {
+    using AdlArray = Array<test_madd_adl::AdlScalar, 4, 1>;
+    AdlArray aa, ab, ac;
+    for (Index i = 0; i < 4; ++i) {
+      aa(i) = test_madd_adl::AdlScalar(static_cast<float>(i + 1));
+      ab(i) = test_madd_adl::AdlScalar(2.0f);
+      ac(i) = test_madd_adl::AdlScalar(0.5f * static_cast<float>(i));
+    }
+    AdlArray ag = aa.madd(ab, ac);
+    for (Index i = 0; i < 4; ++i) {
+      VERIFY_IS_EQUAL(ag(i).v, static_cast<float>(i + 1) * 2.0f + 0.5f * static_cast<float>(i));
+    }
+  }
+}
+
 EIGEN_DECLARE_TEST(array_cwise) {
   CALL_SUBTEST_8(cast_widening_alignment());
+  CALL_SUBTEST_15((widening_madd_deterministic_test<Eigen::half, float>()));
+  CALL_SUBTEST_16((widening_madd_deterministic_test<Eigen::bfloat16, float>()));
+  CALL_SUBTEST_8((widening_madd_deterministic_test<float, double>()));
+  CALL_SUBTEST_8(madd_edge_cases());
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(array_generic(Array<float, 1, 1>()));
     CALL_SUBTEST_2(array_generic(Array22f()));
@@ -2064,6 +2350,27 @@ EIGEN_DECLARE_TEST(array_cwise) {
     CALL_SUBTEST_43(absolute_difference_integer_test<int16_t>());
     CALL_SUBTEST_43(absolute_difference_integer_test<int32_t>());
     CALL_SUBTEST_43(absolute_difference_integer_test<int64_t>());
+    CALL_SUBTEST_1(madd_test(Array<float, 1, 1>()));
+    CALL_SUBTEST_2(madd_test(Array<float, 4, 8>()));
+    CALL_SUBTEST_3(madd_test(Array<double, 4, 4>()));
+    CALL_SUBTEST_3((madd_test(Array<std::complex<double>, 1, 1>())));
+    CALL_SUBTEST_4(madd_test(
+        ArrayXXcf(internal::random<int>(1, EIGEN_TEST_MAX_SIZE), internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
+    CALL_SUBTEST_5(madd_test(
+        ArrayXXf(internal::random<int>(1, EIGEN_TEST_MAX_SIZE), internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
+    CALL_SUBTEST_8(madd_test(
+        ArrayXXi(internal::random<int>(1, EIGEN_TEST_MAX_SIZE), internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
+    CALL_SUBTEST_10(madd_test(Array<uint32_t, Dynamic, Dynamic>(
+        internal::random<int>(1, EIGEN_TEST_MAX_SIZE), internal::random<int>(1, EIGEN_TEST_MAX_SIZE))));
+    CALL_SUBTEST_18((madd_test(ArrayXXcd(5, 5))));
+    CALL_SUBTEST_18((widening_madd_test<std::complex<float>, std::complex<double>>(5, 5)));
+    CALL_SUBTEST_15(madd_test(Array<Eigen::half, 19, 17>()));
+    CALL_SUBTEST_16(madd_test(Array<Eigen::bfloat16, 19, 17>()));
+    CALL_SUBTEST_16((widening_madd_test<Eigen::bfloat16, float>(19, 17)));
+    CALL_SUBTEST_15((widening_madd_test<Eigen::half, float>(19, 17)));
+    CALL_SUBTEST_16((widening_madd_test<Eigen::bfloat16, float>(1, 31)));
+    CALL_SUBTEST_15((widening_madd_test<Eigen::half, float>(1, 31)));
+    CALL_SUBTEST_8((widening_madd_test<float, double>(19, 17)));
   }
 
   for (int i = 0; i < g_repeat; i++) {
