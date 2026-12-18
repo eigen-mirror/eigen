@@ -782,6 +782,30 @@ static void test_load_packet_partial() {
   }
 }
 
+// Matrix-vector contractions reach the matrix-vector kernels with the matrix behind a mapper that returns coefficients
+// by value, so a kernel must not read the neighbor of a coefficient through its address. The real matrix times
+// complex vector case is the one where the matrix and the result scalar differ.
+template <typename LhsScalar, typename RhsScalar>
+static void test_column_major_matrix_vector() {
+  using ResScalar = decltype(LhsScalar() * RhsScalar());
+  Eigen::array<DimPair, 1> dims{{DimPair(1, 0)}};
+  for (Index rows : {2, 3, 5, 9, 17, 33}) {
+    for (Index cols : {1, 2, 3, 7, 16, 17}) {
+      Tensor<LhsScalar, 2, ColMajor> matrix(rows, cols);
+      Tensor<RhsScalar, 1, ColMajor> vector(cols);
+      matrix.setRandom();
+      vector.setRandom();
+      Tensor<ResScalar, 1, ColMajor> result = matrix.contract(vector, dims);
+      VERIFY_IS_EQUAL(result.dimension(0), rows);
+      for (Index i = 0; i < rows; ++i) {
+        ResScalar expected(0);
+        for (Index j = 0; j < cols; ++j) expected += matrix(i, j) * vector(j);
+        VERIFY_IS_APPROX(result(i), expected);
+      }
+    }
+  }
+}
+
 EIGEN_DECLARE_TEST(tensor_contraction) {
   CALL_SUBTEST_1(test_evals<ColMajor>());
   CALL_SUBTEST_1(test_evals<RowMajor>());
@@ -816,6 +840,11 @@ EIGEN_DECLARE_TEST(tensor_contraction) {
   CALL_SUBTEST_6(test_tensor_vector<RowMajor>());
   CALL_SUBTEST_6(test_tensor_vector_reordered<ColMajor>());
   CALL_SUBTEST_6(test_tensor_vector_reordered<RowMajor>());
+  CALL_SUBTEST_6((test_column_major_matrix_vector<float, float>()));
+  CALL_SUBTEST_6((test_column_major_matrix_vector<double, double>()));
+  CALL_SUBTEST_6((test_column_major_matrix_vector<std::complex<double>, std::complex<double>>()));
+  CALL_SUBTEST_6((test_column_major_matrix_vector<float, std::complex<float>>()));
+  CALL_SUBTEST_6((test_column_major_matrix_vector<double, std::complex<double>>()));
   CALL_SUBTEST_7(test_small_blocking_factors<ColMajor>());
   CALL_SUBTEST_7(test_small_blocking_factors<RowMajor>());
   CALL_SUBTEST_7(test_tensor_product<ColMajor>());

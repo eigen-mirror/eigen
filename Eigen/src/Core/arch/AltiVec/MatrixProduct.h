@@ -2779,8 +2779,16 @@ EIGEN_ALWAYS_INLINE void convertArrayPointerBF16toF32DupOne(float* result, Index
   Packet4f dup[4 * 4];
   Packet8bf data[4];
 
+  // A packed group of r rows holds 2 * r coefficients per pair of depth steps, r for a last odd step. Read no more:
+  // the last group ends the packed block.
+  const Index group_rows = lhsExtraRows ? extra_rows : 4;
+  const Index count = odd ? group_rows : 2 * group_rows;
   for (Index i = 0; i < size; i++) {
-    data[i] = ploadu<Packet8bf>(src + rows * i);
+    EIGEN_IF_CONSTEXPR (lhsExtraRows || odd) {
+      data[i] = ploadu_partial<Packet8bf>(src + rows * i, count);
+    } else {
+      data[i] = ploadu<Packet8bf>(src + rows * i);
+    }
   }
 
   for (Index i = 0, j = 0; i < size; i++, j += 4) {
@@ -2939,7 +2947,9 @@ EIGEN_ALWAYS_INLINE void KLoop(const float* indexA, const float* indexB, Packet4
     loadTwoRhsFloat32<zero>(indexB + k * 4, strideB, i, rhs[i + 0], rhs[i + 1]);
   }
   EIGEN_IF_CONSTEXPR (rhsExtraCols) {
-    loadTwoRhsFloat32<zero>(indexB + k * extra_cols - offsetB, strideB, real_rhs, rhs[real_rhs + 0], rhs[real_rhs + 1]);
+    // The extra columns' panel starts extra_cols * offsetB past the panel start, and indexB is 4 * offsetB past it.
+    loadTwoRhsFloat32<zero>(indexB + k * extra_cols - (4 - extra_cols) * offsetB, strideB, real_rhs, rhs[real_rhs + 0],
+                            rhs[real_rhs + 1]);
   }
 
   indexA += 2 * k * 4;
@@ -3031,11 +3041,11 @@ void colVSXLoopBodyExtra(Index col, Index depth, Index cols, Index rows, const P
 
 template <Index size, bool lhsExtraRows = false>
 EIGEN_ALWAYS_INLINE void colVSXLoops(Index depth, Index cols, Index rows, const Packet4f& pAlpha,
-                                     const bfloat16* indexA, const float* indexA2, const float* blockB2, Index strideA,
-                                     Index strideB, Index offsetB, float* result2) {
+                                     const bfloat16* indexA, const float* indexA2, const float* blockB2, Index strideB,
+                                     Index offsetB, float* result2) {
   Index delta_rows = 2 * (lhsExtraRows ? (rows & 3) : size);
   for (Index row = 0; row < size; row += 4) {
-    convertArrayPointerBF16toF32Dup<lhsExtraRows>(const_cast<float*>(indexA2), strideA, delta_rows, indexA, row,
+    convertArrayPointerBF16toF32Dup<lhsExtraRows>(const_cast<float*>(indexA2), depth, delta_rows, indexA, row,
                                                   rows & 3);
 
     const float* blockB = blockB2;
@@ -3060,11 +3070,10 @@ EIGEN_ALWAYS_INLINE void colVSXLoops(Index depth, Index cols, Index rows, const 
 template <Index size>
 EIGEN_ALWAYS_INLINE void calcVSXColLoops(const bfloat16*& indexA, const float* indexA2, Index& row, Index depth,
                                          Index cols, Index rows, const Packet4f& pAlpha, const float* indexB,
-                                         Index strideA, Index strideB, Index offsetA, Index offsetB, Index bigSuffix,
-                                         float* result) {
+                                         Index strideB, Index offsetA, Index offsetB, Index bigSuffix, float* result) {
   if ((size == 16) || (rows & size)) {
     indexA += size * offsetA;
-    colVSXLoops<size>(depth, cols, rows, pAlpha, indexA, indexA2, indexB, strideA, strideB, offsetB, result + row);
+    colVSXLoops<size>(depth, cols, rows, pAlpha, indexA, indexA2, indexB, strideB, offsetB, result + row);
     row += size;
     indexA += bigSuffix * size / 16;
   }
@@ -3076,7 +3085,13 @@ EIGEN_ALWAYS_INLINE void convertBF16toF32(Index& i, float* result, Index rows, c
   while (i + size <= rows) {
     PacketBlock<Packet8bf, (size + 7) / 8> r32;
     const MapperIndex mapperRow = convert_index<MapperIndex>(i);
-    r32.packet[0] = src.template loadPacket<Packet8bf>(mapperRow);
+    EIGEN_IF_CONSTEXPR (size < 8) {
+      // Only the 4 or rows & 3 rows left exist: do not read the rest of the packet.
+      const MapperIndex count = convert_index<MapperIndex>(size == 1 ? rows - i : size);
+      r32.packet[0] = src.template loadPacketPartial<Packet8bf>(mapperRow, count);
+    } else {
+      r32.packet[0] = src.template loadPacket<Packet8bf>(mapperRow);
+    }
     EIGEN_IF_CONSTEXPR (size >= 16) {
       r32.packet[1] = src.template loadPacket<Packet8bf>(mapperRow + 8);
     }
@@ -3161,34 +3176,44 @@ void gemmbfloat16(const DataMapper& res, const bfloat16* indexA, const bfloat16*
   if (strideA == -1) strideA = depth;
   if (strideB == -1) strideB = depth;
 
-  ei_declare_aligned_stack_constructed_variable(float, result, cols* rows, 0);
-  ei_declare_aligned_stack_constructed_variable(float, indexB2, strideB* cols, 0);
-  ei_declare_aligned_stack_constructed_variable(float, indexA2, ((strideA + 1) & -2) * 4 * 2, 0);
+  // Packed B holds panels of 4 columns, then one of the cols & 3 left, taking strideB coefficients per column. The
+  // last panel ends after offsetB + depth per column: the packer writes nothing past its data.
+  Index last_panel_cols = cols & 3;
+  if (last_panel_cols == 0 && cols > 0) last_panel_cols = 4;
+  const Index sizeB = (cols - last_panel_cols) * strideB + last_panel_cols * (offsetB + depth);
+
+  // The conversion back to bfloat16 loads whole packets of 8 floats: pad the array and zero the padding.
+  const Index result_size = cols * rows;
+  ei_declare_aligned_stack_constructed_variable(float, result, paddedForPacket8(result_size), 0);
+  zeroPacket8Padding(result, result_size);
+  // The kernel loads whole packets of the last panel: pad the converted copy of B by the longest overshoot.
+  ei_declare_aligned_stack_constructed_variable(float, indexB2, sizeB + 8, 0);
+  ei_declare_aligned_stack_constructed_variable(float, indexA2, ((depth + 1) & -2) * 4 * 2, 0);
 
   convertArrayBF16toF32<DataMapper>(result, cols, rows, res);
-  convertArrayPointerBF16toF32(indexB2, cols, strideB, const_cast<bfloat16*>(indexB));
+  convertArrayPointerBF16toF32(indexB2, 1, sizeB, const_cast<bfloat16*>(indexB));
+  std::fill_n(indexB2 + sizeB, 8, 0.0f);
 
   Index bigSuffix = 2 * 8 * (strideA - offsetA);
   float* indexBF32 = indexB2 + 4 * offsetB;
-  offsetB *= 3;
   strideB *= 2;
 
   Index row = 0;
   // LHS (8x16) block
   while (row + 16 <= rows) {
-    calcVSXColLoops<16>(indexA, indexA2, row, depth, cols, rows, pAlpha, indexBF32, strideA, strideB, offsetA, offsetB,
+    calcVSXColLoops<16>(indexA, indexA2, row, depth, cols, rows, pAlpha, indexBF32, strideB, offsetA, offsetB,
                         bigSuffix, result);
   }
   // LHS (8x8) block
-  calcVSXColLoops<8>(indexA, indexA2, row, depth, cols, rows, pAlpha, indexBF32, strideA, strideB, offsetA, offsetB,
-                     bigSuffix, result);
+  calcVSXColLoops<8>(indexA, indexA2, row, depth, cols, rows, pAlpha, indexBF32, strideB, offsetA, offsetB, bigSuffix,
+                     result);
   // LHS (8x4) block
-  calcVSXColLoops<4>(indexA, indexA2, row, depth, cols, rows, pAlpha, indexBF32, strideA, strideB, offsetA, offsetB,
-                     bigSuffix, result);
+  calcVSXColLoops<4>(indexA, indexA2, row, depth, cols, rows, pAlpha, indexBF32, strideB, offsetA, offsetB, bigSuffix,
+                     result);
   // extra rows
   if (rows & 3) {
-    // This index is the beginning of remaining block.
-    colVSXLoops<4, true>(depth, cols, rows, pAlpha, indexA, indexA2, indexBF32, strideA, strideB, offsetB,
+    // The remaining block starts after an offset of offsetA coefficients per row.
+    colVSXLoops<4, true>(depth, cols, rows, pAlpha, indexA + (rows & 3) * offsetA, indexA2, indexBF32, strideB, offsetB,
                          result + row);
   }
 

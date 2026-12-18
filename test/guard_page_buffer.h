@@ -47,10 +47,12 @@ class GuardPageBuffer {
 #endif
   }
 
-  // The last start aligned to `alignment` bytes from which n_elems fit before the guard page.
+  // The last start aligned to `alignment` bytes from which n_elems fit before the guard page. An alignment below
+  // alignof(Scalar), such as an EIGEN_DEFAULT_ALIGN_BYTES of 0 without vectorization, is raised to alignof(Scalar).
   template <typename Scalar>
   Scalar* place_at_end(std::size_t n_elems, std::size_t alignment = alignof(Scalar)) const {
     VERIFY(n_elems * sizeof(Scalar) <= end_);
+    alignment = (std::max)(alignment, alignof(Scalar));
     const std::uintptr_t start = reinterpret_cast<std::uintptr_t>(raw_ + end_ - n_elems * sizeof(Scalar));
     return reinterpret_cast<Scalar*>(start - start % alignment);
   }

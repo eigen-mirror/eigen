@@ -12,6 +12,29 @@
 #include "guard_page_buffer.h"
 #include <Eigen/LU>
 
+// The GEMV kernels take the addressable-coefficient fast path only for the BLAS mappers with a unit inner stride whose
+// storage order is the kernel's. Mappers that compute their coefficients, such as the tensor contraction mappers,
+// return them by value and must not take it.
+template <int>
+void gemv_mapper_contiguity() {
+  using internal::blas_data_mapper;
+  using internal::const_blas_data_mapper;
+  using internal::gemv_mapper_is_contiguous;
+  // The mappers the Core, triangular and BLAS GEMV callers and Tensor evalGemvDirect pass.
+  STATIC_CHECK((gemv_mapper_is_contiguous<const_blas_data_mapper<float, Index, ColMajor>, ColMajor>::value));
+  STATIC_CHECK((gemv_mapper_is_contiguous<const_blas_data_mapper<double, Index, RowMajor>, RowMajor>::value));
+  STATIC_CHECK((gemv_mapper_is_contiguous<blas_data_mapper<float, Index, ColMajor, Unaligned, 1>, ColMajor>::value));
+  STATIC_CHECK((gemv_mapper_is_contiguous<blas_data_mapper<double, Index, RowMajor, Unaligned, 1>, RowMajor>::value));
+  // A storage order other than the kernel's, or a non-unit inner stride.
+  STATIC_CHECK((!gemv_mapper_is_contiguous<const_blas_data_mapper<float, Index, ColMajor>, RowMajor>::value));
+  STATIC_CHECK((!gemv_mapper_is_contiguous<const_blas_data_mapper<float, Index, RowMajor>, ColMajor>::value));
+  STATIC_CHECK((!gemv_mapper_is_contiguous<blas_data_mapper<float, Index, ColMajor, Unaligned, 2>, ColMajor>::value));
+  // A mapper that is not a BLAS mapper.
+  struct ByValueMapper {};
+  STATIC_CHECK((!gemv_mapper_is_contiguous<ByValueMapper, ColMajor>::value));
+  STATIC_CHECK((!gemv_mapper_is_contiguous<ByValueMapper, RowMajor>::value));
+}
+
 #if defined(__unix__)
 
 #if defined(EIGEN_VECTORIZE_ALTIVEC) || defined(EIGEN_VECTORIZE_VSX)
@@ -104,6 +127,111 @@ void gebp_guard_page_tail() {
   }
 }
 #endif
+
+// Column-major GEMV on bfloat16 with every operand against a guard page: the kernel may read no further than the
+// rows and columns it was given, whether x is contiguous or strided.
+template <int>
+void gemv_bfloat16_col_major_tail() {
+  using MatrixType = Matrix<bfloat16, Dynamic, Dynamic>;
+  using VectorType = Matrix<bfloat16, Dynamic, 1>;
+  using FloatMatrix = Matrix<float, Dynamic, Dynamic>;
+  using FloatVector = Matrix<float, Dynamic, 1>;
+  const test::GuardPageBuffer arenaA(40 * 140 * sizeof(bfloat16));
+  const test::GuardPageBuffer arenaX(140 * 2 * sizeof(bfloat16));
+  const test::GuardPageBuffer arenaY(40 * sizeof(bfloat16));
+
+  for (Index rows : {1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 15, 16, 17, 23, 24, 25, 31, 32, 33}) {
+    // From 128 columns on, x is split in blocks of 16 or 8 columns, and the last block ends where x does.
+    for (Index cols : {1, 2, 3, 4, 5, 7, 8, 9, 10, 15, 16, 17, 128, 131, 137}) {
+      for (Index incr : {1, 2}) {
+        // Entries in {-1, 0, 1} make every partial sum an integer of magnitude <= cols < 2^8, which bfloat16 holds
+        // exactly: the product is exact whatever type and order a kernel accumulates in.
+        const FloatMatrix A = FloatMatrix::Random(rows, cols).cwiseSign();
+        const FloatVector x = FloatVector::Random(cols).cwiseSign();
+        bfloat16* a = arenaA.place_at_end<bfloat16>(rows * cols);
+        Map<MatrixType>(a, rows, cols) = A.cast<bfloat16>();
+        bfloat16* xs = arenaX.place_at_end<bfloat16>((cols - 1) * incr + 1);
+        Map<VectorType, 0, InnerStride<Dynamic>> xm(xs, cols, InnerStride<Dynamic>(incr));
+        xm = x.cast<bfloat16>();
+        bfloat16* y = arenaY.place_at_end<bfloat16>(rows);
+        Map<VectorType> ym(y, rows);
+        ym.setZero();
+
+        ym.noalias() = Map<const MatrixType>(a, rows, cols) * xm;
+
+        const FloatVector expected = A * x;
+        VERIFY_IS_CWISE_EQUAL(ym.cast<float>(), expected);
+      }
+    }
+  }
+}
+
+// GEBP on bfloat16 with packed blocks in panel mode (stride > offset + depth), as triangular products and solves
+// pack them. The kernel must read exactly the packed data: the blocks end at a guard page, and the unwritten gaps
+// between panels hold NaN.
+template <int>
+void gebp_bfloat16_panel_mode() {
+  using Traits = internal::gebp_traits<bfloat16, bfloat16>;
+  using ResMapper = internal::blas_data_mapper<bfloat16, Index, ColMajor>;
+  using Mapper = internal::const_blas_data_mapper<bfloat16, Index, ColMajor>;
+  using FloatMatrix = Matrix<float, Dynamic, Dynamic>;
+  using BfMatrix = Matrix<bfloat16, Dynamic, Dynamic>;
+  internal::gemm_pack_lhs<bfloat16, Index, Mapper, Traits::mr, Traits::LhsProgress, typename Traits::LhsPacket4Packing,
+                          ColMajor, false, true>
+      pack_lhs;
+  internal::gemm_pack_rhs<bfloat16, Index, Mapper, Traits::nr, ColMajor, false, true> pack_rhs;
+  internal::gebp_kernel<bfloat16, bfloat16, Index, ResMapper, Traits::mr, Traits::nr, false, false> gebp;
+
+  const bfloat16 poison = numext::bit_cast<bfloat16>(uint16_t(0x7fc1));
+  const Index maxSize = 40 * 24;
+  const test::GuardPageBuffer arenaA(maxSize * sizeof(bfloat16));
+  const test::GuardPageBuffer arenaB(maxSize * sizeof(bfloat16));
+  const test::GuardPageBuffer arenaC(40 * 40 * sizeof(bfloat16));
+
+  // Copies the written prefix of a poisoned scratch block to the end of an arena and returns its start.
+  auto place = [&](const test::GuardPageBuffer& arena, const BfMatrix& scratch) {
+    Index used = scratch.size();
+    while (used > 0 && (numext::isnan)(float(scratch.data()[used - 1]))) --used;
+    bfloat16* block = arena.place_at_end<bfloat16>(used, EIGEN_DEFAULT_ALIGN_BYTES);
+    std::copy_n(scratch.data(), used, block);
+    return block;
+  };
+
+  for (Index m : {1, 3, 4, 5, 8, 9, 12, 16, 17, 24, 33}) {
+    // The loop over several column panels followed by the extra-columns panel needs at least 16 (VSX) or 32 (MMA)
+    // columns.
+    for (Index n : {1, 2, 3, 4, 5, 9, 17, 19, 35}) {
+      for (Index k : {1, 2, 3, 8, 9}) {
+        for (Index offset : {0, 3}) {
+          for (Index pad : {0, 2}) {
+            const Index stride = offset + k + pad;
+            // As in gemv_bfloat16_col_major_tail: |C0 + 2 * A * B| <= 1 + 2 * k is an integer that bfloat16 holds
+            // exactly, so the product is exact.
+            const FloatMatrix A = FloatMatrix::Random(m, k).cwiseSign();
+            const FloatMatrix B = FloatMatrix::Random(k, n).cwiseSign();
+            const FloatMatrix C0 = FloatMatrix::Random(m, n).cwiseSign();
+            const BfMatrix Ab = A.cast<bfloat16>(), Bb = B.cast<bfloat16>();
+
+            BfMatrix scratchA = BfMatrix::Constant(m * stride + 1, 1, poison);
+            BfMatrix scratchB = BfMatrix::Constant(n * stride + 1, 1, poison);
+            pack_lhs(scratchA.data(), Mapper(Ab.data(), Ab.outerStride()), k, m, stride, offset);
+            pack_rhs(scratchB.data(), Mapper(Bb.data(), Bb.outerStride()), k, n, stride, offset);
+            const bfloat16* blockA = place(arenaA, scratchA);
+            const bfloat16* blockB = place(arenaB, scratchB);
+
+            bfloat16* C = arenaC.place_at_end<bfloat16>(m * n);
+            Map<BfMatrix>(C, m, n) = C0.cast<bfloat16>();
+            const bfloat16 alpha(2);
+            gebp(ResMapper(C, m), blockA, blockB, m, k, n, alpha, stride, stride, offset, offset);
+
+            const FloatMatrix expected = C0 + 2.0f * (A * B);
+            VERIFY_IS_CWISE_EQUAL(Map<BfMatrix>(C, m, n).cast<float>(), expected);
+          }
+        }
+      }
+    }
+  }
+}
 #endif
 
 template <typename T>
@@ -444,9 +572,58 @@ void gemm_padded_scaled_product() {
   VERIFY_IS_EQUAL(storage.bottomRows(1), Mat::Constant(1, cols, Scalar(7)));
 }
 
+// The bfloat16 kernels accumulate in a float scratch array that lives on the heap above EIGEN_STACK_ALLOCATION_LIMIT.
+// Sizes that are not multiples of 8 end that array inside a packet of the conversion back to bfloat16.
+template <int>
+void bfloat16_products_above_stack_limit() {
+  using FloatMatrix = Matrix<float, Dynamic, Dynamic>;
+  using BfMatrix = Matrix<bfloat16, Dynamic, Dynamic>;
+  const Index limit = EIGEN_STACK_ALLOCATION_LIMIT / Index(sizeof(float));
+  // Entries in {-1, 0, 1} make the products exact in bfloat16 (see gemv_bfloat16_col_major_tail).
+  const Index rows = limit + 3;
+  const Index cols = 9;
+  const FloatMatrix A = FloatMatrix::Random(rows, cols).cwiseSign();
+  const Matrix<float, Dynamic, 1> x = Matrix<float, Dynamic, 1>::Random(cols).cwiseSign();
+  const BfMatrix Ab = A.cast<bfloat16>();
+  const Matrix<bfloat16, Dynamic, 1> xb = x.cast<bfloat16>();
+  const Matrix<bfloat16, Dynamic, Dynamic, RowMajor> Arb = Ab;
+  const Matrix<float, Dynamic, 1> expected = A * x;
+  Matrix<bfloat16, Dynamic, 1> y = Matrix<bfloat16, Dynamic, 1>::Zero(rows);
+  y.noalias() = Ab * xb;
+  VERIFY_IS_CWISE_EQUAL(y.cast<float>(), expected);
+  y.setZero();
+  y.noalias() = Arb * xb;
+  VERIFY_IS_CWISE_EQUAL(y.cast<float>(), expected);
+
+  // A dense product accumulates in float and never reaches the bfloat16 GEBP kernel, so run the kernel itself, on a
+  // result whose rows * cols floats exceed the limit, with rows * cols % 8 != 0.
+  using Traits = internal::gebp_traits<bfloat16, bfloat16>;
+  using ResMapper = internal::blas_data_mapper<bfloat16, Index, ColMajor>;
+  using Mapper = internal::const_blas_data_mapper<bfloat16, Index, ColMajor>;
+  const Index m = 185, n = limit / m + 6, depth = 8;
+  const FloatMatrix C = FloatMatrix::Random(m, depth).cwiseSign();
+  const FloatMatrix B = FloatMatrix::Random(depth, n).cwiseSign();
+  const BfMatrix Cb = C.cast<bfloat16>(), Bb = B.cast<bfloat16>();
+  Matrix<bfloat16, Dynamic, 1> blockA(m * depth), blockB(depth * n);
+  internal::gemm_pack_lhs<bfloat16, Index, Mapper, Traits::mr, Traits::LhsProgress, typename Traits::LhsPacket4Packing,
+                          ColMajor>()(blockA.data(), Mapper(Cb.data(), m), depth, m);
+  internal::gemm_pack_rhs<bfloat16, Index, Mapper, Traits::nr, ColMajor>()(blockB.data(), Mapper(Bb.data(), depth),
+                                                                           depth, n);
+  BfMatrix product = BfMatrix::Zero(m, n);
+  internal::gebp_kernel<bfloat16, bfloat16, Index, ResMapper, Traits::mr, Traits::nr, false, false>()(
+      ResMapper(product.data(), m), blockA.data(), blockB.data(), m, depth, n, bfloat16(1));
+  VERIFY_IS_CWISE_EQUAL(product.cast<float>(), FloatMatrix(C * B));
+}
+
 EIGEN_DECLARE_TEST(product_large) {
+  CALL_SUBTEST_11(gemv_mapper_contiguity<0>());
+  CALL_SUBTEST_11(bfloat16_products_above_stack_limit<0>());
 #if (defined(EIGEN_VECTORIZE_ALTIVEC) || defined(EIGEN_VECTORIZE_VSX)) && defined(__unix__)
   CALL_SUBTEST_11(gemv_bfloat16_strided_tail<0>());
+#endif
+#if defined(__unix__)
+  CALL_SUBTEST_11(gemv_bfloat16_col_major_tail<0>());
+  CALL_SUBTEST_11(gebp_bfloat16_panel_mode<0>());
 #endif
   CALL_SUBTEST_1(gemm_padded_scaled_product<float>());
   CALL_SUBTEST_2(gemm_padded_scaled_product<double>());

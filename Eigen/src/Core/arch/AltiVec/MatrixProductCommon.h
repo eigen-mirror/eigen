@@ -21,6 +21,15 @@ namespace internal {
 template <typename Mapper>
 using mapper_index_t = decltype(std::declval<const Mapper&>().stride());
 
+// The kernels convert their float scratch arrays back to bfloat16 in whole packets of 8 floats, column by column. The
+// last packet of a column of `rows` floats starts at row rows & ~7, so for the last column it reads up to
+// 8 - (rows & 7) <= 7 floats past the array: with rows = 9 and 2 columns, floats 17 to 24 of an 18-float array.
+// Allocate the array with paddedForPacket8(size) floats and zero the padding with zeroPacket8Padding().
+EIGEN_ALWAYS_INLINE Index paddedForPacket8(Index size) { return size + 7; }
+
+// Zeroes the padding after `size` floats, so that the last packet is read with no indeterminate lanes.
+EIGEN_ALWAYS_INLINE void zeroPacket8Padding(float* data, Index size) { std::fill_n(data + size, 7, 0.0f); }
+
 template <typename Scalar, typename Packet, typename DataMapper, const Index accRows, const Index accCols>
 EIGEN_ALWAYS_INLINE void gemm_extra_row(const DataMapper& res, const Scalar* lhs_base, const Scalar* rhs_base,
                                         Index depth, Index strideA, Index offsetA, Index strideB, Index row, Index rows,
@@ -72,7 +81,11 @@ template <Index num_acc, Index size = 4>
 EIGEN_ALWAYS_INLINE void outputVecResults(Packet4f (&acc)[num_acc][size], float* result, const Packet4f& pAlpha);
 
 template <typename RhsMapper, bool linear, typename Index>
-EIGEN_ALWAYS_INLINE Packet8bf loadColData(RhsMapper& rhs, Index j);
+EIGEN_ALWAYS_INLINE Packet8bf loadColData(RhsMapper& rhs, Index j, Index count, Index avail);
+
+template <typename LhsMapper>
+EIGEN_ALWAYS_INLINE Packet8bf loadColRows(const LhsMapper& lhs, mapper_index_t<LhsMapper> row,
+                                          mapper_index_t<LhsMapper> col, Index rows_left);
 
 template <typename Packet>
 EIGEN_ALWAYS_INLINE Packet ploadLhs(const __UNPACK_TYPE__(Packet) * lhs);
