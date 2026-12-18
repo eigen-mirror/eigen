@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #define EIGEN_TEST_ANNOYING_SCALAR_DONT_THROW
+#define EIGEN_RUNTIME_NO_MALLOC
 
 #include "main.h"
 
@@ -806,6 +807,17 @@ static void test_column_major_matrix_vector() {
   }
 }
 
+template <int DataLayout, typename Scalar>
+static void test_gemv_const_and_output_kernel_default() {
+  tensor_test::test_gemv_const_and_output_kernel<DataLayout, Scalar>(
+      [](auto& dst, const auto& expr, bool forbid_malloc) {
+        // Ensure const-input GEMV contractions do not fall back to heap-allocating evalGemm packing.
+        if (forbid_malloc) Eigen::internal::set_is_malloc_allowed(false);
+        dst = expr;
+        if (forbid_malloc) Eigen::internal::set_is_malloc_allowed(true);
+      });
+}
+
 EIGEN_DECLARE_TEST(tensor_contraction) {
   CALL_SUBTEST_1(test_evals<ColMajor>());
   CALL_SUBTEST_1(test_evals<RowMajor>());
@@ -845,6 +857,10 @@ EIGEN_DECLARE_TEST(tensor_contraction) {
   CALL_SUBTEST_6((test_column_major_matrix_vector<std::complex<double>, std::complex<double>>()));
   CALL_SUBTEST_6((test_column_major_matrix_vector<float, std::complex<float>>()));
   CALL_SUBTEST_6((test_column_major_matrix_vector<double, std::complex<double>>()));
+  CALL_SUBTEST_6((test_gemv_const_and_output_kernel_default<ColMajor, float>()));
+  CALL_SUBTEST_6((test_gemv_const_and_output_kernel_default<RowMajor, float>()));
+  CALL_SUBTEST_6((test_gemv_const_and_output_kernel_default<ColMajor, double>()));
+  CALL_SUBTEST_6((test_gemv_const_and_output_kernel_default<RowMajor, double>()));
   CALL_SUBTEST_7(test_small_blocking_factors<ColMajor>());
   CALL_SUBTEST_7(test_small_blocking_factors<RowMajor>());
   CALL_SUBTEST_7(test_tensor_product<ColMajor>());

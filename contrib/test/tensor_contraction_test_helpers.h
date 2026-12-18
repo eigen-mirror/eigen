@@ -9,6 +9,8 @@
 #define EIGEN_TENSOR_CONTRACTION_TEST_HELPERS_H
 
 #include <cmath>
+#include <cstddef>
+#include <vector>
 
 #include <contrib/Eigen/Tensor>
 
@@ -361,6 +363,119 @@ void test_rank0_operand_contraction(const Assign& assign) {
   Tensor<float, 0, DataLayout> scalar_scalar;
   assign(scalar_scalar, scalar1.contract(scalar2, no_dims));
   VERIFY_IS_APPROX(scalar_scalar(), -6.0f);
+}
+
+// Channel-indexed output kernel that validates output coordinates against the
+// contraction's (m_i_size, m_j_size) contract and adds a per-channel bias.
+template <typename Scalar>
+struct ChannelBiasOutputKernel {
+  const Scalar* bias;
+  Index expected_i_size;
+  Index expected_j_size;
+  bool expected_swapped;
+
+  template <typename StorageIndex, typename ResScalar>
+  EIGEN_ALWAYS_INLINE void operator()(
+      const Eigen::internal::blas_data_mapper<ResScalar, StorageIndex, Eigen::ColMajor>& output_mapper,
+      const Eigen::TensorContractionParams& params, StorageIndex i, StorageIndex j, StorageIndex num_rows,
+      StorageIndex num_cols) const {
+    VERIFY_IS_EQUAL(params.swapped_arguments, expected_swapped);
+    VERIFY(i >= 0 && j >= 0 && num_rows >= 0 && num_cols >= 0);
+    VERIFY(i + num_rows <= expected_i_size && j + num_cols <= expected_j_size);
+    for (StorageIndex c = 0; c < num_cols; ++c) {
+      for (StorageIndex r = 0; r < num_rows; ++r) {
+        output_mapper(r, c) += bias[i + r] + Scalar(j + c) * Scalar(0.125);
+      }
+    }
+  }
+};
+
+template <int DataLayout, typename Scalar, typename Assign>
+void test_gemv_const_and_output_kernel(const Assign& assign) {
+  struct Shape {
+    Index m;
+    Index k;
+    Index n;
+  };
+  const Shape shapes[] = {
+      {1, 1, 1},     {1, 3, 16},  {1, 33, 1},  {1, 33, 65},  {1, 65, 129},
+      {1, 257, 513}, {16, 3, 1},  {33, 65, 1}, {65, 129, 1}, {513, 257, 1},
+  };
+  const DimPair axes[] = {DimPair(1, 0), DimPair(1, 1), DimPair(0, 0), DimPair(0, 1)};
+
+  for (const auto& s : shapes) {
+    for (const auto& ax : axes) {
+      const bool trans_a = (ax.first == 0);
+      const bool trans_b = (ax.second == 1);
+      const Index a_rows = trans_a ? s.k : s.m;
+      const Index a_cols = trans_a ? s.m : s.k;
+      const Index b_rows = trans_b ? s.n : s.k;
+      const Index b_cols = trans_b ? s.k : s.n;
+
+      Tensor<Scalar, 2, DataLayout> lhs(a_rows, a_cols);
+      Tensor<Scalar, 2, DataLayout> rhs(b_rows, b_cols);
+      lhs.setRandom();
+      rhs.setRandom();
+
+      Eigen::TensorMap<Tensor<const Scalar, 2, DataLayout>> const_lhs(lhs.data(), a_rows, a_cols);
+      Eigen::TensorMap<Tensor<const Scalar, 2, DataLayout>> const_rhs(rhs.data(), b_rows, b_cols);
+
+      using MapMat = Eigen::Map<const Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic, DataLayout>>;
+      MapMat m_lhs(lhs.data(), a_rows, a_cols);
+      MapMat m_rhs(rhs.data(), b_rows, b_cols);
+      Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic, DataLayout> m_ref(s.m, s.n);
+      if (!trans_a && !trans_b) m_ref = m_lhs * m_rhs;
+      if (!trans_a && trans_b) m_ref = m_lhs * m_rhs.transpose();
+      if (trans_a && !trans_b) m_ref = m_lhs.transpose() * m_rhs;
+      if (trans_a && trans_b) m_ref = m_lhs.transpose() * m_rhs.transpose();
+
+      const Eigen::array<DimPair, 1> dims{{ax}};
+      const Index expected_i_size = (DataLayout == Eigen::ColMajor) ? s.m : s.n;
+      const Index expected_j_size = (DataLayout == Eigen::ColMajor) ? s.n : s.m;
+      std::vector<Scalar> bias(static_cast<std::size_t>(expected_i_size));
+      for (Index idx = 0; idx < expected_i_size; ++idx) {
+        bias[static_cast<std::size_t>(idx)] = Scalar(1.0 + 0.25 * static_cast<double>(idx));
+      }
+      ChannelBiasOutputKernel<Scalar> output_kernel{bias.data(), expected_i_size, expected_j_size,
+                                                    DataLayout == Eigen::RowMajor};
+
+      Tensor<Scalar, 2, DataLayout> out(s.m, s.n);
+      using Real = typename Eigen::NumTraits<Scalar>::Real;
+      const Real tol = Real(Eigen::numext::maxi<Index>(32, s.k)) * Eigen::NumTraits<Scalar>::epsilon();
+
+      const auto verify_out = [&](Scalar scale, bool with_bias) {
+        for (Index r = 0; r < s.m; ++r) {
+          for (Index c = 0; c < s.n; ++c) {
+            Scalar expected = scale * m_ref(r, c);
+            if (with_bias) {
+              const Index i_idx = (DataLayout == Eigen::ColMajor) ? r : c;
+              const Index j_idx = (DataLayout == Eigen::ColMajor) ? c : r;
+              expected += bias[static_cast<std::size_t>(i_idx)] + Scalar(j_idx) * Scalar(0.125);
+            }
+            VERIFY(Eigen::internal::isApprox(out(r, c), expected, tol));
+          }
+        }
+      };
+
+      const auto run_case = [&](const auto& expr, Scalar scale, bool with_bias, bool forbid_malloc) {
+        out.setConstant(Eigen::NumTraits<Scalar>::quiet_NaN());
+        assign(out, expr, forbid_malloc);
+        verify_out(scale, with_bias);
+      };
+      run_case(lhs.contract(rhs, dims), Scalar(1), false, true);
+      run_case(const_lhs.contract(const_rhs, dims), Scalar(1), false, true);
+      run_case(lhs.contract(rhs, dims, output_kernel), Scalar(1), true, true);
+      run_case(const_lhs.contract(const_rhs, dims, output_kernel), Scalar(1), true, true);
+      if (s.m <= 33 && s.k <= 65 && s.n <= 65) {
+        // Non-direct operand expressions force evalGemv / evalGemm fallback with output kernel.
+        run_case((lhs + lhs).contract(rhs, dims, output_kernel), Scalar(2), true, false);
+        run_case(lhs.contract(rhs + rhs, dims, output_kernel), Scalar(2), true, false);
+        // Mixed const and non-const direct inputs remain allocation-free.
+        run_case(const_lhs.contract(rhs, dims, output_kernel), Scalar(1), true, true);
+        run_case(lhs.contract(const_rhs, dims, output_kernel), Scalar(1), true, true);
+      }
+    }
+  }
 }
 
 }  // namespace tensor_test

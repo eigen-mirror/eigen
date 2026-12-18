@@ -781,37 +781,43 @@ struct TensorContractionEvaluatorBase {
     // Gemv-shape contractions (output is a vector) get a direct GEMV kernel
     // call when the operand layout admits one. There are four shapes:
     //
-    //   m_j_size == 1: ColMajor inputs. m_leftImpl is the matrix.
+    //   m_j_size == 1: m_leftImpl is the matrix.
     //     (A) lhs_inner_dim_contiguous: contracted dims at non-contiguous end
-    //         of LHS. Existing evalGemv via TensorContractionInputMapper.
+    //         of LHS. ColMajor (RowMajor if m_i_size == 1) when direct and in-order, else evalGemv.
     //     (B) m_lhs_contracted_dims_leading: contracted dims at contiguous end.
     //         RowMajor view of LHS via const_blas_data_mapper.
     //
-    //   m_i_size == 1: RowMajor inputs (lines 431-434 swap LHS/RHS at the type
-    //         level, so the matrix is m_rightImpl).
+    //   m_i_size == 1: m_rightImpl is the matrix (single-row ColMajor, or swapped single-column RowMajor).
     //     (C) m_rhs_inner_dim_contiguous: contracted dims at contiguous end
     //         of (eval-)RHS. RowMajor view of m_rightImpl.
     //     (D) m_rhs_contracted_dims_trailing: contracted dims at non-contiguous
     //         end. ColMajor view of m_rightImpl.
     //
-    // Cases B/C/D require direct memory (data() != nullptr) on both impls.
+    // Direct views require matching scalars (modulo const) and data() != nullptr on both impls.
     // Anything else falls back to evalGemm.
-    constexpr bool types_match = std::is_same<typename EvalLeftArgType::Scalar, Scalar>::value &&
-                                 std::is_same<typename EvalRightArgType::Scalar, Scalar>::value;
+    constexpr bool types_match = std::is_same<std::remove_const_t<typename EvalLeftArgType::Scalar>, Scalar>::value &&
+                                 std::is_same<std::remove_const_t<typename EvalRightArgType::Scalar>, Scalar>::value;
     if (this->m_j_size == 1) {
-      if (lhs_inner_dim_contiguous) {
-        this->template evalGemv<lhs_inner_dim_contiguous, rhs_inner_dim_contiguous, rhs_inner_dim_reordered, Alignment>(
-            buffer);
-        return;
-      }
-      EIGEN_IF_CONSTEXPR (types_match) {
+      EIGEN_IF_CONSTEXPR (types_match && !rhs_inner_dim_reordered) {
         // The vector is read with unit stride, which needs the RHS contracted dims in LHS order.
-        if (m_lhs_contracted_dims_leading && !rhs_inner_dim_reordered && m_leftImpl.data() != nullptr &&
-            m_rightImpl.data() != nullptr) {
-          if (internal::GemvDirectDispatcher<types_match, RowMajor, false>::run(this, buffer)) {
+        if (m_leftImpl.data() != nullptr && m_rightImpl.data() != nullptr) {
+          EIGEN_IF_CONSTEXPR (lhs_inner_dim_contiguous) {
+            if (m_i_size == 1) {
+              internal::GemvDirectDispatcher<types_match, RowMajor, false>::run(this, buffer);
+            } else {
+              internal::GemvDirectDispatcher<types_match, ColMajor, false>::run(this, buffer);
+            }
+            return;
+          } else if (m_lhs_contracted_dims_leading) {
+            internal::GemvDirectDispatcher<types_match, RowMajor, false>::run(this, buffer);
             return;
           }
         }
+      }
+      EIGEN_IF_CONSTEXPR (lhs_inner_dim_contiguous) {
+        this->template evalGemv<lhs_inner_dim_contiguous, rhs_inner_dim_contiguous, rhs_inner_dim_reordered, Alignment>(
+            buffer);
+        return;
       }
     } else if (this->m_i_size == 1 && m_leftImpl.data() != nullptr && m_rightImpl.data() != nullptr) {
       EIGEN_IF_CONSTEXPR (types_match) {
@@ -916,8 +922,8 @@ struct TensorContractionEvaluatorBase {
                                             false>::run(rows, cols, lhs, rhs, buffer, /*resIncr=*/1, Scalar(1));
 
     using OutputMapper = internal::blas_data_mapper<Scalar, Index, ColMajor>;
-    m_output_kernel(OutputMapper(buffer, rows), m_tensor_contraction_params, static_cast<Index>(0),
-                    static_cast<Index>(0), rows, static_cast<Index>(1));
+    m_output_kernel(OutputMapper(buffer, m_i_size), m_tensor_contraction_params, static_cast<Index>(0),
+                    static_cast<Index>(0), m_i_size, m_j_size);
   }
 
   template <bool lhs_inner_dim_contiguous, bool rhs_inner_dim_contiguous, bool rhs_inner_dim_reordered, int Alignment>

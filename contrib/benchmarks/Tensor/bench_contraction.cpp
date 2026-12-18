@@ -212,3 +212,65 @@ BENCHMARK_TEMPLATE(BM_ContractionTyped, float, ColMajor) TYPED_SIZES->UseRealTim
 BENCHMARK_TEMPLATE(BM_ContractionTyped, float, RowMajor) TYPED_SIZES->UseRealTime();
 BENCHMARK_TEMPLATE(BM_ContractionTyped, AutoDiffScalar<VectorXf>, ColMajor) TYPED_SIZES->UseRealTime();
 BENCHMARK_TEMPLATE(BM_ContractionTyped, AutoDiffScalar<VectorXf>, RowMajor) TYPED_SIZES->UseRealTime();
+
+// --- Const-scalar TensorMap GEMV contractions (m_j_size == 1 or m_i_size == 1) ---
+template <int Layout>
+static void BM_ContractionGemvConst(benchmark::State& state) {
+  const int M = state.range(0);
+  const int N = state.range(1);
+  const int K = state.range(2);
+  const bool trans_a = state.range(3) != 0;
+  const int a_rows = trans_a ? K : M;
+  const int a_cols = trans_a ? M : K;
+
+  Tensor<Scalar, 2, Layout> A_buf(a_rows, a_cols);
+  Tensor<Scalar, 2, Layout> B_buf(K, N);
+  Tensor<Scalar, 2, Layout> C(M, N);
+  A_buf.setRandom();
+  B_buf.setRandom();
+
+  // TensorMap<Tensor<const Scalar, ...>> preserves const on Scalar, matching read-only views in callers.
+  TensorMap<Tensor<const Scalar, 2, Layout>> A(A_buf.data(), a_rows, a_cols);
+  TensorMap<Tensor<const Scalar, 2, Layout>> B(B_buf.data(), K, N);
+
+  using ContractDims = typename Tensor<Scalar, 2, Layout>::DimensionPair;
+  Eigen::array<ContractDims, 1> contract_dims = {ContractDims(trans_a ? 0 : 1, 0)};
+
+  C = A.contract(B, contract_dims);
+  for (int i = 0; i < M; ++i) {
+    for (int j = 0; j < N; ++j) {
+      double expected = 0.0;
+      double magnitude = 0.0;
+      for (int k = 0; k < K; ++k) {
+        const Scalar a_ik = trans_a ? A_buf(k, i) : A_buf(i, k);
+        const double term = static_cast<double>(a_ik) * static_cast<double>(B_buf(k, j));
+        expected += term;
+        magnitude += std::abs(term);
+      }
+      const double bound = 8.0 * (K + 1) * static_cast<double>(NumTraits<Scalar>::epsilon()) * magnitude;
+      if (!(std::abs(static_cast<double>(C(i, j)) - expected) <= bound)) {
+        state.SkipWithError("const GEMV contraction differs from reference");
+        return;
+      }
+    }
+  }
+
+  for (auto _ : state) {
+    C = A.contract(B, contract_dims);
+    benchmark::DoNotOptimize(C.data());
+    benchmark::ClobberMemory();
+  }
+  state.counters["GFLOPS"] =
+      benchmark::Counter(2.0 * M * N * K, benchmark::Counter::kIsIterationInvariantRate, benchmark::Counter::kIs1000);
+}
+
+// clang-format off
+#define GEMV_CONST_SIZES \
+  ->Args({256, 1, 256, 0})->Args({1024, 1, 128, 0}) \
+  ->Args({256, 1, 256, 1})->Args({1024, 1, 128, 1}) \
+  ->Args({1, 256, 256, 0})->Args({1, 128, 1024, 0}) \
+  ->Args({1, 1, 4096, 0})
+// clang-format on
+
+BENCHMARK_TEMPLATE(BM_ContractionGemvConst, ColMajor) GEMV_CONST_SIZES;
+BENCHMARK_TEMPLATE(BM_ContractionGemvConst, RowMajor) GEMV_CONST_SIZES;
