@@ -151,6 +151,20 @@ struct gemv_segment_loader<Packet, Order, Mapper, true> {
   }
 };
 
+// Returns true when advancing by `stride` elements of Scalar exceeds `l1` bytes or, on <= 32 KiB L1D
+// caches (at most 8 ways at 4 KiB/way), is a non-zero 4 KiB multiple that aliases into a single set.
+template <typename Scalar, typename Index>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool gemv_stride_conflicts_l1(Index stride, std::ptrdiff_t l1) {
+  using Unsigned = std::common_type_t<std::make_unsigned_t<Index>, std::size_t>;
+  const Unsigned ustride = static_cast<Unsigned>(stride);
+  const bool valid_l1 = l1 > 0;
+  const Unsigned ul1 = valid_l1 ? static_cast<Unsigned>(l1) : Unsigned(0);
+  const bool exceeds_l1 = ustride > ul1 / sizeof(Scalar);
+  const bool aliases_4k =
+      (ul1 <= Unsigned(32768)) & (ustride != 0) & (((ustride * sizeof(Scalar)) & Unsigned(4095)) == 0);
+  return (!valid_l1) | exceeds_l1 | aliases_4k;
+}
+
 /* Optimized col-major matrix * vector product:
  * This algorithm processes the matrix per vertical panels,
  * which are then processed horizontally per chunk of 8*PacketSize x 1 vertical segments.
@@ -404,11 +418,11 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, ConjugateLh
   const Index n_quarter = rows - 1 * ResPacketSizeQuarter + 1;
 
   // Choose block_cols so that one column slice of the LHS roughly fits in L1.
-  // When it does not, fall back to a smaller batch to keep cache pressure down.
+  // When it does not, or when the column stride aliases all columns on <= 32 KiB L1D caches, use a smaller batch.
   std::ptrdiff_t l1, l2, l3;
   manage_caching_sizes(GetAction, &l1, &l2, &l3);
-  const Index block_cols =
-      cols < 128 ? cols : (lhsStride * Index(sizeof(LhsScalar)) < Index(l1) ? Index(16) : Index(4));
+  const Index block_cols_large = gemv_stride_conflicts_l1<LhsScalar>(lhsStride, l1) ? Index(4) : Index(16);
+  const Index block_cols = cols < 128 ? cols : block_cols_large;
   ResPacket palpha = pset1<ResPacket>(alpha);
   ResPacketHalf palpha_half = pset1<ResPacketHalf>(alpha);
   ResPacketQuarter palpha_quarter = pset1<ResPacketQuarter>(alpha);
@@ -570,11 +584,11 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
   conj_helper<LhsPacketHalf, RhsPacketHalf, ConjugateLhs, ConjugateRhs> pcj_half;
   conj_helper<LhsPacketQuarter, RhsPacketQuarter, ConjugateLhs, ConjugateRhs> pcj_quarter;
 
-  // Disable the 8-row inner unroll once a single column slice no longer fits in L1; with very
-  // large LHS strides each unrolled iteration evicts the previously-loaded rows from cache.
+  // Disable the 8-row inner unroll once a single column slice no longer fits in L1
+  // or when the row stride aliases all rows into the same sets on <= 32 KiB L1D caches.
   std::ptrdiff_t l1, l2, l3;
   manage_caching_sizes(GetAction, &l1, &l2, &l3);
-  const Index n8 = lhs.stride() * Index(sizeof(LhsScalar)) > Index(l1) ? 0 : rows - 7;
+  const Index n8 = gemv_stride_conflicts_l1<LhsScalar>(lhs.stride(), l1) ? 0 : rows - 7;
   const Index n4 = rows - 3;
   const Index n2 = rows - 1;
 
@@ -907,11 +921,11 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
   const Index halfColBlockEnd = LhsPacketSizeHalf * (UnsignedIndex(cols) / LhsPacketSizeHalf);
   const Index quarterColBlockEnd = LhsPacketSizeQuarter * (UnsignedIndex(cols) / LhsPacketSizeQuarter);
 
-  // Disable the 8-row inner unroll once a single column slice no longer fits in L1; with very
-  // large LHS strides each unrolled iteration evicts the previously-loaded rows from cache.
+  // Disable the 8-row inner unroll once a single column slice no longer fits in L1
+  // or when the row stride aliases all rows into the same sets on <= 32 KiB L1D caches.
   std::ptrdiff_t l1, l2, l3;
   manage_caching_sizes(GetAction, &l1, &l2, &l3);
-  const Index n8 = lhs.stride() * Index(sizeof(LhsScalar)) > Index(l1) ? 0 : rows - 7;
+  const Index n8 = gemv_stride_conflicts_l1<LhsScalar>(lhs.stride(), l1) ? 0 : rows - 7;
   const Index n4 = rows - 3;
   const Index n2 = rows - 1;
 

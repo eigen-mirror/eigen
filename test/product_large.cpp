@@ -615,6 +615,63 @@ void bfloat16_products_above_stack_limit() {
   VERIFY_IS_CWISE_EQUAL(product.cast<float>(), FloatMatrix(C * B));
 }
 
+template <int>
+void gemv_4k_stride_aliasing() {
+  auto check_gemv = [](const auto& A) {
+    VectorXf x = VectorXf::Random(A.cols());
+    VectorXf y = VectorXf::Zero(A.rows());
+    y.noalias() += A * x;
+    VectorXf yref = VectorXf::Zero(A.rows());
+    for (Index i = 0; i < A.rows(); ++i)
+      for (Index j = 0; j < A.cols(); ++j) yref(i) += A(i, j) * x(j);
+    VERIFY_IS_APPROX(y, yref);
+  };
+
+  // ColMajor 4096 B stride with cols >= 128 and non-multiple-of-4/packet tails.
+  MatrixXf cm = MatrixXf::Random(1024, 131);
+  check_gemv(cm.topRows(1019));
+
+  // RowMajor 4096 B and 8192 B strides: main run() and run_small_cols() (2 for NEON, 5 for AVX2/AVX-512),
+  // using rows = 15 (4 + 4 + 4 + 2 + 1 with the 8-row unroll disabled) to exercise all row-remainder paths.
+  for (Index stride : {Index(1024), Index(2048)}) {
+    Matrix<float, Dynamic, Dynamic, RowMajor> rm = Matrix<float, Dynamic, Dynamic, RowMajor>::Random(15, stride);
+    for (Index cols : {Index(2), Index(5), stride}) check_gemv(rm.leftCols(cols));
+  }
+
+  // Zero-inner-dimension maps reach the stride check with extreme unused outer strides without overflow.
+  const Index max_stride = (std::numeric_limits<Index>::max)();
+  double buf[1] = {0.0};
+  Map<const MatrixXd, Unaligned, OuterStride<Dynamic>> empty_cm(buf, 0, 128, OuterStride<Dynamic>(max_stride));
+  VERIFY_IS_EQUAL((empty_cm * VectorXd::Ones(128)).eval().size(), Index(0));
+  Map<const Matrix<double, Dynamic, Dynamic, RowMajor>, Unaligned, OuterStride<Dynamic>> empty_rm(
+      buf, 8, 0, OuterStride<Dynamic>(max_stride));
+  VERIFY_IS_CWISE_EQUAL((empty_rm * VectorXd(0)).eval(), VectorXd::Zero(8));
+
+  // Directly verify the predicate across 4 KiB multiples, boundaries, negative/extreme strides, and L1 <= 0.
+  struct Bytes12 {
+    float v[3];
+  };
+  const std::ptrdiff_t max_l1 = (std::numeric_limits<std::ptrdiff_t>::max)();
+  VERIFY(!internal::gemv_stride_conflicts_l1<float>(Index(0), 32768));
+  VERIFY(!internal::gemv_stride_conflicts_l1<float>(Index(1023), 32768));
+  VERIFY(internal::gemv_stride_conflicts_l1<float>(Index(1024), 32768));
+  VERIFY(!internal::gemv_stride_conflicts_l1<float>(Index(1025), 32768));
+  VERIFY(internal::gemv_stride_conflicts_l1<float>(Index(2048), 32768));
+  VERIFY(internal::gemv_stride_conflicts_l1<float>(Index(8193), 32768));
+  VERIFY(internal::gemv_stride_conflicts_l1<double>(max_stride, 32768));
+  VERIFY(internal::gemv_stride_conflicts_l1<float>(Index(-1), 32768));
+  VERIFY(internal::gemv_stride_conflicts_l1<float>(Index(0), 0));
+  VERIFY(internal::gemv_stride_conflicts_l1<float>(Index(0), -1));
+  VERIFY(internal::gemv_stride_conflicts_l1<Bytes12>(Index(1024), 32768));
+  VERIFY(!internal::gemv_stride_conflicts_l1<Bytes12>(Index(512), 32768));
+  VERIFY(!internal::gemv_stride_conflicts_l1<float>(Index(1024), 49152));
+  VERIFY(!internal::gemv_stride_conflicts_l1<float>(Index(4096), 49152));
+  VERIFY(internal::gemv_stride_conflicts_l1<float>(Index(12289), 49152));
+  VERIFY(!internal::gemv_stride_conflicts_l1<Bytes12>(Index(1024), max_l1));
+  VERIFY(!internal::gemv_stride_conflicts_l1<Bytes12>(Index(512), max_l1));
+  VERIFY(!internal::gemv_stride_conflicts_l1<char>(max_l1, max_l1));
+}
+
 EIGEN_DECLARE_TEST(product_large) {
   CALL_SUBTEST_11(gemv_mapper_contiguity<0>());
   CALL_SUBTEST_11(bfloat16_products_above_stack_limit<0>());
@@ -665,6 +722,7 @@ EIGEN_DECLARE_TEST(product_large) {
   CALL_SUBTEST_6(gemv_small_cols_systematic<0>());
   CALL_SUBTEST_6(gemv_rowmajor_large_stride_varied_rows<0>());
   CALL_SUBTEST_6(product_extreme_aspect_ratios<0>());
+  CALL_SUBTEST_6(gemv_4k_stride_aliasing<0>());
 #if defined(__unix__) && \
     ((defined(EIGEN_VECTORIZE_AVX512) && EIGEN_USE_AVX512_GEMM_KERNELS) || defined(EIGEN_VECTORIZE_VSX))
   CALL_SUBTEST_6(gebp_guard_page_tail<float>());
