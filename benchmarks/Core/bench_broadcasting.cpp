@@ -199,6 +199,56 @@ static void BM_PerColBroadcastSubExp(benchmark::State& state) {
   state.SetBytesProcessed(state.iterations() * rows * cols * sizeof(Scalar) * 2);
 }
 
+// Inner-axis broadcast feeding a transcendental: out = exp(m - v replicated along rows).
+template <typename Scalar>
+static void BM_RowwiseBroadcastSubExp(benchmark::State& state) {
+  const Index rows = state.range(0);
+  const Index cols = state.range(1);
+  using Mat = Matrix<Scalar, Dynamic, Dynamic>;
+  using Vec = Matrix<Scalar, 1, Dynamic>;
+  Mat m = Mat::Random(rows, cols);
+  Vec v = Vec::Random(cols);
+  Mat out = (m.rowwise() - v).array().exp();
+  for (Index j = 0; j < cols; ++j) {
+    for (Index i = 0; i < rows; ++i) {
+      const Scalar expected = numext::exp(m(i, j) - v(j));
+      if (!(numext::abs(out(i, j) - expected) <= Scalar(16) * NumTraits<Scalar>::epsilon() * numext::abs(expected))) {
+        state.SkipWithError("rowwise broadcast sub-exp differs from reference");
+        return;
+      }
+    }
+  }
+  for (auto _ : state) {
+    out = (m.rowwise() - v).array().exp();
+    benchmark::DoNotOptimize(out.data());
+    benchmark::ClobberMemory();
+  }
+  state.SetBytesProcessed(state.iterations() * rows * cols * sizeof(Scalar) * 2);
+}
+
+// Inner-axis 1D replication across unit-dim (tile=1), wrapping (3, 7), and interior-slicing (16, 32) widths.
+template <typename Scalar>
+static void BM_InnerReplicate(benchmark::State& state) {
+  const Index tile = state.range(0);
+  const Index reps = (4096 + tile - 1) / tile;
+  const Index total = tile * reps;
+  Array<Scalar, Dynamic, 1> tile_arr = Array<Scalar, Dynamic, 1>::Random(tile);
+  Array<Scalar, Dynamic, 1> out = tile_arr.replicate(reps, 1);
+  for (Index i = 0; i < total; ++i) {
+    if (out(i) != tile_arr(i % tile)) {
+      state.SkipWithError("inner replicate differs from elementwise reference");
+      return;
+    }
+  }
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(tile_arr.data());
+    out = tile_arr.replicate(reps, 1);
+    benchmark::DoNotOptimize(out.data());
+    benchmark::ClobberMemory();
+  }
+  state.SetBytesProcessed(state.iterations() * total * sizeof(Scalar));
+}
+
 // --- Size configurations ---
 // clang-format off
 // Square matrices; tall-thin (many rows, few cols); short-wide (few rows, many cols).
@@ -219,6 +269,8 @@ BENCHMARK(BM_ColwiseBroadcastAdd<float>) BROADCAST_SIZES ->Name("ColwiseBroadcas
 BENCHMARK(BM_RowwiseBroadcastMul<float>) BROADCAST_SIZES ->Name("RowwiseBroadcastMul_float");
 BENCHMARK(BM_ColwiseBroadcastSubExp<float>) BROADCAST_SIZES ->Name("ColwiseBroadcastSubExp_float");
 BENCHMARK(BM_PerColBroadcastSubExp<float>) BROADCAST_SIZES ->Name("PerColBroadcastSubExp_float");
+BENCHMARK(BM_RowwiseBroadcastSubExp<float>) ->Args({64, 64})->Args({256, 256})->Args({1024, 1024})->Args({10000, 32}) ->Name("RowwiseBroadcastSubExp_float");
+BENCHMARK(BM_InnerReplicate<float>) ->Arg(1)->Arg(3)->Arg(4)->Arg(7)->Arg(16)->Arg(32) ->Name("InnerReplicate_float");
 
 // --- Register: double ---
 BENCHMARK(BM_ColwiseSum<double>) BROADCAST_SIZES ->Name("ColwiseSum_double");
@@ -233,6 +285,7 @@ BENCHMARK(BM_ColwiseBroadcastAdd<double>) BROADCAST_SIZES ->Name("ColwiseBroadca
 BENCHMARK(BM_RowwiseBroadcastMul<double>) BROADCAST_SIZES ->Name("RowwiseBroadcastMul_double");
 BENCHMARK(BM_ColwiseBroadcastSubExp<double>) BROADCAST_SIZES ->Name("ColwiseBroadcastSubExp_double");
 BENCHMARK(BM_PerColBroadcastSubExp<double>) BROADCAST_SIZES ->Name("PerColBroadcastSubExp_double");
+BENCHMARK(BM_RowwiseBroadcastSubExp<double>) ->Args({64, 64})->Args({256, 256})->Args({1024, 1024})->Args({10000, 32}) ->Name("RowwiseBroadcastSubExp_double");
 
 #undef BROADCAST_SIZES
 // clang-format on

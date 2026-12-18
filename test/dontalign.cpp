@@ -48,6 +48,12 @@ void dontalign(const MatrixType& m) {
   Scalar* array = internal::aligned_new<Scalar>(rows);
   v = VectorType::MapAligned(array, rows);
   internal::aligned_delete(array, rows);
+
+  Matrix<Scalar, Dynamic, 1> inner_v = Matrix<Scalar, Dynamic, 1>::Random(rows + 1);
+  Matrix<Scalar, Dynamic, 1> inner_rep = inner_v.replicate(4, 1);
+  for (Index i = 0; i < 4 * (rows + 1); ++i) VERIFY_IS_EQUAL(inner_rep(i), inner_v(i % (rows + 1)));
+  Matrix<Scalar, Dynamic, 1> static_rep = v.colwise().replicate(4);
+  for (Index i = 0; i < 4 * rows; ++i) VERIFY_IS_EQUAL(static_rep(i), v(i % rows));
 }
 
 EIGEN_DECLARE_TEST(dontalign) {

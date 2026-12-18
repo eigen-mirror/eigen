@@ -141,9 +141,9 @@ void replicate_flexible_indexers() {
       (std::is_same<std::decay_t<decltype(m.replicate(Index(2), Index(3)))>, Replicate<Mat, Dynamic, Dynamic>>::value));
 }
 
-// A Replicate packet cannot cross a replication boundary, so the evaluator may serve packets
-// exactly when the inner (storage-order) direction is not replicated; without the flag, colwise
-// and rowwise broadcast operations silently fall back to scalar traversal.
+// Replicate preserves the argument's packet and alignment flags when the inner direction is not
+// replicated, and serves unaligned broadcast, slice, or wrap-around packets when it is replicated
+// for vectorizable scalars with unit inner size or a matching-order packetized argument.
 template <typename Scalar>
 void check_replicate_evaluator_flags() {
   // Storage orders are pinned so the checks keep their meaning under EIGEN_DEFAULT_TO_ROW_MAJOR.
@@ -151,6 +151,11 @@ void check_replicate_evaluator_flags() {
   using RowMat = Matrix<Scalar, Dynamic, Dynamic, RowMajor>;
   using Vec = Matrix<Scalar, Dynamic, 1>;
   using RowVec = Matrix<Scalar, 1, Dynamic>;
+  typedef Matrix<Scalar, Dynamic, Dynamic, ColMajor> Mat;
+  typedef Matrix<Scalar, Dynamic, Dynamic, RowMajor> RowMat;
+  typedef Matrix<Scalar, Dynamic, 1> Vec;
+  typedef Matrix<Scalar, 1, Dynamic> RowVec;
+  using StridedMat = Map<Mat, Unaligned, InnerStride<2>>;
   enum { BasePacket = int(internal::evaluator<Mat>::Flags) & PacketAccessBit };
 
   // Inner direction not replicated: packets serve from a single copy of the argument. The first
@@ -162,11 +167,19 @@ void check_replicate_evaluator_flags() {
   STATIC_CHECK(int(internal::evaluator<Replicate<Vec, 1, Dynamic> >::Alignment) ==
                int(internal::evaluator<Vec>::Alignment));
 
-  // Replicated inner direction (or factors unknown at compile time): a packet could cross a copy
-  // boundary, so there is no packet access.
-  STATIC_CHECK((int(internal::evaluator<Replicate<Mat, 3, 1> >::Flags) & PacketAccessBit) == 0);
-  STATIC_CHECK((int(internal::evaluator<Replicate<Vec, Dynamic, 1> >::Flags) & PacketAccessBit) == 0);
-  STATIC_CHECK((int(internal::evaluator<Replicate<Mat, Dynamic, Dynamic> >::Flags) & PacketAccessBit) == 0);
+  // Replicated inner direction: packets are served via broadcast or wrap-around unaligned slicing.
+  STATIC_CHECK((int(internal::evaluator<Replicate<Mat, 3, 1> >::Flags) & PacketAccessBit) == int(BasePacket));
+  STATIC_CHECK((int(internal::evaluator<Replicate<RowMat, 1, 3> >::Flags) & PacketAccessBit) == int(BasePacket));
+  STATIC_CHECK((int(internal::evaluator<Replicate<Vec, Dynamic, 1> >::Flags) & PacketAccessBit) == int(BasePacket));
+  STATIC_CHECK((int(internal::evaluator<Replicate<Mat, Dynamic, Dynamic> >::Flags) & PacketAccessBit) == int(BasePacket));
+  STATIC_CHECK((int(internal::evaluator<Replicate<Matrix<Scalar, 1, 1>, 1, 17> >::Flags) & PacketAccessBit) ==
+               int(BasePacket));
+  STATIC_CHECK((int(internal::evaluator<Replicate<Diagonal<Matrix<Scalar, 1, 1> >, 17, 1> >::Flags) &
+                PacketAccessBit) == int(BasePacket));
+  STATIC_CHECK((int(internal::evaluator<Replicate<StridedMat, 3, 1> >::Flags) & PacketAccessBit) == 0);
+  STATIC_CHECK(int(internal::evaluator<Replicate<Mat, 3, 1> >::Alignment) == int(Unaligned));
+  STATIC_CHECK(int(internal::evaluator<Replicate<Vec, Dynamic, 1> >::Alignment) == int(Unaligned));
+  STATIC_CHECK(int(internal::evaluator<Replicate<Mat, Dynamic, Dynamic> >::Alignment) == int(Unaligned));
 }
 
 // Exercise the (possibly vectorized) broadcast kernels with sizes that have partial-packet tails.
@@ -204,6 +217,132 @@ void replicate_broadcasts(Index rows, Index cols) {
     for (Index i = 0; i < rows; ++i) VERIFY_IS_EQUAL(sum(i, j), Scalar(m(i, j) + v(i)));
 }
 
+template <typename Scalar>
+void check_signed_zero_nan_replicate(std::false_type) {}
+
+template <typename Scalar>
+void check_signed_zero_nan_replicate(std::true_type) {
+  Array<Scalar, Dynamic, 1> vals(3);
+  vals(0) = Scalar(-0.0);
+  vals(1) = Scalar(0.0);
+  vals(2) = std::numeric_limits<Scalar>::quiet_NaN();
+  Array<Scalar, Dynamic, 1> rep = vals.replicate(11, 1);
+  for (Index i = 0; i < rep.size(); ++i) {
+    const Index src = i % 3;
+    if (src == 2) {
+      VERIFY((numext::isnan)(rep(i)));
+    } else {
+      VERIFY_IS_EQUAL(rep(i), Scalar(0));
+      VERIFY_IS_EQUAL(bool((numext::signbit)(rep(i))), bool((numext::signbit)(vals(src))));
+    }
+  }
+}
+
+template <typename Scalar>
+void replicate_inner_axis() {
+  constexpr Index PacketSize = internal::packet_traits<Scalar>::size > 0 ? internal::packet_traits<Scalar>::size : 1;
+  for (Index inner : {Index(1), Index(2), Index(3), Index(7), Index(17)}) {
+    const Index outer = 5;
+    const Index fixed_factor = 3;
+    const Index dyn_factor = (std::max<Index>)(3, (2 * PacketSize + inner - 1) / inner);
+
+    Array<Scalar, Dynamic, Dynamic, ColMajor> cm = Array<Scalar, Dynamic, Dynamic, ColMajor>::Random(inner, outer);
+    Array<Scalar, Dynamic, Dynamic, ColMajor> cm_rep = cm.template replicate<fixed_factor, 1>();
+    for (Index j = 0; j < outer; ++j)
+      for (Index i = 0; i < inner * fixed_factor; ++i) VERIFY_IS_EQUAL(cm_rep(i, j), cm(i % inner, j));
+
+    // Unaligned destination offset and runtime factor spanning at least two packets.
+    Array<Scalar, Dynamic, Dynamic, ColMajor> cm_padded(inner * dyn_factor + 2, outer);
+    cm_padded.setZero();
+    cm_padded.block(1, 0, inner * dyn_factor, outer) = cm.replicate(dyn_factor, 1);
+    for (Index j = 0; j < outer; ++j) {
+      VERIFY_IS_EQUAL(cm_padded(0, j), Scalar(0));
+      VERIFY_IS_EQUAL(cm_padded(inner * dyn_factor + 1, j), Scalar(0));
+      for (Index i = 0; i < inner * dyn_factor; ++i) VERIFY_IS_EQUAL(cm_padded(i + 1, j), cm(i % inner, j));
+    }
+
+    Array<Scalar, Dynamic, Dynamic, RowMajor> rm = Array<Scalar, Dynamic, Dynamic, RowMajor>::Random(outer, inner);
+    Array<Scalar, Dynamic, Dynamic, RowMajor> rm_rep = rm.template replicate<1, fixed_factor>();
+    for (Index i = 0; i < outer; ++i)
+      for (Index j = 0; j < inner * fixed_factor; ++j) VERIFY_IS_EQUAL(rm_rep(i, j), rm(i, j % inner));
+
+    Array<Scalar, Dynamic, Dynamic, RowMajor> rm_padded(outer, inner * dyn_factor + 2);
+    rm_padded.setZero();
+    rm_padded.block(0, 1, outer, inner * dyn_factor) = rm.replicate(1, dyn_factor);
+    for (Index i = 0; i < outer; ++i) {
+      VERIFY_IS_EQUAL(rm_padded(i, 0), Scalar(0));
+      VERIFY_IS_EQUAL(rm_padded(i, inner * dyn_factor + 1), Scalar(0));
+      for (Index j = 0; j < inner * dyn_factor; ++j) VERIFY_IS_EQUAL(rm_padded(i, j + 1), rm(i, j % inner));
+    }
+
+    // Dynamic 1D vectors (exercises UsePacketSegment wrap-around tails).
+    Array<Scalar, Dynamic, 1> col_dyn = Array<Scalar, Dynamic, 1>::Random(inner);
+    Array<Scalar, Dynamic, 1> col_dyn_rep = col_dyn.colwise().replicate(dyn_factor);
+    for (Index i = 0; i < inner * dyn_factor; ++i) VERIFY_IS_EQUAL(col_dyn_rep(i), col_dyn(i % inner));
+
+    Array<Scalar, 1, Dynamic> row_dyn = Array<Scalar, 1, Dynamic>::Random(inner);
+    Array<Scalar, 1, Dynamic> row_dyn_rep = row_dyn.rowwise().replicate(dyn_factor);
+    for (Index j = 0; j < inner * dyn_factor; ++j) VERIFY_IS_EQUAL(row_dyn_rep(j), row_dyn(j % inner));
+  }
+
+  // Dynamic-row ColMajor channel broadcast (runtime inner_size == 1) and 1x1 compile-time unit inner size.
+  {
+    Array<Scalar, Dynamic, 8, ColMajor> iv = Array<Scalar, Dynamic, 8, ColMajor>::Random(1, 8);
+    Array<Scalar, 19, 8, ColMajor> fv = Array<Scalar, 19, 8, ColMajor>::Random();
+    Array<Scalar, 19, 8, ColMajor> out = fv * iv.template replicate<19, 1>();
+    for (Index j = 0; j < 8; ++j)
+      for (Index i = 0; i < 19; ++i) VERIFY_IS_APPROX(out(i, j), Scalar(fv(i, j) * iv(0, j)));
+
+    Array<Scalar, 1, 1> s11 = Array<Scalar, 1, 1>::Random();
+    Array<Scalar, 17, 4> rep_2d = s11.template replicate<17, 4>();
+    Array<Scalar, 17, 1> rep_col = s11.template replicate<17, 1>();
+    Array<Scalar, 1, 17> rep_row = s11.template replicate<1, 17>();
+    for (Index i = 0; i < 17; ++i) {
+      VERIFY_IS_EQUAL(rep_col(i), s11(0, 0));
+      VERIFY_IS_EQUAL(rep_row(i), s11(0, 0));
+      for (Index j = 0; j < 4; ++j) VERIFY_IS_EQUAL(rep_2d(i, j), s11(0, 0));
+    }
+  }
+
+  // Non-packetized unit-inner expressions (guards C++14 tag dispatch).
+  {
+    Matrix<Scalar, 1, 1> m11 = Matrix<Scalar, 1, 1>::Random();
+    VERIFY_IS_APPROX((m11.diagonal().template replicate<17, 1>().sum()), Scalar(17) * m11(0, 0));
+    VERIFY_IS_APPROX((m11.diagonal().template replicate<1, 17>().sum()), Scalar(17) * m11(0, 0));
+    Matrix<Scalar, 17, 1> id_rep = Matrix<Scalar, 1, 1>::Identity(1, 1).template replicate<17, 1>();
+    for (Index i = 0; i < 17; ++i) VERIFY_IS_EQUAL(id_rep(i), Scalar(1));
+  }
+
+  // Reverse wrapping inner-replicated PartialRedux (negative packetSegment base coordinate guard).
+  {
+    Matrix<Scalar, 1, Dynamic, RowMajor> src = Matrix<Scalar, 1, Dynamic, RowMajor>::Random(1, 5);
+    Matrix<Scalar, 1, Dynamic, RowMajor> rev = src.colwise().sum().template replicate<1, 3>().reverse();
+    for (Index j = 0; j < 15; ++j) VERIFY_IS_EQUAL(rev(0, j), src(0, (14 - j) % 5));
+  }
+
+  // Zero-size input, runtime zero factor, and empty packetSegment(count == 0).
+  {
+    Array<Scalar, Dynamic, Dynamic, ColMajor> empty_cm(0, 5);
+    const auto empty_xpr_2d = empty_cm.replicate(3, 1);
+    Array<Scalar, Dynamic, Dynamic, ColMajor> empty_rep = empty_xpr_2d;
+    VERIFY_IS_EQUAL(empty_rep.size(), Index(0));
+    Array<Scalar, Dynamic, Dynamic, ColMajor> zero_rep =
+        Array<Scalar, Dynamic, Dynamic, ColMajor>::Zero(3, 5).replicate(0, 1);
+    VERIFY_IS_EQUAL(zero_rep.size(), Index(0));
+
+    Array<Scalar, Dynamic, 1> empty_vec(0);
+    const auto empty_xpr_1d = empty_vec.colwise().replicate(3);
+    using Packet = typename internal::packet_traits<Scalar>::type;
+    internal::evaluator<decltype(empty_xpr_2d)> eval_2d(empty_xpr_2d);
+    internal::evaluator<decltype(empty_xpr_1d)> eval_1d(empty_xpr_1d);
+    VERIFY_IS_EQUAL(internal::pfirst(eval_2d.template packetSegment<Unaligned, Packet>(0, 0, 0, 0)), Scalar(0));
+    VERIFY_IS_EQUAL(internal::pfirst(eval_1d.template packetSegment<Unaligned, Packet>(0, 0, 0)), Scalar(0));
+  }
+
+  check_signed_zero_nan_replicate<Scalar>(
+      internal::bool_constant<!NumTraits<Scalar>::IsInteger && !NumTraits<Scalar>::IsComplex>());
+}
+
 EIGEN_DECLARE_TEST(array_replicate) {
   CALL_SUBTEST_1(replicate_flexible_indexers());
   CALL_SUBTEST_1(vectorwise_replicate_flexible_indexers());
@@ -217,8 +356,13 @@ EIGEN_DECLARE_TEST(array_replicate) {
     CALL_SUBTEST_7(check_replicate_evaluator_flags<float>());
     CALL_SUBTEST_7(replicate_broadcasts<float>(internal::random<Index>(1, 64), internal::random<Index>(1, 64)));
     CALL_SUBTEST_7(replicate_broadcasts<float>(17, 19));
+    CALL_SUBTEST_7(replicate_inner_axis<float>());
+    CALL_SUBTEST_7(replicate_inner_axis<Eigen::half>());
+    CALL_SUBTEST_7(replicate_inner_axis<Eigen::bfloat16>());
     CALL_SUBTEST_8(check_replicate_evaluator_flags<double>());
     CALL_SUBTEST_8(replicate_broadcasts<double>(internal::random<Index>(1, 64), internal::random<Index>(1, 64)));
     CALL_SUBTEST_8(replicate_broadcasts<std::complex<float> >(9, 5));
+    CALL_SUBTEST_8(replicate_inner_axis<double>());
+    CALL_SUBTEST_8(replicate_inner_axis<std::complex<float>>());
   }
 }

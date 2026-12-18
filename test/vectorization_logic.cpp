@@ -306,17 +306,18 @@ struct vectorization_logic {
       VERIFY(test_redux(Matrix22().reshaped(), LinearVectorizedTraversal, CompleteUnrolling));
       VERIFY(test_assign(VectorX(160), MatrixXX(10, 16).reshaped(), LinearVectorizedTraversal, NoUnrolling));
 
-      // Replicate serves packets only when the inner (storage-order) direction is not replicated.
+      // Replicate serves aligned packets when the inner (storage-order) direction is not replicated.
       VERIFY(test_assign(Matrix2x16(), Matrix22().template replicate<1, 2>(), InnerVectorizedTraversal, -1));
       VERIFY(test_assign(MatrixXX(10, 8), MatrixXX(10, 4).template replicate<1, 2>(), SliceVectorizedTraversal,
                          NoUnrolling));
-      // Replicating the inner direction would need wrap-around loads: scalar fallback.
-      VERIFY(test_assign(Matrix44(), Matrix2x16().template replicate<2, 1>(), DefaultTraversal, -1));
-      // A replicated vector keeps linear access even when packets are unavailable.
-      VERIFY(
-          test_assign(Matrix<Scalar, 2 * PacketSize, 1>(), Vector1().template replicate<2, 1>(), LinearTraversal, -1));
-      // Runtime factors cannot prove the inner direction intact: no packets, no linear access.
-      VERIFY(test_assign(MatrixXX(10, 8), MatrixXX(10, 4).replicate(1, 2), DefaultTraversal, NoUnrolling));
+      // Replicating the inner direction serves unaligned packets via direct slicing or wrap-around loads.
+      VERIFY(test_assign(Matrix44(), Matrix2x16().template replicate<2, 1>(),
+                         EIGEN_UNALIGNED_VECTORIZE ? InnerVectorizedTraversal : SliceVectorizedTraversal, -1));
+      // A replicated vector keeps linear access and vectorizes with unaligned source packets.
+      VERIFY(test_assign(Matrix<Scalar, 2 * PacketSize, 1>(), Vector1().template replicate<2, 1>(),
+                         EIGEN_UNALIGNED_VECTORIZE ? InnerVectorizedTraversal : LinearVectorizedTraversal, -1));
+      // Runtime factors drop alignment and linear access, but still slice-vectorize.
+      VERIFY(test_assign(MatrixXX(10, 8), MatrixXX(10, 4).replicate(1, 2), SliceVectorizedTraversal, NoUnrolling));
     }
 #endif
 
