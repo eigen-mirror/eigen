@@ -76,12 +76,37 @@ struct sparselu_buffer_sizes : internal::SparseLUImpl<float, int> {
     VERIFY_IS_EQUAL(internal::LUexpandedLength(1000, 1.5f), Index(1500));
     VERIFY_IS_EQUAL(internal::LUexpandedLength(highest / 3 * 2 + 1000, 1.5f), highest);
     VERIFY_IS_EQUAL(internal::LUexpandedLength(highest, 1.5f), highest);
-    // A buffer of the largest length cannot grow: that is a failed expansion, which leaves the buffer as it is.
-    IndexVector vec(3);
-    Index length = highest, num_expansions = 1;
+    // A limit below Index: the length stops there.
+    VERIFY_IS_EQUAL(internal::LUexpandedLength(20000, 1.5f, 32767), Index(30000));
+    VERIFY_IS_EQUAL(internal::LUexpandedLength(30000, 1.5f, 32767), Index(32767));
+    VERIFY_IS_EQUAL(internal::LUexpandedLength(32766, 1.01f, 32767), Index(32767));
+    VERIFY_IS_EQUAL(internal::LUexpandedLength(32767, 1.5f, 32767), Index(32767));
+    // A buffer of the largest length cannot grow, whether Index or StorageIndex limits it: that is a failed
+    // expansion, which leaves the buffer as it is.
+    for (Index limit : {highest, Index(NumTraits<int>::highest())}) {
+      IndexVector vec(3);
+      Index length = limit, num_expansions = 1;
+      VERIFY(lu.expand(vec, length, 0, 0, num_expansions) != 0);
+      VERIFY_IS_EQUAL(length, limit);
+      VERIFY_IS_EQUAL(vec.size(), Index(3));
+    }
+  }
+};
+
+// With short indices, the buffers of SparseLU stop growing at 32767 elements: the positions in them are StorageIndex.
+// The expansion that reaches the limit succeeds, and the next one is refused as memory that is not available.
+struct sparselu_short_buffer_limit : internal::SparseLUImpl<float, short> {
+  static void run() {
+    sparselu_short_buffer_limit lu;
+    const Index limit = NumTraits<short>::highest();
+    IndexVector vec(limit - 1);
+    Index length = limit - 1, num_expansions = 1;
+    VERIFY_IS_EQUAL(lu.expand(vec, length, 0, 0, num_expansions), Index(0));
+    VERIFY_IS_EQUAL(length, limit);
+    VERIFY_IS_EQUAL(vec.size(), limit);
     VERIFY(lu.expand(vec, length, 0, 0, num_expansions) != 0);
-    VERIFY_IS_EQUAL(length, highest);
-    VERIFY_IS_EQUAL(vec.size(), Index(3));
+    VERIFY_IS_EQUAL(length, limit);
+    VERIFY_IS_EQUAL(vec.size(), limit);
   }
 };
 
@@ -210,6 +235,7 @@ EIGEN_DECLARE_TEST(sparse_int_index) {
     CALL_SUBTEST_2(sparse_random_insertion_growth<int>());
   }
   CALL_SUBTEST_3(sparselu_buffer_sizes::run());
+  CALL_SUBTEST_3(sparselu_short_buffer_limit::run());
   CALL_SUBTEST_3(sparse_triplet_count_limit());
   CALL_SUBTEST_3(sparse_wide_assembly_count());
   CALL_SUBTEST_3((sparse_resize_highest_outer_size<signed char, ColMajor>()));

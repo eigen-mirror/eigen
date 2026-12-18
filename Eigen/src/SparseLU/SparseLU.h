@@ -812,8 +812,10 @@ void SparseLU<MatrixType, OrderingType>::factorize(const MatrixType& matrix) {
   // Create supernode matrix L
   m_Lstore.setInfos(m, n, m_glu.lusup, m_glu.xlusup, m_glu.lsub, m_glu.xlsub, m_glu.supno, m_glu.xsup);
   // Create the column major upper sparse matrix  U;
-  new (&m_Ustore) Map<SparseMatrix<Scalar, ColMajor, StorageIndex>>(m, n, m_nnzU, m_glu.xusub.data(), m_glu.usub.data(),
-                                                                    m_glu.ucol.data());
+  // The map holds the entries in ucol and usub, xusub(n) of them, which fit StorageIndex. m_nnzU also counts the
+  // triangular blocks of the supernodes in lusup, and can exceed StorageIndex.
+  new (&m_Ustore) Map<SparseMatrix<Scalar, ColMajor, StorageIndex>>(m, n, m_glu.xusub(n), m_glu.xusub.data(),
+                                                                    m_glu.usub.data(), m_glu.ucol.data());
 
   m_info = Success;
   m_factorizationIsOk = true;

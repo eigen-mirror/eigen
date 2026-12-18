@@ -8,7 +8,9 @@
 // with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
+#define EIGEN_RUNTIME_NO_MALLOC
 #include "sparse_solver.h"
+#include "AnnoyingScalar.h"
 
 template <typename Solver>
 void verify_determinant_asserts(const Solver& solver) {
@@ -202,6 +204,73 @@ void test_simplicial_cholesky_narrow_index() {
 #endif
 }
 
+// The entry count of the factor is not bounded by the dimension: the symmetric arrowhead matrix with a dense first row
+// and column fills the factor in completely in natural order, n (n + 1) / 2 entries of L, and 32767 is the largest
+// that short can count. The prefix sum of the column counts wrapped, and the factorization then wrote through a null
+// pointer. Independent blocks after the arrowhead adjust the count to the limit: a 1 x 1 block adds one entry of L, a
+// 2 x 2 block one entry of the strictly lower factor of an LDLT.
+template <template <typename, int, typename> class Solver, int UpLo>
+void test_simplicial_cholesky_factor_entry_count(Index arrowSize, Index blockSize) {
+  using SpMat = SparseMatrix<double, ColMajor, short>;
+  using SolverType = Solver<SpMat, UpLo, NaturalOrdering<short>>;
+  const Index fitting = 127;  // blocks that bring the factor to 32767 entries
+  const auto matrix = [&](Index arrow, Index blocks) {
+    const Index n = arrow + blocks * blockSize;
+    std::vector<Triplet<double>> triplets;
+    for (Index j = 0; j < arrow; ++j) {
+      triplets.emplace_back(j, j, double(arrow + 4));
+      if (j > 0) {
+        triplets.emplace_back(0, j, 1.0);
+        triplets.emplace_back(j, 0, 1.0);
+      }
+    }
+    for (Index b = 0; b < blocks; ++b) {
+      for (Index k = 0; k < blockSize; ++k) {
+        triplets.emplace_back(arrow + b * blockSize + k, arrow + b * blockSize + k, 4.0);
+        if (k > 0) {
+          triplets.emplace_back(arrow + b * blockSize + k, arrow + b * blockSize + k - 1, 1.0);
+          triplets.emplace_back(arrow + b * blockSize + k - 1, arrow + b * blockSize + k, 1.0);
+        }
+      }
+    }
+    SpMat A(n, n);
+    A.setFromTriplets(triplets.begin(), triplets.end());
+    return A;
+  };
+  // The backward error of the solve is a few n eps |A| |x| for these diagonally dominant matrices.
+  const auto solves = [&](const SolverType& solver, const SpMat& A) {
+    const Index n = A.rows();
+    const VectorXd b = A * VectorXd::LinSpaced(n, 1.0, 2.0);
+    const VectorXd x = solver.solve(b);
+    return solver.info() == Success && x.allFinite() &&
+           (A * x - b).norm() <= 16 * double(n) * NumTraits<double>::epsilon() * A.norm() * x.norm();
+  };
+
+  for (const SpMat& A : {matrix(150, 0), matrix(arrowSize, fitting)}) {
+    SolverType solver(A);
+    VERIFY(solves(solver, A));
+  }
+#ifdef EIGEN_EXCEPTIONS
+  SolverType solver;
+  const SpMat small = matrix(150, 0);
+  // A solver whose first computation throws reports that it holds no factorization.
+  VERIFY(throws_bad_alloc([&] { solver.compute(matrix(arrowSize, fitting + 1)); }));
+  VERIFY_IS_EQUAL(solver.info(), NumericalIssue);
+  solver.compute(small);
+  VERIFY(solves(solver, small));
+  for (const SpMat& A : {matrix(arrowSize, fitting + 1), matrix(300, 0)}) {
+    VERIFY(throws_bad_alloc([&] { solver.compute(A); }));
+    VERIFY_IS_EQUAL(solver.info(), NumericalIssue);
+    solver.compute(small);
+    VERIFY(throws_bad_alloc([&] { solver.analyzePattern(A); }));
+    VERIFY_IS_EQUAL(solver.info(), NumericalIssue);
+    // The solver recovers.
+    solver.compute(small);
+    VERIFY(solves(solver, small));
+  }
+#endif
+}
+
 // In an arrowhead matrix the last unknown is coupled to all the others: the root of the elimination tree has n - 1
 // children and L has no fill-in. The analysis must be linear in the number of children of a node. If it is quadratic
 // it takes about n^2 / 2 = 5e11 steps here, so a regression shows up as a timeout, not as a failed VERIFY.
@@ -274,6 +343,141 @@ void test_simplicial_cholesky_sparse_rhs_aliases_destination() {
   }
 }
 
+#ifdef EIGEN_EXCEPTIONS
+// The numeric phase rewrites the factor in place, and a throw leaves it half written. AnnoyingScalar throws from the
+// pivot computation d = D(k,k) * scale + shift after a countdown. The status must not stay Success from the symbolic
+// phase, since solve() checks only the status in a release build.
+template <typename Solver>
+void test_simplicial_cholesky_numeric_phase_throws() {
+  using SpMat = SparseMatrix<AnnoyingScalar>;
+  const Index n = 8;
+  SpMat A(n, n);
+  for (Index j = 0; j < n; ++j) {
+    A.insert(j, j) = AnnoyingScalar(4.0);
+    if (j > 0) A.insert(j, j - 1) = AnnoyingScalar(-1.0);
+  }
+  A.makeCompressed();
+  const Matrix<AnnoyingScalar, Dynamic, 1> b = Matrix<AnnoyingScalar, Dynamic, 1>::Ones(n);
+
+  const auto throws = [](auto&& f) {
+    AnnoyingScalar::dont_throw = false;
+    AnnoyingScalar::countdown = 1;
+    bool thrown = false;
+    try {
+      f();
+    } catch (const my_exception&) {
+      thrown = true;
+    }
+    AnnoyingScalar::dont_throw = true;
+    return thrown;
+  };
+  AnnoyingScalar::dont_throw = true;
+
+  Solver solver;
+  VERIFY(throws([&] { solver.compute(A); }));
+  VERIFY_IS_EQUAL(solver.info(), NumericalIssue);
+  VERIFY_RAISES_ASSERT(solver.solve(b).eval());
+
+  solver.compute(A);
+  VERIFY_IS_EQUAL(solver.info(), Success);
+  solver.analyzePattern(A);
+  VERIFY(throws([&] { solver.factorize(A); }));
+  VERIFY_IS_EQUAL(solver.info(), NumericalIssue);
+  VERIFY_RAISES_ASSERT(solver.solve(b).eval());
+  // The analysis is still held, so the factorization can be redone.
+  solver.factorize(A);
+  VERIFY_IS_EQUAL(solver.info(), Success);
+  VERIFY_IS_EQUAL(solver.solve(b).eval().rows(), n);
+}
+
+// compute() and analyzePattern() copy the matrix before the ordering, and that allocation can throw too. Forbidding
+// heap allocation makes it raise an assertion instead. The solver must not keep reporting Success for the previous
+// matrix, whose factor solve() would apply to a right-hand side of the new size.
+template <typename Solver>
+void test_simplicial_cholesky_first_allocation_throws() {
+  using SpMat = typename Solver::MatrixType;
+  const auto tridiagonal = [](Index n) {
+    SpMat A(n, n);
+    for (Index j = 0; j < n; ++j) {
+      A.insert(j, j) = 4.0;
+      if (j > 0) A.insert(j, j - 1) = -1.0;
+    }
+    A.makeCompressed();
+    return A;
+  };
+  const SpMat small = tridiagonal(8), large = tridiagonal(16);
+  const VectorXd b = VectorXd::Ones(large.rows());
+
+  Solver solver;
+  for (int call = 0; call < 2; ++call) {
+    solver.compute(small);
+    VERIFY_IS_EQUAL(solver.info(), Success);
+    internal::set_is_malloc_allowed(false);
+    if (call == 0) VERIFY_RAISES_ASSERT(solver.compute(large));
+    if (call == 1) VERIFY_RAISES_ASSERT(solver.analyzePattern(large));
+    internal::set_is_malloc_allowed(true);
+    VERIFY_IS_EQUAL(solver.info(), NumericalIssue);
+    VERIFY_RAISES_ASSERT(solver.solve(b).eval());
+  }
+  solver.compute(large);
+  VERIFY_IS_EQUAL(solver.info(), Success);
+  VERIFY_IS_APPROX(large.template selfadjointView<Lower>() * solver.solve(b), b);
+}
+#endif
+
+// The pattern of a SimplicialCholesky factor depends on its mode: an LLT factor stores its diagonal in L, an LDLT
+// factor in D. Factorizing in one mode into the pattern of the other wrote past the end of the factor (LLT) or left an
+// entry with an unwritten row index in every column (LDLT), and a solve read the factor in the wrong mode. A change of
+// mode ends the analysis and the factorization; setting the same mode again keeps them.
+template <typename Scalar>
+void test_simplicial_cholesky_set_mode() {
+  using SpMat = SparseMatrix<Scalar>;
+  using Vector = Matrix<Scalar, Dynamic, 1>;
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  // Tridiagonal, so that a factorization into the pattern of the other mode runs through to the last column.
+  const Index n = 40;
+  SpMat A(n, n);
+  for (Index j = 0; j < n; ++j) {
+    A.insert(j, j) = Scalar(4);
+    if (j > 0) {
+      A.insert(j, j - 1) = Scalar(-1);
+      A.insert(j - 1, j) = Scalar(-1);
+    }
+  }
+  A.makeCompressed();
+  const Vector b = Vector::LinSpaced(n, Scalar(1), Scalar(2));
+  const Scalar det = Matrix<Scalar, Dynamic, Dynamic>(A).determinant();
+  // The backward error is a few n eps |A| |x| for this diagonally dominant matrix.
+  const auto verify_solves = [&](const SimplicialCholesky<SpMat>& solver, SimplicialCholeskyMode mode) {
+    VERIFY_IS_EQUAL(solver.info(), Success);
+    VERIFY_IS_EQUAL(solver.vectorD().size(), mode == SimplicialCholeskyLDLT ? n : 0);
+    const Vector x = solver.solve(b);
+    VERIFY((A * x - b).norm() <= RealScalar(16 * n) * NumTraits<RealScalar>::epsilon() * A.norm() * x.norm());
+    VERIFY_IS_APPROX(solver.determinant(), det);
+  };
+
+  for (const SimplicialCholeskyMode first : {SimplicialCholeskyLDLT, SimplicialCholeskyLLT}) {
+    const SimplicialCholeskyMode second =
+        first == SimplicialCholeskyLDLT ? SimplicialCholeskyLLT : SimplicialCholeskyLDLT;
+    SimplicialCholesky<SpMat> solver;
+    solver.setMode(first);
+    solver.analyzePattern(A);
+    solver.setMode(second);
+    VERIFY_RAISES_ASSERT(solver.factorize(A));
+    solver.analyzePattern(A);
+    solver.setMode(second);
+    solver.factorize(A);
+    verify_solves(solver, second);
+
+    solver.setMode(first);
+    VERIFY_IS_EQUAL(solver.info(), NumericalIssue);
+    VERIFY_RAISES_ASSERT(solver.solve(b).eval());
+    VERIFY_RAISES_ASSERT(solver.determinant());
+    solver.compute(A);
+    verify_solves(solver, first);
+  }
+}
+
 EIGEN_DECLARE_TEST(simplicial_cholesky) {
   CALL_SUBTEST_31(test_simplicial_cholesky_scatter<float>(3));
   CALL_SUBTEST_31(test_simplicial_cholesky_scatter<float>(37));
@@ -281,6 +485,16 @@ EIGEN_DECLARE_TEST(simplicial_cholesky) {
   CALL_SUBTEST_32(test_simplicial_cholesky_scatter<std::complex<float>>(37));
   CALL_SUBTEST_31((test_simplicial_cholesky_narrow_index<SimplicialLLT, Lower>()));
   CALL_SUBTEST_31((test_simplicial_cholesky_narrow_index<SimplicialLDLT, Upper>()));
+  CALL_SUBTEST_31((test_simplicial_cholesky_factor_entry_count<SimplicialLLT, Lower>(255, 1)));
+  CALL_SUBTEST_31((test_simplicial_cholesky_factor_entry_count<SimplicialLDLT, Lower>(256, 2)));
+  CALL_SUBTEST_31(test_simplicial_cholesky_set_mode<double>());
+  CALL_SUBTEST_32(test_simplicial_cholesky_set_mode<std::complex<float>>());
+#ifdef EIGEN_EXCEPTIONS
+  CALL_SUBTEST_31((test_simplicial_cholesky_numeric_phase_throws<SimplicialLLT<SparseMatrix<AnnoyingScalar>>>()));
+  CALL_SUBTEST_31((test_simplicial_cholesky_numeric_phase_throws<SimplicialLDLT<SparseMatrix<AnnoyingScalar>>>()));
+  CALL_SUBTEST_31((test_simplicial_cholesky_first_allocation_throws<SimplicialLLT<SparseMatrix<double>>>()));
+  CALL_SUBTEST_31((test_simplicial_cholesky_first_allocation_throws<SimplicialLDLT<SparseMatrix<double>>>()));
+#endif
   CALL_SUBTEST_11((test_simplicial_cholesky_T<double, int, ColMajor>()));
   CALL_SUBTEST_11(test_simplicial_cholesky_many_children<AMDOrdering<int>>());
   CALL_SUBTEST_11(test_simplicial_cholesky_many_children<NaturalOrdering<int>>());
