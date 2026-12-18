@@ -84,10 +84,13 @@ void svd_fill_random(MatrixType& m, int Option = 0) {
       pow((std::numeric_limits<RealScalar>::min)(), RealScalar(0.8));
 
   if (Option == Symmetric || Option == SelfAdjoint) {
-    if (Option == SelfAdjoint)
+    if (Option == SelfAdjoint) {
       m = U * d.asDiagonal() * U.adjoint();
-    else
+      // Roundoff in the product can leave an imaginary diagonal that the eigensolver ignores.
+      EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex) m.diagonal() = m.diagonal().real();
+    } else {
       m = U * d.asDiagonal() * U.transpose();
+    }
 
     // randomly nullify some rows/columns
     {

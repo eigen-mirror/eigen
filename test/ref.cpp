@@ -328,15 +328,21 @@ void check_ref_default_outer_stride_matrix(Index rows, Index cols) {
   using CRefDyn = Ref<const Mat, 0, InnerStride<>>;
   using Plain = Matrix<Scalar, Dynamic, Dynamic, Mat::Options>;
 
+  // The stride checks form Gram matrices with inner dimensions up to 12.
+  const auto random_matrix = [](Index r, Index c) -> Plain {
+    EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsInteger) return RandomIntegerMatrix<Plain>(r, c, -100, 100);
+    return Plain::Random(r, c);
+  };
+
   for (Index s = 1; s <= 3; ++s) {
-    Plain buf = Plain::Random(s * rows * cols, 1);
+    Plain buf = random_matrix(s * rows * cols, 1);
     Map<Mat, 0, InnerStride<>> m(buf.data(), rows, cols, InnerStride<>(s));
     check_ref_default_outer_stride<RefDyn>(m, true);
     check_ref_default_outer_stride<CRefDyn>(m, true);
     check_ref_default_outer_stride_write<RefDyn>(m);
   }
   {
-    Plain buf = Plain::Random(2 * rows * cols, 1);
+    Plain buf = random_matrix(2 * rows * cols, 1);
     Map<Mat, 0, InnerStride<2>> m(buf.data(), rows, cols);
     check_ref_default_outer_stride<Ref<Mat, 0, InnerStride<2>>>(m, true);
     check_ref_default_outer_stride<Ref<const Mat, 0, InnerStride<2>>>(m, true);
@@ -345,7 +351,7 @@ void check_ref_default_outer_stride_matrix(Index rows, Index cols) {
   }
 
   // Every second row (column-major) or column (row-major) of a matrix: inner stride 2, outer stride of the source.
-  Mat A = Mat::Random(2 * rows, 2 * cols);
+  Mat A = random_matrix(2 * rows, 2 * cols);
   constexpr bool row_major = (int(Mat::Options) & int(RowMajor)) != 0;
   auto sub = every_other_inner(A, internal::bool_constant<row_major>());
   auto sub_sized = every_other_inner(A, internal::bool_constant<!row_major>());
@@ -358,7 +364,7 @@ void check_ref_default_outer_stride_matrix(Index rows, Index cols) {
   check_ref_default_outer_stride<CRefDyn>(sub_sized, false);
 
   // Outer stride that is not inner * rows: copied.
-  Plain buf = Plain::Random(3 * (rows + 3) * (cols + 3), 1);
+  Plain buf = random_matrix(3 * (rows + 3) * (cols + 3), 1);
   Map<Mat, 0, Stride<Dynamic, Dynamic>> padded(buf.data(), rows, cols,
                                                Stride<Dynamic, Dynamic>((row_major ? cols + 3 : rows + 3) * 2, 2));
   check_ref_default_outer_stride<CRefDyn>(padded, false);

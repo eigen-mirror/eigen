@@ -118,6 +118,29 @@ struct predux_reference_scalar {
 template <typename Packet>
 using predux_reference_scalar_t = typename predux_reference_scalar<Packet>::type;
 
+template <typename Accumulator, typename Scalar>
+bool check_predux(const Scalar* data, int size, Scalar result, typename NumTraits<Scalar>::Real refvalue) {
+  // REF_ADD preserves signed wrapping and Boolean OR semantics.
+  Accumulator sum(0);
+  for (int i = 0; i < size; ++i) sum = test::REF_ADD(sum, static_cast<Accumulator>(data[i]));
+  return test::isApproxAbs(static_cast<Scalar>(sum), result, refvalue);
+}
+
+template <>
+bool check_predux<half, half>(const half* data, int size, half result, half) {
+  // The bounded half inputs sum exactly in double. Native FP16 reductions may use
+  // any order, so allow up to size - 1 roundings along a path in the reduction tree.
+  double sum = 0;
+  double sum_abs = 0;
+  for (int i = 0; i < size; ++i) {
+    const double value = static_cast<double>(data[i]);
+    sum += value;
+    sum_abs += numext::abs(value);
+  }
+  const double rounding = (size - 1) * static_cast<double>(NumTraits<half>::epsilon()) / 2;
+  return numext::abs(static_cast<double>(result) - sum) <= rounding / (1 - rounding) * sum_abs;
+}
+
 // MacOS apple-clang has an issue with pcmp_eq for half when inlined,
 // resulting in an ICE, but only in this specific test.
 template <typename Packet>
@@ -1128,14 +1151,19 @@ void packetmath() {
     }
   }
 
-  // Match the packet reduction's accumulation precision. test::REF_ADD also preserves signed wrapping and Boolean OR
-  // semantics and avoids MSVC C4804 for raw Boolean addition.
   using ReduxReferenceScalar = predux_reference_scalar_t<Packet>;
-  ReduxReferenceScalar redux_ref(0);
-  for (int i = 0; i < PacketSize; ++i)
-    redux_ref = test::REF_ADD(redux_ref, static_cast<ReduxReferenceScalar>(data1[i]));
-  ref[0] = static_cast<Scalar>(redux_ref);
-  VERIFY(test::isApproxAbs(ref[0], internal::predux(internal::pload<Packet>(data1)), refvalue) && "internal::predux");
+  const Scalar sum = internal::predux(internal::pload<Packet>(data1));
+  VERIFY(check_predux<ReduxReferenceScalar>(data1, PacketSize, sum, refvalue) && "internal::predux");
+
+  // Check each lane exactly even when the rounding bound admits a small missing term.
+  EIGEN_IF_CONSTEXPR (std::is_same<ReduxReferenceScalar, half>::value) {
+    for (int i = 0; i < PacketSize; ++i) data2[i] = Scalar(0);
+    for (int i = 0; i < PacketSize; ++i) {
+      data2[i] = Scalar(1);
+      VERIFY_IS_EQUAL(internal::predux(internal::pload<Packet>(data2)), Scalar(1));
+      data2[i] = Scalar(0);
+    }
+  }
 
   if (!std::is_same<Packet, typename internal::unpacket_traits<Packet>::half>::value) {
     int HalfPacketSize = PacketSize > 4 ? PacketSize / 2 : PacketSize;

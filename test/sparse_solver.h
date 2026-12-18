@@ -396,15 +396,29 @@ void check_sparse_log_abs_determinant(Solver& solver, const typename Solver::Mat
     return;
   }
 
-  Scalar refDet = dA.determinant();
-  RealScalar refAbsDet = numext::abs(refDet);
-  const RealScalar tolerance = sparse_determinant_tolerance(dA);
-  VERIFY(numext::abs(refAbsDet - solver.absDeterminant()) <= tolerance * refAbsDet);
-  VERIFY_IS_APPROX(numext::sign(refDet), solver.signDeterminant());
-  // log|det| crosses zero, so the meaningful bound here is absolute once |log|det|| drops below one.
-  RealScalar refLogAbsDet = numext::log(refAbsDet);
-  VERIFY_IS_MUCH_SMALLER_THAN(solver.logAbsDeterminant() - refLogAbsDet,
-                              numext::maxi(RealScalar(1), numext::abs(refLogAbsDet)));
+  // Factor float inputs in double so the dense reference contributes little to the factorization error.
+  using RefReal = std::common_type_t<RealScalar, double>;
+  using RefScalar = std::conditional_t<NumTraits<Scalar>::IsComplex, std::complex<RefReal>, RefReal>;
+  const RefScalar refDet = dA.template cast<RefScalar>().determinant();
+  const RefReal refAbsDet = numext::abs(refDet);
+  const RefReal tolerance = RefReal(sparse_determinant_tolerance(dA));
+  const Scalar absDet = solver.absDeterminant();
+  const Scalar logAbsDet = solver.logAbsDeterminant();
+  VERIFY(numext::abs(refAbsDet - RefScalar(absDet)) <= tolerance * refAbsDet);
+  VERIFY_IS_APPROX(Scalar(numext::sign(refDet)), solver.signDeterminant());
+  // A relative perturbation of |det| gives a first-order absolute error in log|det|.
+  const RefReal refLogAbsDet = numext::log(refAbsDet);
+  const RefReal logTolerance = numext::maxi(tolerance, RefReal(test_precision<Scalar>()) * numext::abs(refLogAbsDet));
+  VERIFY(numext::abs(RefScalar(logAbsDet) - refLogAbsDet) <= logTolerance);
+
+  // Both results use the same factors. Only product and logarithm rounding count when |det| is normal.
+  const RealScalar magnitude = numext::real(absDet);
+  if (magnitude >= (std::numeric_limits<RealScalar>::min)() && (numext::isfinite)(magnitude)) {
+    const RefReal expected = numext::log(RefReal(magnitude));
+    const RefReal rounding = RefReal(8) * RefReal(NumTraits<RealScalar>::epsilon()) *
+                             numext::maxi(RefReal(dA.rows()), numext::abs(expected));
+    VERIFY(numext::abs(RefScalar(logAbsDet) - expected) <= rounding);
+  }
 }
 
 template <typename Solver, typename DenseMat>

@@ -653,6 +653,9 @@ struct matrix_inverse {
   EIGEN_DEVICE_FUNC void operator()(int i, const typename T::Scalar* in, typename T::Scalar* out) const {
     using namespace Eigen;
     T M(in + i);
+    // Inputs lie in [-1, 1]. Leave a diagonal dominance margin of at least one
+    // so near-singular matrices do not amplify CPU/GPU rounding differences.
+    M.diagonal().array() += typename T::Scalar(T::RowsAtCompileTime + 1);
     Map<T> res(out + i * T::MaxSizeAtCompileTime);
     res = M.inverse();
   }
