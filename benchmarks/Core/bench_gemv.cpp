@@ -53,9 +53,9 @@ double gemvFlops(Index m, Index n) {
   return (NumTraits<Scalar>::IsComplex ? 8.0 : 2.0) * m * n;
 }
 
-// ---------- y += A * x  (ColMajor GEMV kernel, no conjugation) ----------
+// ---------- y += A * x  or  y = A * x  (ColMajor GEMV kernel, no conjugation) ----------
 
-template <typename Scalar>
+template <typename Scalar, bool Assign = false>
 static void BM_Gemv(benchmark::State& state) {
   using Mat = Matrix<Scalar, Dynamic, Dynamic>;
   using Vec = Matrix<Scalar, Dynamic, 1>;
@@ -65,10 +65,14 @@ static void BM_Gemv(benchmark::State& state) {
   Vec x = Vec::Random(n);
   Vec y = Vec::Random(m);
   Vec actual = y;
-  actual.noalias() += A * x;
+  EIGEN_IF_CONSTEXPR (Assign) {
+    actual.noalias() = A * x;
+  } else {
+    actual.noalias() += A * x;
+  }
   using WideScalar = std::conditional_t<NumTraits<Scalar>::IsComplex, std::complex<long double>, long double>;
   for (Index i = 0; i < m; ++i) {
-    WideScalar expected(y[i]);
+    WideScalar expected = Assign ? WideScalar(0) : WideScalar(y[i]);
     long double magnitude = numext::abs(expected);
     for (Index j = 0; j < n; ++j) {
       const WideScalar term = WideScalar(A(i, j)) * WideScalar(x[j]);
@@ -82,7 +86,11 @@ static void BM_Gemv(benchmark::State& state) {
     }
   }
   for (auto _ : state) {
-    y.noalias() += A * x;
+    EIGEN_IF_CONSTEXPR (Assign) {
+      y.noalias() = A * x;
+    } else {
+      y.noalias() += A * x;
+    }
     benchmark::DoNotOptimize(y.data());
     benchmark::ClobberMemory();
   }
@@ -90,9 +98,9 @@ static void BM_Gemv(benchmark::State& state) {
                                                 benchmark::Counter::kIs1000);
 }
 
-// ---------- y += A^T * x  (RowMajor GEMV kernel, no conjugation) ----------
+// ---------- y += A^T * x  or  y = A^T * x  (RowMajor GEMV kernel, no conjugation) ----------
 
-template <typename Scalar>
+template <typename Scalar, bool Assign = false>
 static void BM_GemvTrans(benchmark::State& state) {
   using Mat = Matrix<Scalar, Dynamic, Dynamic>;
   using Vec = Matrix<Scalar, Dynamic, 1>;
@@ -102,7 +110,11 @@ static void BM_GemvTrans(benchmark::State& state) {
   Vec x = Vec::Random(m);
   Vec y = Vec::Random(n);
   for (auto _ : state) {
-    y.noalias() += A.transpose() * x;
+    EIGEN_IF_CONSTEXPR (Assign) {
+      y.noalias() = A.transpose() * x;
+    } else {
+      y.noalias() += A.transpose() * x;
+    }
     benchmark::DoNotOptimize(y.data());
     benchmark::ClobberMemory();
   }
@@ -173,7 +185,6 @@ static void BM_GemvDynamicUnitStride(benchmark::State& state) {
   state.counters["GFLOPS"] = benchmark::Counter(gemvFlops<Scalar>(m, n), benchmark::Counter::kIsIterationInvariantRate,
                                                 benchmark::Counter::kIs1000);
 }
-
 // ---------- Size configurations ----------
 // All sizes refer to the stored matrix A (m rows, n cols).
 
@@ -195,13 +206,19 @@ static void BM_GemvDynamicUnitStride(benchmark::State& state) {
 // Conjugation is a no-op for real scalars.
 BENCHMARK(BM_Gemv<float>) GEMV_SIZES ->Name("Gemv_float");
 BENCHMARK(BM_Gemv<double>) GEMV_SIZES ->Name("Gemv_double");
+BENCHMARK_TEMPLATE(BM_Gemv, float, true) GEMV_SIZES ->Name("GemvAssign_float");
+BENCHMARK_TEMPLATE(BM_Gemv, double, true) GEMV_SIZES ->Name("GemvAssign_double");
 BENCHMARK(BM_GemvTrans<float>) GEMV_SIZES ->Name("GemvTrans_float");
 BENCHMARK(BM_GemvTrans<double>) GEMV_SIZES ->Name("GemvTrans_double");
+BENCHMARK_TEMPLATE(BM_GemvTrans, float, true) GEMV_SIZES ->Name("GemvTransAssign_float");
+BENCHMARK_TEMPLATE(BM_GemvTrans, double, true) GEMV_SIZES ->Name("GemvTransAssign_double");
 
 // Complex types: all four variants exercise distinct kernel code paths.
 // Only cfloat is benchmarked since cdouble exercises the same paths but slower.
 BENCHMARK(BM_Gemv<std::complex<float>>) GEMV_SIZES ->Name("Gemv_cfloat");
+BENCHMARK_TEMPLATE(BM_Gemv, std::complex<float>, true) GEMV_SIZES ->Name("GemvAssign_cfloat");
 BENCHMARK(BM_GemvTrans<std::complex<float>>) GEMV_SIZES ->Name("GemvTrans_cfloat");
+BENCHMARK_TEMPLATE(BM_GemvTrans, std::complex<float>, true) GEMV_SIZES ->Name("GemvTransAssign_cfloat");
 BENCHMARK(BM_GemvConj<std::complex<float>>) GEMV_SIZES ->Name("GemvConj_cfloat");
 BENCHMARK(BM_GemvAdj<std::complex<float>>) GEMV_SIZES ->Name("GemvAdj_cfloat");
 

@@ -1176,17 +1176,24 @@ struct gemm_product_impl<Lhs, Rhs, true>
   static bool evalWithoutGemm(Dest& dst, const Lhs& a_lhs, const Rhs& a_rhs, const Scalar& alpha, bool overwrite) {
     if (a_lhs.rows() == 0 || a_rhs.cols() == 0) return true;
     if (a_lhs.cols() != 0 && dst.cols() != 1 && dst.rows() != 1) return false;
-    // Zero depth and GEMV accumulate, so overwriting zeroes first.
-    if (overwrite) dst.setZero();
-    if (a_lhs.cols() == 0) return true;
+    if (a_lhs.cols() == 0) {
+      if (overwrite) dst.setZero();
+      return true;
+    }
     if (dst.cols() == 1) {
       typename Dest::ColXpr dst_vec(dst.col(0));
-      internal::generic_product_impl<Lhs, typename Rhs::ConstColXpr, DenseShape, DenseShape,
-                                     GemvProduct>::scaleAndAddTo(dst_vec, a_lhs, a_rhs.col(0), alpha);
+      using Impl = internal::generic_product_impl<Lhs, typename Rhs::ConstColXpr, DenseShape, DenseShape, GemvProduct>;
+      if (overwrite)
+        Impl::scaleAndEvalTo(dst_vec, a_lhs, a_rhs.col(0), alpha);
+      else
+        Impl::scaleAndAddTo(dst_vec, a_lhs, a_rhs.col(0), alpha);
     } else {
       typename Dest::RowXpr dst_vec(dst.row(0));
-      internal::generic_product_impl<typename Lhs::ConstRowXpr, Rhs, DenseShape, DenseShape,
-                                     GemvProduct>::scaleAndAddTo(dst_vec, a_lhs.row(0), a_rhs, alpha);
+      using Impl = internal::generic_product_impl<typename Lhs::ConstRowXpr, Rhs, DenseShape, DenseShape, GemvProduct>;
+      if (overwrite)
+        Impl::scaleAndEvalTo(dst_vec, a_lhs.row(0), a_rhs, alpha);
+      else
+        Impl::scaleAndAddTo(dst_vec, a_lhs.row(0), a_rhs, alpha);
     }
     return true;
   }
