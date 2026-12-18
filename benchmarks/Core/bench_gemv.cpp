@@ -150,6 +150,30 @@ static void BM_GemvAdj(benchmark::State& state) {
                                                 benchmark::Counter::kIs1000);
 }
 
+// ---------- Dynamic InnerStride with runtime stride == 1 ----------
+
+template <typename Scalar, int Order>
+static void BM_GemvDynamicUnitStride(benchmark::State& state) {
+  using Mat = Matrix<Scalar, Dynamic, Dynamic, Order>;
+  using Vec = Matrix<Scalar, Dynamic, 1>;
+  using DynVecMap = Map<Vec, 0, InnerStride<Dynamic>>;
+  using DynConstVecMap = Map<const Vec, 0, InnerStride<Dynamic>>;
+  const Index m = state.range(0);
+  const Index n = state.range(1);
+  Mat A = Mat::Random(m, n);
+  Vec x_buf = Vec::Random(n);
+  Vec y_buf = Vec::Random(m);
+  DynConstVecMap x(x_buf.data(), n, InnerStride<Dynamic>(1));
+  DynVecMap y(y_buf.data(), m, InnerStride<Dynamic>(1));
+  for (auto _ : state) {
+    y.noalias() += A * x;
+    benchmark::DoNotOptimize(y_buf.data());
+    benchmark::ClobberMemory();
+  }
+  state.counters["GFLOPS"] = benchmark::Counter(gemvFlops<Scalar>(m, n), benchmark::Counter::kIsIterationInvariantRate,
+                                                benchmark::Counter::kIs1000);
+}
+
 // ---------- Size configurations ----------
 // All sizes refer to the stored matrix A (m rows, n cols).
 
@@ -180,6 +204,15 @@ BENCHMARK(BM_Gemv<std::complex<float>>) GEMV_SIZES ->Name("Gemv_cfloat");
 BENCHMARK(BM_GemvTrans<std::complex<float>>) GEMV_SIZES ->Name("GemvTrans_cfloat");
 BENCHMARK(BM_GemvConj<std::complex<float>>) GEMV_SIZES ->Name("GemvConj_cfloat");
 BENCHMARK(BM_GemvAdj<std::complex<float>>) GEMV_SIZES ->Name("GemvAdj_cfloat");
+
+BENCHMARK_TEMPLATE(BM_GemvDynamicUnitStride, float, ColMajor)
+    ->Args({2000, 64})->Args({40000, 8})->Args({1024, 1024})->Name("GemvDynUnitStride_CM_float");
+BENCHMARK_TEMPLATE(BM_GemvDynamicUnitStride, double, ColMajor)
+    ->Args({2000, 64})->Args({40000, 8})->Args({1024, 1024})->Name("GemvDynUnitStride_CM_double");
+BENCHMARK_TEMPLATE(BM_GemvDynamicUnitStride, float, RowMajor)
+    ->Args({64, 2000})->Args({8, 40000})->Args({1024, 1024})->Name("GemvDynUnitStride_RM_float");
+BENCHMARK_TEMPLATE(BM_GemvDynamicUnitStride, double, RowMajor)
+    ->Args({64, 2000})->Args({8, 40000})->Args({1024, 1024})->Name("GemvDynUnitStride_RM_double");
 
 #undef GEMV_SIZES
 // clang-format on
