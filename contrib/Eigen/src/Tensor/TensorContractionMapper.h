@@ -58,6 +58,8 @@ struct CoeffLoader {
     return m_tensor.template packet<LoadMode>(index);
   }
 
+  EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE const Tensor& evaluator() const { return m_tensor; }
+
  private:
   const Tensor m_tensor;
 };

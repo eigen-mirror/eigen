@@ -19,6 +19,29 @@
 
 namespace Eigen {
 
+namespace internal {
+// Opt-in hook for synchronous, non-empty (m, n, k > 0) ThreadPoolDevice contractions, run before blocking, sharding,
+// or sequential/GEMV paths. A TensorContractionKernel with static constexpr bool HasDirectEval = true must define
+// static bool evalDirect(device, lhs, rhs, output, output_kernel, params, m, n, k), templated on OutputKernel (and
+// Device if compiled without EIGEN_USE_THREADS), honoring params.swapped_arguments for RowMajor. Join spawned tasks
+// before returning or throwing; true must overwrite all outputs and apply output_kernel, false falls back.
+template <typename Kernel, typename = void>
+struct TensorContractionKernelDirectEval : std::false_type {
+  template <typename... Args>
+  static EIGEN_ALWAYS_INLINE bool run(Args&&...) {
+    return false;
+  }
+};
+
+template <typename Kernel>
+struct TensorContractionKernelDirectEval<Kernel, std::enable_if_t<Kernel::HasDirectEval>> : std::true_type {
+  template <typename... Args>
+  static EIGEN_ALWAYS_INLINE bool run(Args&&... args) {
+    return Kernel::evalDirect(std::forward<Args>(args)...);
+  }
+};
+}  // namespace internal
+
 template <typename Indices, typename LeftArgType, typename RightArgType, typename OutputKernelType>
 struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgType, OutputKernelType>,
                        ThreadPoolDevice>
@@ -119,6 +142,28 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
           this->m_lhs_inner_dim_contiguous, this->m_rhs_inner_dim_contiguous, this->m_rhs_inner_dim_reordered);
       EIGEN_IF_CONSTEXPR (!IsEvalInSyncMode) done();
       return;
+    }
+
+    EIGEN_IF_CONSTEXPR (IsEvalInSyncMode) {
+      bool handled = false;
+      dispatchContraction(
+          [&](auto lhs_c, auto rhs_c, auto rhs_r) {
+            using Ctx = EvalParallelContext<DoneCallback, lhs_c(), rhs_c(), rhs_r()>;
+            using DirectEval = internal::TensorContractionKernelDirectEval<typename Ctx::TensorContractionKernel>;
+            EIGEN_IF_CONSTEXPR (DirectEval::value) {
+              const typename Ctx::LhsMapper lhs_mapper(this->m_leftImpl, this->m_left_nocontract_strides,
+                                                       this->m_i_strides, this->m_left_contracting_strides,
+                                                       this->m_k_strides);
+              const typename Ctx::RhsMapper rhs_mapper(this->m_rightImpl, this->m_right_nocontract_strides,
+                                                       this->m_j_strides, this->m_right_contracting_strides,
+                                                       this->m_k_strides);
+              const typename Ctx::OutputMapper output_mapper(buffer, m);
+              handled = DirectEval::run(this->m_device, lhs_mapper, rhs_mapper, output_mapper, this->m_output_kernel,
+                                        this->m_tensor_contraction_params, m, n, k);
+            }
+          },
+          this->m_lhs_inner_dim_contiguous, this->m_rhs_inner_dim_contiguous, this->m_rhs_inner_dim_reordered);
+      if (handled) return;
     }
 
     // Compute a set of algorithm parameters:
