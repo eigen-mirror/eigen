@@ -254,15 +254,15 @@ class SparseMatrixBase : public EigenBase<Derived> {
         Index col = 0;
         for (typename internal::evaluator<NestedCleaned>::InnerIterator it(thisEval, row); it; ++it) {
           for (; col < it.index(); ++col) {
-            s.width(width);
+            s.width(static_cast<std::streamsize>(width));
             s << Scalar(0) << " ";
           }
-          s.width(width);
+          s.width(static_cast<std::streamsize>(width));
           s << it.value() << " ";
           ++col;
         }
         for (; col < m.cols(); ++col) {
-          s.width(width);
+          s.width(static_cast<std::streamsize>(width));
           s << Scalar(0) << " ";
         }
         s << std::endl;
@@ -291,15 +291,15 @@ class SparseMatrixBase : public EigenBase<Derived> {
         Index row = 0;
         for (typename internal::evaluator<NestedCleaned>::InnerIterator it(thisEval, 0); it; ++it) {
           for (; row < it.index(); ++row) {
-            s.width(width);
+            s.width(static_cast<std::streamsize>(width));
             s << Scalar(0) << std::endl;
           }
-          s.width(width);
+          s.width(static_cast<std::streamsize>(width));
           s << it.value() << std::endl;
           ++row;
         }
         for (; row < m.rows(); ++row) {
-          s.width(width);
+          s.width(static_cast<std::streamsize>(width));
           s << Scalar(0) << std::endl;
         }
       } else {

@@ -203,12 +203,12 @@ struct RowStructure {
 */
 template <typename IndexType>
 inline IndexType colamd_c(IndexType n_col) {
-  return IndexType(((n_col) + 1) * sizeof(ColStructure<IndexType>) / sizeof(IndexType));
+  return IndexType((static_cast<std::size_t>(n_col) + 1) * sizeof(ColStructure<IndexType>) / sizeof(IndexType));
 }
 
 template <typename IndexType>
 inline IndexType colamd_r(IndexType n_row) {
-  return IndexType(((n_row) + 1) * sizeof(RowStructure<IndexType>) / sizeof(IndexType));
+  return IndexType((static_cast<std::size_t>(n_row) + 1) * sizeof(RowStructure<IndexType>) / sizeof(IndexType));
 }
 
 /* Adds count * size to total.  Returns false, leaving total unchanged, if the result does not fit in IndexType. */
@@ -714,8 +714,10 @@ static void init_scoring(
 
   /* === Extract knobs ==================================================== */
 
-  dense_row_count = numext::maxi(IndexType(0), numext::mini(IndexType(knobs[Colamd::DenseRow] * n_col), n_col));
-  dense_col_count = numext::maxi(IndexType(0), numext::mini(IndexType(knobs[Colamd::DenseCol] * n_row), n_row));
+  dense_row_count =
+      numext::maxi(IndexType(0), numext::mini(IndexType(knobs[Colamd::DenseRow] * static_cast<double>(n_col)), n_col));
+  dense_col_count =
+      numext::maxi(IndexType(0), numext::mini(IndexType(knobs[Colamd::DenseCol] * static_cast<double>(n_row)), n_row));
   COLAMD_DEBUG1(("colamd: densecount: %d %d\n", dense_row_count, dense_col_count));
   max_deg = 0;
   n_col2 = n_col;

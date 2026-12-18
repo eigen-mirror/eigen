@@ -240,7 +240,7 @@ void IncompleteCholesky<Scalar, UpLo_, OrderingType>::factorize(const MatrixType
   Map<VectorIx> rowIdx(m_L.innerIndexPtr(), nnz);    // Row indices
   Map<VectorIx> colPtr(m_L.outerIndexPtr(), n + 1);  // Pointer to the beginning of each column
   VectorIx firstElt(n);      // for each j, points to the next entry in vals that will be used in the factorization
-  VectorList listCol(n);     // listCol(j) is a linked list of columns to update column j
+  VectorList listCol(static_cast<std::size_t>(n));  // listCol(j) is a linked list of columns to update column j
   VectorSx col_vals(n);      // Store the nonzero values in each column
   VectorIx col_irow(n);      // Row indices of nonzero elements in each column
   VectorIx col_pattern(n);
@@ -302,27 +302,24 @@ void IncompleteCholesky<Scalar, UpLo_, OrderingType>::factorize(const MatrixType
         col_pattern(l) = col_nnz;
         col_nnz++;
       }
-      {
-        typename std::list<StorageIndex>::iterator k;
-        // Browse all previous columns that will update column j
-        for (k = listCol[j].begin(); k != listCol[j].end(); k++) {
-          Index jk = firstElt(*k);  // First element to use in the column
-          eigen_internal_assert(rowIdx[jk] == j);
-          Scalar v_j_jk = numext::conj(vals[jk]);
+      // Browse all previous columns that will update column j
+      for (const StorageIndex k : listCol[static_cast<std::size_t>(j)]) {
+        Index jk = firstElt(k);  // First element to use in the column
+        eigen_internal_assert(rowIdx[jk] == j);
+        Scalar v_j_jk = numext::conj(vals[jk]);
 
-          jk += 1;
-          for (Index i = jk; i < colPtr[*k + 1]; i++) {
-            StorageIndex l = rowIdx[i];
-            if (col_pattern[l] < 0) {
-              col_vals(col_nnz) = vals[i] * v_j_jk;
-              col_irow[col_nnz] = l;
-              col_pattern(l) = col_nnz;
-              col_nnz++;
-            } else
-              col_vals(col_pattern[l]) -= vals[i] * v_j_jk;
-          }
-          updateList(colPtr, rowIdx, vals, *k, jk, firstElt, listCol);
+        jk += 1;
+        for (Index i = jk; i < colPtr[k + 1]; i++) {
+          StorageIndex l = rowIdx[i];
+          if (col_pattern[l] < 0) {
+            col_vals(col_nnz) = vals[i] * v_j_jk;
+            col_irow[col_nnz] = l;
+            col_pattern(l) = col_nnz;
+            col_nnz++;
+          } else
+            col_vals(col_pattern[l]) -= vals[i] * v_j_jk;
         }
+        updateList(colPtr, rowIdx, vals, k, jk, firstElt, listCol);
       }
 
       // Scale the current column
@@ -336,7 +333,7 @@ void IncompleteCholesky<Scalar, UpLo_, OrderingType>::factorize(const MatrixType
         rowIdx = Map<const VectorIx>(L_save.innerIndexPtr(), nnz);
         colPtr = Map<const VectorIx>(L_save.outerIndexPtr(), n + 1);
         col_pattern.fill(-1);
-        for (Index i = 0; i < n; ++i) listCol[i].clear();
+        for (auto& column : listCol) column.clear();
 
         break;
       }
@@ -393,7 +390,7 @@ inline void IncompleteCholesky<Scalar, UpLo_, OrderingType>::updateList(Ref<cons
       std::swap(vals(jk), vals(minpos));
     }
     firstElt(col) = internal::convert_index<StorageIndex, Index>(jk);
-    listCol[rowIdx(jk)].push_back(internal::convert_index<StorageIndex, Index>(col));
+    listCol[static_cast<std::size_t>(rowIdx(jk))].push_back(internal::convert_index<StorageIndex, Index>(col));
   }
 }
 

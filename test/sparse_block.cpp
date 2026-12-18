@@ -479,7 +479,7 @@ void sparse_block(const SparseMatrixType& ref) {
   using RealScalar = typename SparseMatrixType::RealScalar;
   using StorageIndex = typename SparseMatrixType::StorageIndex;
 
-  double density = (std::max)(8. / (rows * cols), 0.01);
+  double density = (std::max)(8. / static_cast<double>(rows * cols), 0.01);
   using DenseMatrix = Matrix<Scalar, Dynamic, Dynamic, SparseMatrixType::IsRowMajor ? RowMajor : ColMajor>;
   using DenseVector = Matrix<Scalar, Dynamic, 1>;
   using RowDenseVector = Matrix<Scalar, 1, Dynamic>;
@@ -588,8 +588,7 @@ void sparse_block(const SparseMatrixType& ref) {
     SparseMatrixType m3(rows, cols);
     m3.reserve(VectorXi::Constant(outer, int(inner / 2)));
     for (Index j = 0; j < outer; ++j)
-      for (Index k = 0; k < (std::min)(j, inner); ++k)
-        m3.insertByOuterInner(j, k) = internal::convert_index<StorageIndex>(k + 1);
+      for (Index k = 0; k < (std::min)(j, inner); ++k) m3.insertByOuterInner(j, k) = RealScalar(k + 1);
     for (Index j = 0; j < (std::min)(outer, inner); ++j) {
       VERIFY(j == numext::real(m3.innerVector(j).nonZeros()));
       if (j > 0) VERIFY_IS_EQUAL(RealScalar(j), numext::real(m3.innerVector(j).lastCoeff()));

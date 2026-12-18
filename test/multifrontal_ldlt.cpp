@@ -995,8 +995,8 @@ void test_small_and_singular() {
     // Disconnected blocks with a zero diagonal, so each root must take a 2x2 pivot.
     Triplets<Mat> triplets;
     for (Index block = 0; block < 4; ++block) {
-      triplets.emplace_back(2 * block + 1, 2 * block, Scalar(block + 1));
-      triplets.emplace_back(2 * block, 2 * block + 1, Scalar(block + 1));
+      triplets.emplace_back(2 * block + 1, 2 * block, Scalar(RealScalar(block + 1)));
+      triplets.emplace_back(2 * block, 2 * block + 1, Scalar(RealScalar(block + 1)));
     }
     const Mat matrix = fromTriplets<Mat>(8, triplets);
     MultifrontalLDLT<Mat, Lower, Natural> solver(matrix);

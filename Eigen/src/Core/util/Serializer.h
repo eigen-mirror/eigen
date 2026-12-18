@@ -126,13 +126,15 @@ class Serializer<DenseBase<Derived>, void> {
     typename Derived::Index cols;
   };
 
-  EIGEN_DEVICE_FUNC size_t size(const Derived& value) const { return sizeof(Header) + sizeof(Scalar) * value.size(); }
+  EIGEN_DEVICE_FUNC size_t size(const Derived& value) const {
+    return sizeof(Header) + sizeof(Scalar) * static_cast<size_t>(value.size());
+  }
 
   EIGEN_DEVICE_FUNC uint8_t* serialize(uint8_t* dest, uint8_t* end, const Derived& value) const {
     if (EIGEN_PREDICT_FALSE(dest == nullptr)) return nullptr;
     if (EIGEN_PREDICT_FALSE(dest + size(value) > end)) return nullptr;
     const size_t header_bytes = sizeof(Header);
-    const size_t data_bytes = sizeof(Scalar) * value.size();
+    const size_t data_bytes = sizeof(Scalar) * static_cast<size_t>(value.size());
     Header header = {value.rows(), value.cols()};
     EIGEN_USING_STD(memcpy)
     memcpy(dest, &header, header_bytes);
@@ -170,7 +172,7 @@ class Serializer<DenseBase<Derived>, void> {
     if (EIGEN_PREDICT_FALSE(header.cols != 0 &&
                             static_cast<Count>(header.rows) > max_coeffs / static_cast<Count>(header.cols)))
       return nullptr;
-    const size_t data_bytes = sizeof(Scalar) * header.rows * header.cols;
+    const size_t data_bytes = sizeof(Scalar) * static_cast<size_t>(header.rows) * static_cast<size_t>(header.cols);
     if (EIGEN_PREDICT_FALSE(!internal::valid_serialized_values<Scalar>(src, header.rows * header.cols))) return nullptr;
     value.resize(header.rows, header.cols);
     if (data_bytes == 0) return src;

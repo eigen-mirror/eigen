@@ -105,7 +105,7 @@ bool gmres(const MatrixType& mat, const Rhs& rhs, Dest& x, const Preconditioner&
   VectorType tau = VectorType::Zero(restart + 1);
 
   // storage for Jacobi rotations
-  std::vector<JacobiRotation<Scalar> > G(restart);
+  std::vector<JacobiRotation<Scalar> > G(static_cast<std::size_t>(restart));
 
   // storage for temporaries
   VectorType t(m), v(m), workspace(m), x_new(m);
@@ -148,16 +148,17 @@ bool gmres(const MatrixType& mat, const Rhs& rhs, Dest& x, const Preconditioner&
 
     // apply old Givens rotations to v
     for (Index i = 0; i < k - 1; ++i) {
-      v.applyOnTheLeft(i, i + 1, G[i].adjoint());
+      v.applyOnTheLeft(i, i + 1, G[static_cast<std::size_t>(i)].adjoint());
     }
 
     if (k < m && v(k) != (Scalar)0) {
       // determine next Givens rotation
-      G[k - 1].makeGivens(v(k - 1), v(k));
+      auto& rotation = G[static_cast<std::size_t>(k - 1)];
+      rotation.makeGivens(v(k - 1), v(k));
 
       // apply Givens rotation to v and w
-      v.applyOnTheLeft(k - 1, k, G[k - 1].adjoint());
-      w.applyOnTheLeft(k - 1, k, G[k - 1].adjoint());
+      v.applyOnTheLeft(k - 1, k, rotation.adjoint());
+      w.applyOnTheLeft(k - 1, k, rotation.adjoint());
     }
 
     // insert coefficients into upper matrix triangle

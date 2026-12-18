@@ -370,6 +370,12 @@ class MultifrontalLDLT : public SparseSolverBase<MultifrontalLDLT<MatrixType_, U
     std::size_t values;
   };
 
+  template <typename T>
+  static std::size_t toOffset(T index) {
+    eigen_internal_assert(index >= 0);
+    return internal::convert_index<std::size_t>(index);
+  }
+
   // The sizes are computed in std::size_t because Index can be narrower than the product.
   static std::size_t rectangleSize(Index rows, Index cols) {
     return static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols);
@@ -469,7 +475,7 @@ class MultifrontalLDLT : public SparseSolverBase<MultifrontalLDLT<MatrixType_, U
                           std::vector<StorageIndex>& columnFront, std::vector<StorageIndex>& newColumn);
 
   // Records a factored front and returns where to write its order x numPivots columns of L.
-  Scalar* appendFactor(Index s, Index numPivots, Index order);
+  Scalar* appendFactor(std::size_t s, Index numPivots, Index order);
 
   // Returns the largest off-diagonal magnitude of column j in the front's active part, which starts at row active,
   // leaving out row skip (or -1 for none).
@@ -506,12 +512,12 @@ class MultifrontalLDLT : public SparseSolverBase<MultifrontalLDLT<MatrixType_, U
   // Factors a front with one fully summed column in a single pass, without updating the front in place and then copying
   // its results, or delays the column if it fails the 1x1 test. Returns false, leaving the front unchanged, if the
   // pivot is zero.
-  EIGEN_ALWAYS_INLINE bool factorOnePivotFront(Index s, Index order, bool isRoot);
+  EIGEN_ALWAYS_INLINE bool factorOnePivotFront(std::size_t s, Index order, bool isRoot);
 
   // Records the factored front's fullySummed - numPivots delayed columns and pushes the packed lower triangle of its
   // trailing order - numPivots rows and columns onto m_stack, for its parent's extend-add to pop. The parent reads the
   // delayed rows from m_factorRows, after the front's pivots.
-  void pushToParent(Index s, Index order, Index fullySummed, Index numPivots);
+  void pushToParent(std::size_t s, Index order, Index fullySummed, Index numPivots);
 
   // Swaps two rows and columns of the front.
   void swapFront(Index order, Index a, Index b);
@@ -613,8 +619,8 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::mergeRelaxedFronts(const s
                                                                          std::vector<StorageIndex>& newColumn) {
   const auto toStorageIndex = [](auto value) { return internal::convert_index<StorageIndex>(value); };
   constexpr StorageIndex none(-1);
-  const Index size = static_cast<Index>(columnFront.size());
-  const Index numFronts = static_cast<Index>(m_frontColumns.size()) - 1;
+  const std::size_t size = columnFront.size();
+  const std::size_t numFronts = m_frontColumns.size() - 1;
   newColumn.resize(size);
   std::iota(newColumn.begin(), newColumn.end(), StorageIndex(0));
 
@@ -628,19 +634,19 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::mergeRelaxedFronts(const s
   std::vector<StorageIndex> numPivots(numFronts);
   // Entries of L in a front, including its diagonal and leaving out explicit zeros.
   std::vector<std::size_t> numEntries(numFronts);
-  for (Index s = 0; s < numFronts; ++s) {
+  for (std::size_t s = 0; s < numFronts; ++s) {
     numPivots[s] = m_frontColumns[s + 1] - m_frontColumns[s];
     numEntries[s] = storedEntries(numPivots[s], frontBelow[s]);
   }
-  Index numMerged = 0;
-  for (Index s = 0; s < numFronts; ++s) {
-    const StorageIndex p = frontParent[s];
-    if (p == none) continue;
+  std::size_t numMerged = 0;
+  for (std::size_t s = 0; s < numFronts; ++s) {
+    if (frontParent[s] == none) continue;
+    const std::size_t p = toOffset(frontParent[s]);
     const Index pivots = numPivots[s] + numPivots[p];
     const std::size_t stored = storedEntries(pivots, frontBelow[p]);
     const std::size_t entries = numEntries[s] + numEntries[p];
     if (double(stored - entries) <= maxExplicitZeroFraction(pivots) * double(stored)) {
-      mergedInto[s] = p;
+      mergedInto[s] = frontParent[s];
       numPivots[p] = toStorageIndex(pivots);
       numEntries[p] = entries;
       ++numMerged;
@@ -653,8 +659,9 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::mergeRelaxedFronts(const s
   const StorageIndex numMergedFronts = toStorageIndex(numFronts - numMerged);
   {
     StorageIndex next = numMergedFronts;
-    for (Index s = numFronts - 1; s >= 0; --s) {
-      merged[s] = mergedInto[s] == none ? --next : merged[mergedInto[s]];
+    for (std::size_t s = numFronts; s > 0;) {
+      --s;
+      merged[s] = mergedInto[s] == none ? --next : merged[toOffset(mergedInto[s])];
     }
   }
 
@@ -662,39 +669,39 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::mergeRelaxedFronts(const s
   // front's columns contiguous and keep contribution blocks on a stack. Any postorder of a tree has the same fill.
   // Visiting children in increasing order keeps the fronts that weren't merged in their relative order.
   IndexVectorType rootedParent(numMergedFronts);
-  for (Index s = 0; s < numFronts; ++s) {
+  for (std::size_t s = 0; s < numFronts; ++s) {
     if (mergedInto[s] == none) {
-      rootedParent[merged[s]] = frontParent[s] == none ? numMergedFronts : merged[frontParent[s]];
+      rootedParent[merged[s]] = frontParent[s] == none ? numMergedFronts : merged[toOffset(frontParent[s])];
     }
   }
   IndexVectorType postorder;
   internal::treePostorder(numMergedFronts, rootedParent, postorder);
 
-  std::vector<StorageIndex> firstColumn(numMergedFronts + 1, 0);
-  for (Index s = 0; s < numFronts; ++s) {
-    if (mergedInto[s] == none) firstColumn[postorder[merged[s]] + 1] = numPivots[s];
+  std::vector<StorageIndex> firstColumn(toOffset(numMergedFronts) + 1, 0);
+  for (std::size_t s = 0; s < numFronts; ++s) {
+    if (mergedInto[s] == none) firstColumn[toOffset(postorder[merged[s]]) + 1] = numPivots[s];
   }
-  for (Index s = 0; s < numMergedFronts; ++s) firstColumn[s + 1] += firstColumn[s];
+  for (std::size_t s = 1; s < firstColumn.size(); ++s) firstColumn[s] += firstColumn[s - 1];
 
   // A front's columns keep their relative order, so every entry stays in the same triangle.
   std::vector<StorageIndex> newColumnFront(size);
   {
     std::vector<StorageIndex> next(firstColumn.begin(), firstColumn.end() - 1);
-    for (Index s = 0; s < numFronts; ++s) {
+    for (std::size_t s = 0; s < numFronts; ++s) {
       const StorageIndex front = postorder[merged[s]];
-      const Index end = m_frontColumns[s + 1];
-      for (Index j = m_frontColumns[s]; j < end; ++j) {
-        newColumn[j] = next[front]++;
-        newColumnFront[newColumn[j]] = front;
+      const std::size_t end = toOffset(m_frontColumns[s + 1]);
+      for (std::size_t j = toOffset(m_frontColumns[s]); j < end; ++j) {
+        newColumn[j] = next[toOffset(front)]++;
+        newColumnFront[toOffset(newColumn[j])] = front;
       }
     }
   }
 
   columnFront.swap(newColumnFront);
   m_frontColumns.swap(firstColumn);
-  for (Index i = 0; i < size; ++i) {
-    m_perm[i] = newColumn[m_perm[i]];
-    m_invPerm[m_perm[i]] = toStorageIndex(i);
+  for (std::size_t i = 0; i < size; ++i) {
+    m_perm[i] = newColumn[toOffset(m_perm[i])];
+    m_invPerm[toOffset(m_perm[i])] = toStorageIndex(i);
   }
 }
 
@@ -703,6 +710,7 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::analyzePattern(const Matri
   eigen_assert(matrix.rows() == matrix.cols() && "The matrix must be square.");
 
   const Index size = matrix.rows();
+  const std::size_t numColumns = toOffset(size);
 
   // Fill-reducing ordering. An empty permutation means the identity.
   PermutationMatrix<Dynamic, Dynamic, StorageIndex> Pinv;
@@ -713,8 +721,9 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::analyzePattern(const Matri
                                                                                                           Pinv);
   }
   const auto toStorageIndex = [](auto value) { return internal::convert_index<StorageIndex>(value); };
-  std::vector<StorageIndex> ordered(size);
-  for (Index i = 0; i < size; ++i) ordered[Pinv.size() > 0 ? Index(Pinv.indices()(i)) : i] = toStorageIndex(i);
+  std::vector<StorageIndex> ordered(numColumns);
+  for (Index i = 0; i < size; ++i)
+    ordered[Pinv.size() > 0 ? toOffset(Pinv.indices()(i)) : toOffset(i)] = toStorageIndex(i);
 
   // The upper triangle of the ordered matrix.
   FactorType upper;
@@ -722,16 +731,17 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::analyzePattern(const Matri
 
   // Each column's parent in the elimination tree, or -1 for a root.
   constexpr StorageIndex none(-1);
-  std::vector<StorageIndex> parent(size);
+  std::vector<StorageIndex> parent(numColumns);
   {
-    std::vector<StorageIndex> ancestors(size);
+    std::vector<StorageIndex> ancestors(numColumns);
     internal::simpl_chol_helper<Scalar, StorageIndex>::calc_etree(toStorageIndex(size), upper, parent.data(),
                                                                   ancestors.data());
   }
 
   // A postorder doesn't change the fill and lets factorize() keep contribution blocks on a stack.
   IndexVectorType rootedParent(size);
-  for (Index j = 0; j < size; ++j) rootedParent[j] = parent[j] == none ? toStorageIndex(size) : parent[j];
+  for (Index j = 0; j < size; ++j)
+    rootedParent[j] = parent[toOffset(j)] == none ? toStorageIndex(size) : parent[toOffset(j)];
 
   // Visiting children from largest to smallest column index places each leaf of an AMD-ordered KKT chain's tree right
   // before its parent, not O(N) rows away, so a front's rows stay close together in the solution vectors once those
@@ -739,23 +749,23 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::analyzePattern(const Matri
   IndexVectorType postorder;
   internal::treePostorder(toStorageIndex(size), rootedParent, postorder, internal::PostorderChildren::Decreasing);
 
-  m_perm.resize(size);
-  m_invPerm.resize(size);
-  for (Index i = 0; i < size; ++i) {
+  m_perm.resize(numColumns);
+  m_invPerm.resize(numColumns);
+  for (std::size_t i = 0; i < numColumns; ++i) {
     m_perm[i] = postorder[ordered[i]];
-    m_invPerm[m_perm[i]] = toStorageIndex(i);
+    m_invPerm[toOffset(m_perm[i])] = toStorageIndex(i);
   }
 
   // Each column's number of rows below its diagonal in L, from the rows of the upper triangle (Gilbert, Ng and Peyton,
   // 1994).
   using SymbolicHelper = internal::simpl_chol_helper<Scalar, StorageIndex>;
   const StorageIndex n = toStorageIndex(size);
-  std::vector<StorageIndex> rowStart(size + 1, 0);
+  std::vector<StorageIndex> rowStart(numColumns + 1, 0);
   SymbolicHelper::calc_hadj_outer(n, upper, rowStart.data());
-  std::vector<StorageIndex> rowColumns(rowStart[size]);
-  std::vector<StorageIndex> count(size);
+  std::vector<StorageIndex> rowColumns(toOffset(rowStart.back()));
+  std::vector<StorageIndex> count(numColumns);
   {
-    std::vector<StorageIndex> work(size);
+    std::vector<StorageIndex> work(numColumns);
     IndexVectorType previousLeaf = IndexVectorType::Constant(size, none);
     SymbolicHelper::calc_hadj_inner(n, upper, rowStart.data(), rowColumns.data(), work.data());
     IndexVectorType inPostorder(size);
@@ -767,60 +777,64 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::analyzePattern(const Matri
   // Fundamental supernodes: column j joins column j - 1's front if it's j - 1's parent and only child, and
   // count(j - 1) = count(j) + 1. pattern(L_{j-1}) \ {j} is a subset of pattern(L_j), so the counts make them equal.
   // mergeRelaxedFronts() then relaxes these fronts.
-  std::vector<StorageIndex> columnParent(size, none);
-  std::vector<StorageIndex> columnBelow(size);
-  std::vector<StorageIndex> numChildren(size, 0);
+  std::vector<StorageIndex> columnParent(numColumns, none);
+  std::vector<StorageIndex> columnBelow(numColumns);
+  std::vector<StorageIndex> numChildren(numColumns, 0);
   for (Index j = 0; j < size; ++j) {
-    columnBelow[postorder[j]] = count[j];
-    if (parent[j] != none) {
-      columnParent[postorder[j]] = postorder[parent[j]];
-      ++numChildren[postorder[parent[j]]];
+    const std::size_t column = toOffset(postorder[j]);
+    columnBelow[column] = count[toOffset(j)];
+    const StorageIndex parentColumn = parent[toOffset(j)];
+    if (parentColumn != none) {
+      columnParent[column] = postorder[parentColumn];
+      ++numChildren[toOffset(postorder[parentColumn])];
     }
   }
   m_frontColumns.clear();
-  std::vector<StorageIndex> columnFront(size);
-  for (Index j = 0; j < size; ++j) {
-    const bool extends =
-        j > 0 && columnParent[j - 1] == j && numChildren[j] == 1 && columnBelow[j - 1] == columnBelow[j] + 1;
+  std::vector<StorageIndex> columnFront(numColumns);
+  for (std::size_t j = 0; j < numColumns; ++j) {
+    const bool extends = j > 0 && columnParent[j - 1] == toStorageIndex(j) && numChildren[j] == 1 &&
+                         columnBelow[j - 1] == columnBelow[j] + 1;
     if (!extends) m_frontColumns.push_back(toStorageIndex(j));
     columnFront[j] = toStorageIndex(m_frontColumns.size() - 1);
   }
   m_frontColumns.push_back(n);
   {
-    const Index numFundamental = static_cast<Index>(m_frontColumns.size()) - 1;
+    const std::size_t numFundamental = m_frontColumns.size() - 1;
     std::vector<StorageIndex> frontParent(numFundamental);
     std::vector<StorageIndex> frontBelow(numFundamental);
-    for (Index s = 0; s < numFundamental; ++s) {
-      const StorageIndex last = m_frontColumns[s + 1] - 1;
-      frontParent[s] = columnParent[last] == none ? none : columnFront[columnParent[last]];
+    for (std::size_t s = 0; s < numFundamental; ++s) {
+      const std::size_t last = toOffset(m_frontColumns[s + 1]) - 1;
+      frontParent[s] = columnParent[last] == none ? none : columnFront[toOffset(columnParent[last])];
       frontBelow[s] = columnBelow[last];
     }
     std::vector<StorageIndex> newColumn;
     mergeRelaxedFronts(frontParent, frontBelow, columnFront, newColumn);
-    for (Index j = 0; j < size; ++j) postorder[j] = newColumn[postorder[j]];
+    for (Index j = 0; j < size; ++j) postorder[j] = newColumn[toOffset(postorder[j])];
   }
-  const Index numFronts = static_cast<Index>(m_frontColumns.size()) - 1;
+  const std::size_t numFronts = m_frontColumns.size() - 1;
   // Each column of the ordered matrix in m_perm's numbering, and the reverse.
   const IndexVectorType& columnOf = postorder;
-  std::vector<StorageIndex> orderedColumn(size);
-  for (Index j = 0; j < size; ++j) orderedColumn[columnOf[j]] = toStorageIndex(j);
+  std::vector<StorageIndex> orderedColumn(numColumns);
+  for (Index j = 0; j < size; ++j) orderedColumn[toOffset(columnOf[j])] = toStorageIndex(j);
+
+  const auto lastColumn = [&](std::size_t s) { return toOffset(orderedColumn[toOffset(m_frontColumns[s + 1]) - 1]); };
 
   // Each front's parent and children. A front's parent holds the parent of its last column.
   m_frontParent.assign(numFronts, none);
   m_childStart.assign(numFronts + 1, 0);
-  for (Index s = 0; s < numFronts; ++s) {
-    const StorageIndex last = orderedColumn[m_frontColumns[s + 1] - 1];
+  for (std::size_t s = 0; s < numFronts; ++s) {
+    const std::size_t last = lastColumn(s);
     if (parent[last] != none) {
-      m_frontParent[s] = columnFront[columnOf[parent[last]]];
-      ++m_childStart[m_frontParent[s] + 1];
+      m_frontParent[s] = columnFront[toOffset(columnOf[parent[last]])];
+      ++m_childStart[toOffset(m_frontParent[s]) + 1];
     }
   }
-  for (Index s = 0; s < numFronts; ++s) m_childStart[s + 1] += m_childStart[s];
+  for (std::size_t s = 0; s < numFronts; ++s) m_childStart[s + 1] += m_childStart[s];
   m_children.resize(m_childStart[numFronts]);
   {
     std::vector<std::size_t> next(m_childStart.begin(), m_childStart.end() - 1);
-    for (Index s = 0; s < numFronts; ++s) {
-      if (m_frontParent[s] != none) m_children[next[m_frontParent[s]]++] = toStorageIndex(s);
+    for (std::size_t s = 0; s < numFronts; ++s) {
+      if (m_frontParent[s] != none) m_children[next[toOffset(m_frontParent[s])]++] = toStorageIndex(s);
     }
   }
 
@@ -829,72 +843,72 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::analyzePattern(const Matri
   m_belowStart.assign(numFronts + 1, 0);
   m_frontRowList.clear();
   {
-    std::size_t numRows = static_cast<std::size_t>(size);
-    for (Index s = 0; s < numFronts; ++s) {
-      numRows += static_cast<std::size_t>(count[orderedColumn[m_frontColumns[s + 1] - 1]]);
+    std::size_t numRows = numColumns;
+    for (std::size_t s = 0; s < numFronts; ++s) {
+      numRows += toOffset(count[lastColumn(s)]);
     }
     m_frontRowList.reserve(numRows);
   }
   {
-    std::vector<StorageIndex> mark(size, none);
-    for (Index s = 0; s < numFronts; ++s) {
+    std::vector<StorageIndex> mark(numColumns, none);
+    for (std::size_t s = 0; s < numFronts; ++s) {
       const StorageIndex front = toStorageIndex(s);
       const StorageIndex end = m_frontColumns[s + 1];
       for (StorageIndex j = m_frontColumns[s]; j < end; ++j) m_frontRowList.push_back(j);
       const std::size_t first = m_frontRowList.size();
       const auto add = [&](StorageIndex row) {
-        if (row >= end && mark[row] != front) {
-          mark[row] = front;
+        if (row >= end && mark[toOffset(row)] != front) {
+          mark[toOffset(row)] = front;
           m_frontRowList.push_back(row);
         }
       };
       for (StorageIndex j = m_frontColumns[s]; j < end; ++j) {
-        const StorageIndex column = orderedColumn[j];
-        const StorageIndex rowEnd = rowStart[column + 1];
-        for (StorageIndex k = rowStart[column]; k < rowEnd; ++k) add(columnOf[rowColumns[k]]);
+        const std::size_t column = toOffset(orderedColumn[toOffset(j)]);
+        const std::size_t rowEnd = toOffset(rowStart[column + 1]);
+        for (std::size_t k = toOffset(rowStart[column]); k < rowEnd; ++k) add(columnOf[rowColumns[k]]);
       }
       const std::size_t childEnd = m_childStart[s + 1];
       for (std::size_t c = m_childStart[s]; c < childEnd; ++c) {
-        const StorageIndex child = m_children[c];
+        const std::size_t child = toOffset(m_children[c]);
         const std::size_t childFirst = m_belowStart[child] + static_cast<std::size_t>(m_frontColumns[child + 1]);
         const std::size_t childLast = m_belowStart[child + 1] + static_cast<std::size_t>(m_frontColumns[child + 1]);
         for (std::size_t k = childFirst; k < childLast; ++k) add(m_frontRowList[k]);
       }
       m_belowStart[s + 1] = m_belowStart[s] + (m_frontRowList.size() - first);
-      eigen_internal_assert(m_belowStart[s + 1] - m_belowStart[s] ==
-                            static_cast<std::size_t>(count[orderedColumn[end - 1]]));
+      eigen_internal_assert(m_belowStart[s + 1] - m_belowStart[s] == toOffset(count[lastColumn(s)]));
     }
   }
   // Sorts each front's rows below with a counting transpose: list each row's fronts, then write the rows back to their
   // fronts in increasing order.
   {
-    const auto belowRows = [&](Index s) {
-      return m_frontRowList.begin() + static_cast<std::ptrdiff_t>(m_belowStart[s] + m_frontColumns[s + 1]);
+    const auto belowRows = [&](std::size_t s) {
+      return m_frontRowList.begin() + static_cast<std::ptrdiff_t>(m_belowStart[s] + toOffset(m_frontColumns[s + 1]));
     };
-    std::vector<std::size_t> rowFrontStart(size + 1, 0);
-    for (Index s = 0; s < numFronts; ++s) {
+    std::vector<std::size_t> rowFrontStart(numColumns + 1, 0);
+    for (std::size_t s = 0; s < numFronts; ++s) {
       const auto end = belowRows(s) + static_cast<std::ptrdiff_t>(m_belowStart[s + 1] - m_belowStart[s]);
       for (auto row = belowRows(s); row != end; ++row) {
-        ++rowFrontStart[*row + 1];
+        ++rowFrontStart[toOffset(*row) + 1];
       }
     }
-    for (Index i = 0; i < size; ++i) rowFrontStart[i + 1] += rowFrontStart[i];
-    std::vector<StorageIndex> rowFronts(rowFrontStart[size]);
+    for (std::size_t i = 1; i < rowFrontStart.size(); ++i) rowFrontStart[i] += rowFrontStart[i - 1];
+    std::vector<StorageIndex> rowFronts(rowFrontStart.back());
     {
       std::vector<std::size_t> next(rowFrontStart.begin(), rowFrontStart.end() - 1);
-      for (Index s = 0; s < numFronts; ++s) {
+      for (std::size_t s = 0; s < numFronts; ++s) {
         const auto end = belowRows(s) + static_cast<std::ptrdiff_t>(m_belowStart[s + 1] - m_belowStart[s]);
         for (auto row = belowRows(s); row != end; ++row) {
-          rowFronts[next[*row]++] = toStorageIndex(s);
+          rowFronts[next[toOffset(*row)]++] = toStorageIndex(s);
         }
       }
     }
     std::vector<std::size_t> next(numFronts);
-    for (Index s = 0; s < numFronts; ++s) next[s] = m_belowStart[s] + static_cast<std::size_t>(m_frontColumns[s + 1]);
-    for (Index i = 0; i < size; ++i) {
+    for (std::size_t s = 0; s < numFronts; ++s)
+      next[s] = m_belowStart[s] + static_cast<std::size_t>(m_frontColumns[s + 1]);
+    for (std::size_t i = 0; i < numColumns; ++i) {
       const std::size_t end = rowFrontStart[i + 1];
       for (std::size_t k = rowFrontStart[i]; k < end; ++k) {
-        m_frontRowList[next[rowFronts[k]]++] = toStorageIndex(i);
+        m_frontRowList[next[toOffset(rowFronts[k])]++] = toStorageIndex(i);
       }
     }
   }
@@ -903,16 +917,17 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::analyzePattern(const Matri
   m_assemblyStart.assign(numFronts + 1, 0);
   m_numValues = static_cast<std::size_t>(matrix.nonZeros());
   visitTriangle(matrix, [&](Index row, Index col, Index) {
-    ++m_assemblyStart[columnFront[numext::mini(m_perm[row], m_perm[col])] + 1];
+    const StorageIndex first = numext::mini(m_perm[toOffset(row)], m_perm[toOffset(col)]);
+    ++m_assemblyStart[toOffset(columnFront[toOffset(first)]) + 1];
   });
-  for (Index s = 0; s < numFronts; ++s) m_assemblyStart[s + 1] += m_assemblyStart[s];
+  for (std::size_t s = 0; s < numFronts; ++s) m_assemblyStart[s + 1] += m_assemblyStart[s];
   m_assembly.resize(m_assemblyStart[numFronts]);
   {
     std::vector<std::size_t> next(m_assemblyStart.begin(), m_assemblyStart.end() - 1);
     visitTriangle(matrix, [&](Index row, Index col, Index value) {
-      const StorageIndex i = m_perm[row];
-      const StorageIndex j = m_perm[col];
-      const StorageIndex s = columnFront[numext::mini(i, j)];
+      const StorageIndex i = m_perm[toOffset(row)];
+      const StorageIndex j = m_perm[toOffset(col)];
+      const std::size_t s = toOffset(columnFront[toOffset(numext::mini(i, j))]);
       m_assembly[next[s]++] = Assembly{toStorageIndex(value), numext::maxi(i, j),
                                        toStorageIndex(numext::mini(i, j) - m_frontColumns[s]), i < j};
     });
@@ -922,23 +937,24 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::analyzePattern(const Matri
   // rows below them in order. Each front's children and entries of A take their positions from it.
   m_belowToParent.resize(m_belowStart[numFronts]);
   {
-    std::vector<StorageIndex> position(size);
-    for (Index s = 0; s < numFronts; ++s) {
+    std::vector<StorageIndex> position(numColumns);
+    for (std::size_t s = 0; s < numFronts; ++s) {
       const StorageIndex first = m_frontColumns[s];
       const StorageIndex end = m_frontColumns[s + 1];
-      for (StorageIndex j = first; j < end; ++j) position[j] = j - first;
+      for (StorageIndex j = first; j < end; ++j) position[toOffset(j)] = j - first;
       const std::size_t rows = m_belowStart[s] + static_cast<std::size_t>(end);
       for (std::size_t k = 0; k < m_belowStart[s + 1] - m_belowStart[s]; ++k) {
-        position[m_frontRowList[rows + k]] = toStorageIndex(Index(end - first) + Index(k));
+        position[toOffset(m_frontRowList[rows + k])] = toStorageIndex(toOffset(end - first) + k);
       }
       for (std::size_t c = m_childStart[s]; c < m_childStart[s + 1]; ++c) {
-        const StorageIndex child = m_children[c];
+        const std::size_t child = toOffset(m_children[c]);
         for (std::size_t k = m_belowStart[child]; k < m_belowStart[child + 1]; ++k) {
-          m_belowToParent[k] = position[m_frontRowList[k + static_cast<std::size_t>(m_frontColumns[child + 1])]];
+          m_belowToParent[k] =
+              position[toOffset(m_frontRowList[k + static_cast<std::size_t>(m_frontColumns[child + 1])])];
         }
       }
       for (std::size_t k = m_assemblyStart[s]; k < m_assemblyStart[s + 1]; ++k) {
-        m_assembly[k].row = position[m_assembly[k].row];
+        m_assembly[k].row = position[toOffset(m_assembly[k].row)];
       }
     }
   }
@@ -948,13 +964,13 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::analyzePattern(const Matri
   m_symbolicFrontOrder = 0;
   {
     std::size_t stack = 0;
-    for (Index s = 0; s < numFronts; ++s) {
-      const Index numColumns = m_frontColumns[s + 1] - m_frontColumns[s];
+    for (std::size_t s = 0; s < numFronts; ++s) {
+      const Index frontColumns = m_frontColumns[s + 1] - m_frontColumns[s];
       const Index numBelow = static_cast<Index>(m_belowStart[s + 1] - m_belowStart[s]);
-      m_symbolicFactorSize += rectangleSize(numColumns + numBelow, numColumns);
-      m_symbolicFrontOrder = numext::maxi(m_symbolicFrontOrder, numColumns + numBelow);
+      m_symbolicFactorSize += rectangleSize(frontColumns + numBelow, frontColumns);
+      m_symbolicFrontOrder = numext::maxi(m_symbolicFrontOrder, frontColumns + numBelow);
       for (std::size_t c = m_childStart[s]; c < m_childStart[s + 1]; ++c) {
-        const StorageIndex child = m_children[c];
+        const std::size_t child = toOffset(m_children[c]);
         stack -= packedSize(static_cast<Index>(m_belowStart[child + 1] - m_belowStart[child]));
       }
       stack += packedSize(numBelow);
@@ -964,7 +980,7 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::analyzePattern(const Matri
 
   m_numDelayed.resize(numFronts);
   m_factoredFronts.resize(numFronts);
-  m_pivots.resize(size);
+  m_pivots.resize(numColumns);
   m_D.resize(size);
   m_subdiagonal.resize(size);
   m_P.resize(size);
@@ -1011,7 +1027,7 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::factorize(const MatrixType
   m_maxFrontOrder = 0;
   m_hasZeroPivot = false;
 
-  const Index numFronts = static_cast<Index>(m_frontColumns.size()) - 1;
+  const std::size_t numFronts = m_frontColumns.size() - 1;
   // None of these are reallocated during the factorization, but the calls below stop the compiler from proving it.
   const StorageIndex* const frontColumns = m_frontColumns.data();
   const std::size_t* const belowStart = m_belowStart.data();
@@ -1023,7 +1039,7 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::factorize(const MatrixType
   const StorageIndex* const frontRowList = m_frontRowList.data();
   const StorageIndex* const belowToParent = m_belowToParent.data();
   const StorageIndex* const frontParent = m_frontParent.data();
-  for (Index s = 0; s < numFronts; ++s) {
+  for (std::size_t s = 0; s < numFronts; ++s) {
     const Index firstColumn = frontColumns[s];
     const Index numColumns = frontColumns[s + 1] - firstColumn;
     const Index numBelow = static_cast<Index>(belowStart[s + 1] - belowStart[s]);
@@ -1070,15 +1086,15 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::factorize(const MatrixType
       // Without delayed columns on either side, the symbolic map is the map.
       const StorageIndex* childMap = belowToParent + belowStart[child];
       if (delayedIn > 0) {
-        if (m_childMap.size() < static_cast<std::size_t>(childOrder)) m_childMap.resize(childOrder);
-        const FactoredFront& factored = m_factoredFronts[child];
+        if (m_childMap.size() < toOffset(childOrder)) m_childMap.resize(toOffset(childOrder));
+        const FactoredFront& factored = m_factoredFronts[toOffset(child)];
         const StorageIndex* delayedRows = m_factorRows.storage.data() + factored.rows + factored.numPivots;
         for (Index i = 0; i < delayed; ++i) {
-          m_childMap[i] = internal::convert_index<StorageIndex>(delayedSlot + i);
+          m_childMap[toOffset(i)] = internal::convert_index<StorageIndex>(delayedSlot + i);
           rows[delayedSlot + i] = delayedRows[i];
         }
         for (Index i = 0; i < childBelow; ++i) {
-          m_childMap[delayed + i] = internal::convert_index<StorageIndex>(delayedIn + childMap[i]);
+          m_childMap[toOffset(delayed + i)] = internal::convert_index<StorageIndex>(delayedIn + childMap[i]);
         }
         childMap = m_childMap.data();
       }
@@ -1111,7 +1127,7 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::factorize(const MatrixType
   eigen_internal_assert(m_numPivots == size);
 
   for (Index k = 0; k < size; ++k) {
-    const StorageIndex row = m_invPerm[m_pivots[k]];
+    const StorageIndex row = m_invPerm[toOffset(m_pivots[toOffset(k)])];
     m_Pinv.indices()[k] = row;
     m_P.indices()[row] = internal::convert_index<StorageIndex>(k);
   }
@@ -1173,10 +1189,10 @@ MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::logAbsDeterminant() const {
 
 template <typename MatrixType_, int UpLo_, typename Ordering_>
 typename MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::Scalar*
-MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::appendFactor(Index s, Index numPivots, Index order) {
+MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::appendFactor(std::size_t s, Index numPivots, Index order) {
   m_factoredFronts[s] =
       FactoredFront{internal::convert_index<StorageIndex>(numPivots), internal::convert_index<StorageIndex>(order),
-                    m_factorRows.size - order, m_L.size};
+                    m_factorRows.size - toOffset(order), m_L.size};
   m_LNonZeros += static_cast<Index>(factorSize(numPivots, order));
   return m_L.push(rectangleSize(order, numPivots));
 }
@@ -1184,16 +1200,16 @@ MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::appendFactor(Index s, Index num
 template <typename MatrixType_, int UpLo_, typename Ordering_>
 void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::extendAdd(Index order, const Scalar* block,
                                                                 const StorageIndex* map, Index childOrder) {
-  if (m_childRunEnd.size() < static_cast<std::size_t>(childOrder)) m_childRunEnd.resize(childOrder);
+  if (m_childRunEnd.size() < toOffset(childOrder)) m_childRunEnd.resize(toOffset(childOrder));
   Index numRuns = 1;
   Index runEnd = childOrder;
-  m_childRunEnd[childOrder - 1] = internal::convert_index<StorageIndex>(runEnd);
+  m_childRunEnd[toOffset(childOrder - 1)] = internal::convert_index<StorageIndex>(runEnd);
   for (Index i = childOrder - 2; i >= 0; --i) {
     if (map[i + 1] != map[i] + 1) {
       runEnd = i + 1;
       ++numRuns;
     }
-    m_childRunEnd[i] = internal::convert_index<StorageIndex>(runEnd);
+    m_childRunEnd[toOffset(i)] = internal::convert_index<StorageIndex>(runEnd);
   }
 
   if (childOrder < kExtendAddMinRunLength * numRuns) {
@@ -1205,7 +1221,7 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::extendAdd(Index order, con
   for (Index j = 0; j < childOrder; ++j) {
     Scalar* column = &front.coeffRef(0, map[j]);
     for (Index i = j; i < childOrder;) {
-      const Index end = m_childRunEnd[i];
+      const Index end = m_childRunEnd[toOffset(i)];
       addTo(column + map[i], block, end - i);
       block += end - i;
       i = end;
@@ -1258,7 +1274,8 @@ Index MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::largestFullySummed(Index 
 }
 
 template <typename MatrixType_, int UpLo_, typename Ordering_>
-EIGEN_ALWAYS_INLINE bool MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::factorOnePivotFront(Index s, Index order,
+EIGEN_ALWAYS_INLINE bool MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::factorOnePivotFront(std::size_t s,
+                                                                                              Index order,
                                                                                               bool isRoot) {
   ConstFrontMap front(m_front.data(), order, order);
   const RealScalar d = numext::real(front(0, 0));
@@ -1274,7 +1291,7 @@ EIGEN_ALWAYS_INLINE bool MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::factor
 
   m_D[m_numPivots] = d;
   m_subdiagonal[m_numPivots] = Scalar(0);
-  m_pivots[m_numPivots] = frontRows(order)[0];
+  m_pivots[toOffset(m_numPivots)] = frontRows(order)[0];
   ++m_numPivots;
   m_numDelayed[s] = 0;
 
@@ -1299,7 +1316,7 @@ EIGEN_ALWAYS_INLINE bool MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::factor
 }
 
 template <typename MatrixType_, int UpLo_, typename Ordering_>
-void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::pushToParent(Index s, Index order, Index fullySummed,
+void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::pushToParent(std::size_t s, Index order, Index fullySummed,
                                                                    Index numPivots) {
   const Index numDelayed = fullySummed - numPivots;
   m_numDelayed[s] = internal::convert_index<StorageIndex>(numDelayed);
@@ -1335,7 +1352,7 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::eliminate1x1(Index order, 
   const RealScalar d = numext::real(front(k, k));
   m_D[m_numPivots] = d;
   m_subdiagonal[m_numPivots] = Scalar(0);
-  m_pivots[m_numPivots] = frontRows(order)[k];
+  m_pivots[toOffset(m_numPivots)] = frontRows(order)[k];
   ++m_numPivots;
 
   if (d == RealScalar(0)) {
@@ -1374,8 +1391,8 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::eliminate2x2(Index order, 
   m_D[m_numPivots + 1] = d22;
   m_subdiagonal[m_numPivots] = d21;
   m_subdiagonal[m_numPivots + 1] = Scalar(0);
-  m_pivots[m_numPivots] = frontRows(order)[k];
-  m_pivots[m_numPivots + 1] = frontRows(order)[k + 1];
+  m_pivots[toOffset(m_numPivots)] = frontRows(order)[k];
+  m_pivots[toOffset(m_numPivots + 1)] = frontRows(order)[k + 1];
   m_numPivots += 2;
 
   // L = U D^-1, with D scaled by its largest entry to keep its determinant in range.
@@ -1601,8 +1618,9 @@ MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::matrixL() const {
   eigen_assert(m_info != InvalidInput && "factorize() must be called before reading L.");
 
   // A front's rows are in elimination order, and L's rows and columns are in pivot order.
-  std::vector<StorageIndex> pivotOf(rows());
-  for (Index k = 0; k < rows(); ++k) pivotOf[m_pivots[k]] = internal::convert_index<StorageIndex>(k);
+  std::vector<StorageIndex> pivotOf(m_pivots.size());
+  for (std::size_t k = 0; k < m_pivots.size(); ++k)
+    pivotOf[toOffset(m_pivots[k])] = internal::convert_index<StorageIndex>(k);
 
   std::vector<Triplet<Scalar, StorageIndex>> entries;
   entries.reserve(static_cast<std::size_t>(m_LNonZeros) + static_cast<std::size_t>(rows()));
@@ -1612,9 +1630,9 @@ MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::matrixL() const {
     const Index numPivots = factored.numPivots;
     ConstFrontMap L(m_L.storage.data() + factored.values, order, numPivots);
     for (Index j = 0; j < numPivots; ++j) {
-      const StorageIndex col = pivotOf[rows[j]];
+      const StorageIndex col = pivotOf[toOffset(rows[j])];
       entries.emplace_back(col, col, Scalar(1));
-      for (Index i = j + 1; i < order; ++i) entries.emplace_back(pivotOf[rows[i]], col, L(i, j));
+      for (Index i = j + 1; i < order; ++i) entries.emplace_back(pivotOf[toOffset(rows[i])], col, L(i, j));
     }
   }
 
@@ -1636,7 +1654,7 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::_solve_impl(const MatrixBa
   const Index numRhs = rhs.cols();
   FrontMatrix X(rows(), numRhs);
   for (Index col = 0; col < numRhs; ++col) {
-    for (Index i = 0; i < rows(); ++i) X(m_perm[i], col) = actualRhs.coeff(i, col);
+    for (Index i = 0; i < rows(); ++i) X(m_perm[toOffset(i)], col) = actualRhs.coeff(i, col);
   }
 
   // Each front's rows of X, so a large factor applies as one dense product.
@@ -1688,9 +1706,9 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::_solve_impl(const MatrixBa
     Scalar* x = X.col(col).data();
     auto block = m_blocks.cbegin();
     for (Index k = 0; k < rows(); ++k) {
-      const Index row = m_pivots[k];
+      const Index row = m_pivots[toOffset(k)];
       if (m_subdiagonal[k] != Scalar(0)) {
-        const Index nextRow = m_pivots[k + 1];
+        const Index nextRow = m_pivots[toOffset(k + 1)];
         const Scalar b = m_subdiagonal[k] / block->scale;
         const Scalar y1 = x[row];
         const Scalar y2 = x[nextRow];
@@ -1738,7 +1756,7 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::_solve_impl(const MatrixBa
   }
 
   for (Index col = 0; col < numRhs; ++col) {
-    for (Index i = 0; i < rows(); ++i) dest.coeffRef(i, col) = X(m_perm[i], col);
+    for (Index i = 0; i < rows(); ++i) dest.coeffRef(i, col) = X(m_perm[toOffset(i)], col);
   }
 }
 #endif  // EIGEN_PARSED_BY_DOXYGEN

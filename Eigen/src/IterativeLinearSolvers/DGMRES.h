@@ -298,7 +298,7 @@ Index DGMRES<MatrixType_, Preconditioner_>::dgmresCycle(const MatrixType& mat, c
   g(0) = Scalar(beta);
   m_V.col(0) = r0 / beta;
   m_info = NoConvergence;
-  std::vector<JacobiRotation<Scalar> > gr(m_restart);  // Givens rotations
+  std::vector<JacobiRotation<Scalar> > gr(static_cast<std::size_t>(m_restart));  // Givens rotations
   Index it = 0;                                        // Number of inner iterations
   Index n = mat.rows();
   DenseVector tv1(n), tv2(n);  // Temporary vectors
@@ -336,7 +336,7 @@ Index DGMRES<MatrixType_, Preconditioner_>::dgmresCycle(const MatrixType& mat, c
 
     // Update Hessenberg matrix with Givens rotations
     for (Index i = 1; i <= it; ++i) {
-      m_H.col(it).applyOnTheLeft(i - 1, i, gr[i - 1].adjoint());
+      m_H.col(it).applyOnTheLeft(i - 1, i, gr[static_cast<std::size_t>(i - 1)].adjoint());
     }
 
     // If the rotated diagonal is also zero, the reduced triangular system
@@ -348,10 +348,11 @@ Index DGMRES<MatrixType_, Preconditioner_>::dgmresCycle(const MatrixType& mat, c
     }
 
     // Compute the new plane rotation
-    gr[it].makeGivens(m_H(it, it), m_H(it + 1, it));
+    auto& rotation = gr[static_cast<std::size_t>(it)];
+    rotation.makeGivens(m_H(it, it), m_H(it + 1, it));
     // Apply the new rotation
-    m_H.col(it).applyOnTheLeft(it, it + 1, gr[it].adjoint());
-    g.applyOnTheLeft(it, it + 1, gr[it].adjoint());
+    m_H.col(it).applyOnTheLeft(it, it + 1, rotation.adjoint());
+    g.applyOnTheLeft(it, it + 1, rotation.adjoint());
 
     beta = numext::abs(g(it + 1));
     m_error = beta / normRhs;
@@ -408,7 +409,7 @@ Index DGMRES<MatrixType_, Preconditioner_>::dgmresComputeDeflationData(const Mat
   perm.setLinSpaced(it, 0, internal::convert_index<StorageIndex>(it - 1));
   internal::sortWithPermutation(modulEig, perm, neig);
 
-  if (!m_lambdaN) {
+  if (m_lambdaN == RealScalar(0)) {
     m_lambdaN = modulEig.maxCoeff();
   }
   // Basis of the invariant subspace of H for those Ritz values. A real conjugate pair is taken whole, so up to
@@ -416,18 +417,18 @@ Index DGMRES<MatrixType_, Preconditioner_>::dgmresComputeDeflationData(const Mat
   // so the loop reads only the neig sorted positions.
   const DenseMatrix& ritzVecs = ritzVectors(eigH);
   DenseMatrix Y(it, neig + 1);
-  std::vector<bool> taken(it, false);
+  std::vector<bool> taken(static_cast<std::size_t>(it), false);
   Index nbrEig = 0;
   for (Index k = it - 1; k >= 0 && nbrEig < neig; --k) {
     Index first = perm(k), count = 1;
-    if (taken[first]) continue;
+    if (taken[static_cast<std::size_t>(first)]) continue;
     if (!NumTraits<Scalar>::IsComplex && numext::imag(eig(first)) != RealScalar(0)) {
       // The pair's eigenvalue with positive imaginary part comes first.
       if (numext::imag(eig(first)) < RealScalar(0)) --first;
       count = 2;
     }
     Y.middleCols(nbrEig, count) = ritzVecs.middleCols(first, count);
-    for (Index j = first; j < first + count; ++j) taken[j] = true;
+    for (Index j = first; j < first + count; ++j) taken[static_cast<std::size_t>(j)] = true;
     nbrEig += count;
   }
 

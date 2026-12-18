@@ -859,7 +859,7 @@ void test_block_sparse_narrow_diagonal() {
   using BSM = BlockSparseMatrix<double, Options, 1, 1, signed char>;
   // One block at outer 258, inner 2; 258 wraps to 2 in signed char.
   std::vector<signed char> outer(301, 0), inner(1, 2);
-  for (Index j = 259; j <= 300; ++j) outer[j] = 1;
+  std::fill(outer.begin() + 259, outer.end(), 1);
   BSM m;
   m.setFromOuterInner(300, 300, 1, outer.data(), inner.data());
   m.valuePtr()[0] = 1.0;

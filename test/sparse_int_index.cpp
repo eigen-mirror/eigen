@@ -11,6 +11,7 @@
 
 #include <Eigen/SparseCore>
 #include <Eigen/SparseLU>
+#include <numeric>
 
 // Random insertion past the reserved room must grow the storage. Its growth limit is NumTraits<StorageIndex>::highest()
 // clamped to Index; a StorageIndex wider than Index used to wrap the limit to -1, so the insertion wrote past the end
@@ -23,9 +24,9 @@ void sparse_random_insertion_growth(bool reserveFirst) {
   const Index cols = internal::random<Index>(2, 40);
 
   // Every coefficient, in random order, so that most insertions find no free slot in their inner vector.
-  std::vector<Index> order(rows * cols);
-  for (Index k = 0; k < rows * cols; ++k) order[k] = k;
-  for (Index k = rows * cols - 1; k > 0; --k) std::swap(order[k], order[internal::random<Index>(0, k)]);
+  std::vector<Index> order(static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols));
+  std::iota(order.begin(), order.end(), Index(0));
+  for (std::size_t k = order.size() - 1; k > 0; --k) std::swap(order[k], order[internal::random<std::size_t>(0, k)]);
 
   SpMat A(rows, cols);
   if (reserveFirst) A.reserve(VectorXi::Constant(A.outerSize(), 1));

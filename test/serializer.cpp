@@ -37,7 +37,7 @@ struct RandomImpl<Eigen::SparseMatrix<Scalar, Options, DenseIndex>> {
     double density = 0.1;
 
     // Reserve some space along each inner dim.
-    int nnz = static_cast<int>(std::ceil(density * 1.5 * M.innerSize()));
+    int nnz = static_cast<int>(std::ceil(density * 1.5 * static_cast<double>(M.innerSize())));
     M.reserve(Eigen::VectorXi::Constant(M.outerSize(), nnz));
 
     for (int j = 0; j < M.outerSize(); j++) {
@@ -68,7 +68,7 @@ struct RandomImpl<Eigen::SparseVector<Scalar, Options, DenseIndex>> {
     double density = 0.1;
 
     // Reserve some space along each inner dim.
-    int nnz = static_cast<int>(density * 1.5 * M.innerSize());
+    const Index nnz = static_cast<Index>(density * 1.5 * static_cast<double>(M.innerSize()));
     M.reserve(nnz);
 
     for (int i = 0; i < M.innerSize(); i++) {
@@ -307,7 +307,7 @@ void verify_rejected(const T& valid, Corrupt corrupt) {
 
 template <typename StorageIndex>
 void set_index(uint8_t* array, Index i, StorageIndex v) {
-  std::memcpy(array + i * sizeof(StorageIndex), &v, sizeof(v));
+  std::memcpy(array + static_cast<std::size_t>(i) * sizeof(StorageIndex), &v, sizeof(v));
 }
 
 // Every header field and stored index of a sparse matrix decides where deserialize() writes or what later reads
@@ -326,7 +326,9 @@ void test_malformed_sparse_matrix() {
   m.insert(1, 1) = 3;
   m.makeCompressed();
   const Index outer_size = m.outerSize();
-  const auto inner = [outer_size](uint8_t* payload) { return payload + (outer_size + 1) * sizeof(int); };
+  const auto inner = [outer_size](uint8_t* payload) {
+    return payload + (static_cast<std::size_t>(outer_size) + 1) * sizeof(int);
+  };
 
   verify_rejected(T(1, 1), [](Header& h, uint8_t*) { h.outer_size = 10; });
   verify_rejected(m, [](Header& h, uint8_t*) { h.outer_size = kRowMajor ? h.cols : h.rows; });
@@ -383,7 +385,7 @@ void test_malformed_sparse_matrix() {
   const int* inner_non_zeros = u.innerNonZeroPtr();
   for (Index j = 0; j < outer_size; ++j) {
     for (Index k = outer[j] + inner_non_zeros[j]; k < outer[j + 1]; ++k)
-      set_index(payload + (2 * outer_size + 1) * sizeof(int), k, -7);
+      set_index(payload + (2 * static_cast<std::size_t>(outer_size) + 1) * sizeof(int), k, -7);
   }
   T clone;
   VERIFY(serializer.deserialize(buffer.data(), buffer.data() + buffer.size(), clone) != nullptr);
@@ -521,8 +523,8 @@ void test_malformed_bool() {
   VERIFY(!u.isCompressed());
   const int* outer = u.outerIndexPtr();
   const int* inner_non_zeros = u.innerNonZeroPtr();
-  const std::size_t values = (7 + outer[3]) * sizeof(int);
-  const int used = outer[1];
+  const std::size_t values = (7 + static_cast<std::size_t>(outer[3])) * sizeof(int);
+  const auto used = static_cast<std::size_t>(outer[1]);
   VERIFY_IS_EQUAL(inner_non_zeros[1], 1);
   verify_rejected(u, [=](Header&, uint8_t* p) { p[values + used] = 2; });
   Serializer<T> serializer;
@@ -531,7 +533,8 @@ void test_malformed_bool() {
   uint8_t* payload = buffer.data() + sizeof(Header);
   int unused = 0;
   for (int j = 0; j < 3; ++j) {
-    for (int k = outer[j] + inner_non_zeros[j]; k < outer[j + 1]; ++k, ++unused) payload[values + k] = 2;
+    for (int k = outer[j] + inner_non_zeros[j]; k < outer[j + 1]; ++k, ++unused)
+      payload[values + static_cast<std::size_t>(k)] = 2;
   }
   VERIFY(unused > 0);
   T clone;
@@ -565,7 +568,7 @@ void test_uncompressed_unused_slots() {
   Serializer<T> serializer;
   std::vector<uint8_t> buffer(serializer.size(u));
   VERIFY(serializer.serialize(buffer.data(), buffer.data() + buffer.size(), u) != nullptr);
-  const std::size_t capacity = outer[4];
+  const std::size_t capacity = static_cast<std::size_t>(outer[4]);
   const uint8_t* payload = buffer.data() + sizeof(typename Serializer<T>::Header);
   const uint8_t* inner_bytes = payload + (4 + 5) * sizeof(int);
   const uint8_t* value_bytes = inner_bytes + capacity * sizeof(int);
@@ -574,8 +577,8 @@ void test_uncompressed_unused_slots() {
     for (int k = outer[j]; k < outer[j + 1]; ++k) {
       int index;
       float value;
-      std::memcpy(&index, inner_bytes + k * sizeof(int), sizeof(int));
-      std::memcpy(&value, value_bytes + k * sizeof(float), sizeof(float));
+      std::memcpy(&index, inner_bytes + static_cast<std::size_t>(k) * sizeof(int), sizeof(int));
+      std::memcpy(&value, value_bytes + static_cast<std::size_t>(k) * sizeof(float), sizeof(float));
       if (k < outer[j] + inner_non_zeros[j]) {
         VERIFY_IS_EQUAL(index, u.innerIndexPtr()[k]);
         VERIFY_IS_EQUAL(value, u.valuePtr()[k]);
@@ -640,7 +643,7 @@ void test_sparse_outer_size_overflow() {
 // padding of an x87 long double, keeps the pattern.
 template <typename Scalar>
 void assign_over_pattern(Scalar* data, Index size, int pattern) {
-  std::memset(static_cast<void*>(data), pattern, sizeof(Scalar) * size);
+  std::memset(static_cast<void*>(data), pattern, sizeof(Scalar) * static_cast<std::size_t>(size));
   for (Index i = 0; i < size; ++i) data[i] = Scalar(static_cast<typename NumTraits<Scalar>::Real>(i + 1));
 }
 

@@ -522,11 +522,13 @@ class sparse_product_addend {
     if (sparse_may_read_values(lhs, values, values + outer[outerSize]) ||
         sparse_may_read_values(rhs, values, values + outer[outerSize]))
       return -1;
-    Index widest = 0;
-    for (Index j = 0; j < outerSize; ++j) widest = numext::maxi(widest, Index(outer[j + 1]) - Index(outer[j]));
+    std::size_t widest = 0;
+    for (Index j = 0; j < outerSize; ++j)
+      widest = numext::maxi(widest, static_cast<std::size_t>(outer[j + 1] - outer[j]));
     // position[i] is the entry of inner index i in the current vector, or -1; each vector clears its own marks.
-    ei_declare_aligned_stack_constructed_variable(StorageIndex, position, m_dst.innerSize(), 0);
-    std::fill_n(position, m_dst.innerSize(), StorageIndex(-1));
+    const auto innerSize = static_cast<std::size_t>(m_dst.innerSize());
+    ei_declare_aligned_stack_constructed_variable(StorageIndex, position, innerSize, 0);
+    std::fill_n(position, innerSize, StorageIndex(-1));
     using Sums = sparse_in_place_sums<Scalar, sparse_sum_has_identity<Scalar>::value && !Merge::kMerged>;
     ei_declare_aligned_stack_constructed_variable(Scalar, sumBuffer, widest, 0);
     ei_declare_aligned_stack_constructed_variable(bool, added, Sums::kFlags ? widest : 0, 0);

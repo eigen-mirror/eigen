@@ -146,7 +146,7 @@ void test_simplicial_cholesky_scatter(Index bandwidth) {
   const Index n = 67;
   DenseMatrix matrix = DenseMatrix::Zero(n, n);
   for (Index j = 0; j < n; ++j) {
-    matrix(j, j) = Scalar(2 * bandwidth + 1);
+    matrix(j, j) = RealScalar(2 * bandwidth + 1);
     for (Index i = j + 1; i < (std::min)(n, j + bandwidth + 1); ++i) {
       matrix(i, j) = Scalar(0.125) + Scalar(0.0625) * internal::random<Scalar>();
       matrix(j, i) = numext::conj(matrix(i, j));

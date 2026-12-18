@@ -876,7 +876,7 @@ void check_sparse_leastsquare_solving(Solver& solver) {
     DenseVector b = DenseVector::Random(A.rows());
     DenseMatrix dB(A.rows(), rhsCols);
     SpMat B(A.rows(), rhsCols);
-    double density = (std::max)(8. / (A.rows() * rhsCols), 0.1);
+    double density = (std::max)(8. / static_cast<double>(A.rows() * rhsCols), 0.1);
     initSparse<Scalar>(density, dB, B, ForceNonZeroDiag);
     B.makeCompressed();
     check_sparse_solving(solver, A, b, dA, b);
@@ -991,8 +991,8 @@ void check_sparse_zero_tolerance(Solver& solver) {
     for (Index i = 0; i < n; ++i) {
       Scalar d(1);
       if (kind == 1) d = Scalar(1 + i % 3);
-      if (kind == 2) d = Scalar(1 + i);
-      if (kind == 3) d = Scalar(4 + i);
+      if (kind == 2) d = Scalar(RealScalar(1 + i));
+      if (kind == 3) d = Scalar(RealScalar(4 + i));
       triplets.emplace_back(i, i, d);
       if (kind == 3 && i + 1 < n) {
         triplets.emplace_back(i, i + 1, Scalar(1));
@@ -1154,13 +1154,13 @@ void check_sparse_tiny_rhs(const Solver&) {
   const RealScalar tiny = std::ldexp(RealScalar(1), std::numeric_limits<RealScalar>::min_exponent / 2 + 3);
   for (int c = 0; c < 2; ++c) {
     const Index n = c == 0 ? 400 : 200;
-    const int diagonal = c == 0 ? 4 : 2;
+    const RealScalar diagonal = c == 0 ? RealScalar(4) : RealScalar(2);
     const Mat A = sparse_tridiagonal<Mat>(n, -1, diagonal, -1);
     const DenseVector xt = DenseVector::Random(n);
     const DenseVector b0 = A * xt;
     // The eigenvalues of tridiag(-1, d, -1) are d - 2 cos(k pi / (n + 1)), k = 1, ..., n.
     const RealScalar extreme = RealScalar(2) * numext::cos(RealScalar(EIGEN_PI) / RealScalar(n + 1));
-    const RealScalar cond = (RealScalar(diagonal) + extreme) / (RealScalar(diagonal) - extreme);
+    const RealScalar cond = (diagonal + extreme) / (diagonal - extreme);
 
     const unsigned int seed = internal::random<unsigned int>();
     std::srand(seed);

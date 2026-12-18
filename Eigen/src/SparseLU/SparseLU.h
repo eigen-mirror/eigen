@@ -427,7 +427,7 @@ class SparseLU : public SparseSolverBase<SparseLU<MatrixType_, OrderingType_>>,
         }
       }
     }
-    return det * Scalar(m_detPermR * m_detPermC);
+    return det * Scalar(RealScalar(m_detPermR * m_detPermC));
   }
 
   /** \brief Give the determinant.

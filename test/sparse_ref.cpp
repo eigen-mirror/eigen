@@ -136,8 +136,8 @@ void verify_slice_coeffs(XprType &xpr, MatrixType &storage, int variant) {
 
   Ref<MatrixType> middle(innerpanel(xpr, 1, 2));
   Ref<const MatrixType> const_middle(innerpanel(xpr, 1, 2));
-  const float updated0 = 210.f + 10.f * variant;
-  const float updated1 = 310.f + 10.f * variant;
+  const float updated0 = 210.f + 10.f * static_cast<float>(variant);
+  const float updated1 = 310.f + 10.f * static_cast<float>(variant);
 
   verify_coeffs(middle, expected);
   verify_coeffs(const_middle, expected);
@@ -159,8 +159,8 @@ void verify_noncompressed_middle_binding(XprType &xpr, MatrixType &storage, int 
 
   Ref<MatrixType> middle(innerpanel(xpr, 1, 2));
   Ref<const MatrixType> const_middle(innerpanel(xpr, 1, 2));
-  const float updated0 = 111.f + variant;
-  const float updated1 = 121.f + variant;
+  const float updated0 = 111.f + static_cast<float>(variant);
+  const float updated1 = 121.f + static_cast<float>(variant);
   const Entry expected[] = {{0, 1, 11.f}, {0, 2, 12.f}, {1, 0, 20.f}, {1, 2, 30.f}};
 
   VERIFY(!middle.isCompressed());
@@ -185,8 +185,8 @@ void verify_noncompressed_inner_vector_binding(XprType &xpr, MatrixType &storage
 
   Ref<SparseVector<float>> inner(innervec(xpr, 2));
   Ref<const SparseVector<float>> const_inner(innervec(xpr, 2));
-  const float updated0 = 211.f + variant;
-  const float updated1 = 221.f + variant;
+  const float updated0 = 211.f + static_cast<float>(variant);
+  const float updated1 = 221.f + static_cast<float>(variant);
 
   VERIFY(inner.isCompressed());
   VERIFY_IS_EQUAL(inner.rows(), 4);

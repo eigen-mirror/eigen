@@ -130,7 +130,7 @@ void sparse_product_add_assign_random() {
   using Scalar = typename SparseMatrixType::Scalar;
   using StorageIndex = typename SparseMatrixType::StorageIndex;
   using DenseMatrix = Matrix<Scalar, Dynamic, Dynamic>;
-  double density = (std::max)(8. / (rows * cols), 0.2);
+  double density = (std::max)(8. / static_cast<double>(rows * cols), 0.2);
   Scalar s1 = internal::random<Scalar>();
   Scalar s2 = internal::random<Scalar>();
   DenseMatrix refMat2 = DenseMatrix::Zero(rows, depth), refMat2t = DenseMatrix::Zero(depth, rows);
@@ -180,7 +180,7 @@ void sparse_product() {
   using Scalar = typename SparseMatrixType::Scalar;
   enum { Flags = SparseMatrixType::Flags };
 
-  double density = (std::max)(8. / (rows * cols), 0.2);
+  double density = (std::max)(8. / static_cast<double>(rows * cols), 0.2);
   using DenseMatrix = Matrix<Scalar, Dynamic, Dynamic>;
   using DenseVector = Matrix<Scalar, Dynamic, 1>;
   using RowDenseVector = Matrix<Scalar, 1, Dynamic>;
@@ -944,7 +944,7 @@ void test_sparse_product_disjoint_terms() {
   };
   ColMat b(mid, cols);
   for (Index j = 0; j < cols; ++j)
-    for (Index k : sums[j]) b.insert(k, j) = double(k % 2 ? -1 : 2);
+    for (Index k : sums[static_cast<std::size_t>(j)]) b.insert(k, j) = double(k % 2 ? -1 : 2);
   b.makeCompressed();
   // Row-major, the terms of a result row are rows of the right operand: multiply the transposes, b^T a^T.
   const bool rowMajor = Order == RowMajor;
@@ -981,27 +981,27 @@ void test_rank_bitmap() {
     Index last = Index(set.size()) - 1;
     bitmap.reserve(last);
     for (Index d = 0; d <= last; ++d)
-      if (set[d]) bitmap.set(d);
+      if (set[static_cast<std::size_t>(d)]) bitmap.set(d);
     bitmap.countRanks(last);
     Index below = 0;
     for (Index d = 0; d <= last; ++d) {
       VERIFY_IS_EQUAL(bitmap.rank(d), below);
-      below += set[d] ? 1 : 0;
+      below += set[static_cast<std::size_t>(d)] ? 1 : 0;
     }
     bitmap.clear(last);
   };
-  const Index window = 12, first = W - window / 2;
+  const std::size_t window = 12, first = W - window / 2;
   for (unsigned mask = 0; mask < (1u << window); ++mask) {
     std::vector<bool> set(first + window);
-    for (Index d = 0; d < first; ++d) set[d] = d % 3 == 0;
-    for (Index d = 0; d < window; ++d) set[first + d] = ((mask >> d) & 1u) != 0;
+    for (std::size_t d = 0; d < first; ++d) set[d] = d % 3 == 0;
+    for (std::size_t d = 0; d < window; ++d) set[first + d] = ((mask >> d) & 1u) != 0;
     check(set);
   }
   const Index lasts[] = {0, 1, W - 2, W - 1, W, W + 1, 2 * W - 1, 2 * W, 5 * W + 3, 64 * W + 17, 3 * W};
   for (Index last : lasts)
     for (int density = 0; density <= 8; ++density) {
-      std::vector<bool> set(last + 1);
-      for (Index d = 0; d <= last; ++d) set[d] = internal::random<int>(0, 7) < density;
+      std::vector<bool> set(static_cast<std::size_t>(last) + 1);
+      for (std::size_t d = 0; d < set.size(); ++d) set[d] = internal::random<int>(0, 7) < density;
       check(set);
     }
   // Nothing set: every rank of the largest span is 0 only if clear() zeroed every word used above.
@@ -1395,6 +1395,7 @@ void test_sparse_view_sparse_product() {
 // vector.
 template <typename Scalar, int DstOrder>
 void test_sparse_product_add_assign() {
+  using Real = typename NumTraits<Scalar>::Real;
   using Dense = Matrix<Scalar, Dynamic, Dynamic>;
   using Dst = SparseMatrix<Scalar, DstOrder>;
   SparseMatrix<Scalar> a(5, 4), b(4, 6);
@@ -1452,7 +1453,7 @@ void test_sparse_product_add_assign() {
   // The operands may be dst itself.
   Dst square(4, 4);
   Dense squared = Dense::Zero(4, 4);
-  for (Index k = 0; k < 4; ++k) square.insert(k, (k + 1) % 4) = Scalar(k + 1);
+  for (Index k = 0; k < 4; ++k) square.insert(k, (k + 1) % 4) = Real(k + 1);
   square.insert(2, 2) = Scalar(-1);
   squared = square.toDense();
   square += square * square;
@@ -1523,7 +1524,7 @@ void test_sparse_product_add_assign() {
 
   // dst in an operand is summed out of place, whatever its pattern.
   Dst diagonal(4, 4);
-  for (Index k = 0; k < 4; ++k) diagonal.insert(k, k) = Scalar(k + 2);
+  for (Index k = 0; k < 4; ++k) diagonal.insert(k, k) = Real(k + 2);
   diagonal.makeCompressed();
   Dense diagonald = diagonal.toDense();
   diagonal += diagonal * diagonal;
@@ -1588,7 +1589,7 @@ void test_sparse_product_add_assign_pruned() {
   }
   // The operands may be dst itself.
   Dst square(4, 4);
-  for (Index k = 0; k < 4; ++k) square.insert(k, (k + 1) % 4) = Scalar(k + 1);
+  for (Index k = 0; k < 4; ++k) square.insert(k, (k + 1) % 4) = Real(k + 1);
   square.insert(2, 2) = Scalar(Real(1) / Real(1024));
   square.makeCompressed();
   Dst expected = square + Dst((square * square).pruned(Real(1), Real(1) / Real(100)));
@@ -2945,7 +2946,7 @@ struct alignas(128) OverAlignedScalar {
 template <typename = void>
 void test_sparse_scratch_allocator_alignment() {
   using Alloc = internal::sparse_scratch_allocator<OverAlignedScalar>;
-  for (int i = 0; i < 50; ++i) {
+  for (std::size_t i = 0; i < 50; ++i) {
     // Small allocations in between move the heap's position, so that an under-aligning allocator is caught.
     std::unique_ptr<char[]> filler(new char[24 + i]);
     std::vector<OverAlignedScalar, Alloc> buf;
@@ -3388,8 +3389,9 @@ void sparse_product_long_vectors(bool unsortedOperands) {
   // x(i, k) for i in indices; y(k, j): vectors 0 and 3 take x(:, 3), vectors 1 and 2 take x(:, 0..2).
   Entries x, y;
   for (Index k = 0; k < mid; ++k)
-    for (Index q = 0; q < Index(indices.size()); ++q)
-      x[Entry(indices[q], k)] = sparse_product_test_value(1 + (q + 2 * k) % 5, static_cast<Scalar*>(nullptr));
+    for (std::size_t q = 0; q < indices.size(); ++q)
+      x[Entry(indices[q], k)] =
+          sparse_product_test_value(1 + (static_cast<Index>(q) + 2 * k) % 5, static_cast<Scalar*>(nullptr));
   y[Entry(3, 0)] = sparse_product_test_value(2, static_cast<Scalar*>(nullptr));
   y[Entry(3, 3)] = sparse_product_test_value(3, static_cast<Scalar*>(nullptr));
   for (Index j = 1; j < 3; ++j)

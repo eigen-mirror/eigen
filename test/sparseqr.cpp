@@ -96,8 +96,8 @@ void test_sparseqr_scalar() {
   if (rank_deficient) {
     // rank deficient problem -> we might have to increase the threshold
     // to get a correct solution.
-    RealScalar th =
-        RealScalar(20) * dA.colwise().norm().maxCoeff() * (A.rows() + A.cols()) * NumTraits<RealScalar>::epsilon();
+    RealScalar th = RealScalar(20) * dA.colwise().norm().maxCoeff() * RealScalar(A.rows() + A.cols()) *
+                    NumTraits<RealScalar>::epsilon();
     for (Index k = 0; (k < 16) && !test_isApprox(A * x, b); ++k) {
       th *= RealScalar(10);
       solver.setPivotThreshold(th);

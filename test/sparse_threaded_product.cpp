@@ -290,11 +290,11 @@ void verify_threaded_scatter_overaligned() {
 
   using AlignedVec = std::vector<Scalar, internal::sparse_scratch_allocator<Scalar>>;
   AlignedVec a_vals(static_cast<std::size_t>(A_ref.nonZeros()));
-  for (Index k = 0; k < A_ref.nonZeros(); ++k) a_vals[k] = Scalar(A_ref.valuePtr()[k]);
+  for (std::size_t k = 0; k < a_vals.size(); ++k) a_vals[k] = Scalar(A_ref.valuePtr()[k]);
   const Map<const SparseMatrix<Scalar, ColMajor>> A(n, n, A_ref.nonZeros(), A_ref.outerIndexPtr(),
                                                     A_ref.innerIndexPtr(), a_vals.data());
   AlignedVec x_buf(static_cast<std::size_t>(n)), y_buf(static_cast<std::size_t>(n));
-  for (Index j = 0; j < n; ++j) x_buf[j] = Scalar(x_ref[j]);
+  for (std::size_t j = 0; j < x_buf.size(); ++j) x_buf[j] = Scalar(x_ref.data()[j]);
   const Map<const Matrix<Scalar, Dynamic, 1>> x(x_buf.data(), n);
   Map<Matrix<Scalar, Dynamic, 1>> y(y_buf.data(), n);
   // Twice: the second product reuses the accumulators, which the first one
@@ -468,14 +468,14 @@ void verify_nnz_balanced_partition() {
     for (int chunks : {2, 3, 7, 64, 1000, 46341}) {
       // outer[i] = i * totalNnz / outerSize: the entries are spread evenly over the outer vectors.
       const Index outerSize = numext::mini<Index>(totalNnz, 200000);
-      std::vector<long long> outer(outerSize + 1);
-      for (Index i = 0; i <= outerSize; ++i) outer[i] = ((long long)i * totalNnz) / outerSize;
+      std::vector<long long> outer(static_cast<std::size_t>(outerSize) + 1);
+      for (std::size_t i = 0; i < outer.size(); ++i) outer[i] = ((long long)i * totalNnz) / outerSize;
       std::vector<Index> boundaries;
       internal::compute_nnz_balanced_partition(outer.data(), outerSize, totalNnz, chunks, boundaries);
       VERIFY_IS_EQUAL(Index(boundaries.size()), Index(chunks) + 1);
       VERIFY_IS_EQUAL(boundaries[0], Index(0));
-      VERIFY_IS_EQUAL(boundaries[chunks], outerSize);
-      for (int t = 1; t < chunks; ++t) {
+      VERIFY_IS_EQUAL(boundaries.back(), outerSize);
+      for (std::size_t t = 1; t + 1 < boundaries.size(); ++t) {
         const long long target = ((long long)t * totalNnz) / chunks;
         const Index expected = std::lower_bound(outer.begin(), outer.end(), target) - outer.begin();
         VERIFY_IS_EQUAL(boundaries[t], expected);

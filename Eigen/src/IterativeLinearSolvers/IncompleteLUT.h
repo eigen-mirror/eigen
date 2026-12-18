@@ -270,8 +270,8 @@ Index IncompleteLUT<Scalar, StorageIndex>::computeRowMatching(const MatrixType_&
 
   const StorageIndex kUnmatched = StorageIndex(-1);
   // match_row[j] = original row matched to column j; match_col[i] = column matched to row i.
-  std::vector<StorageIndex> match_row(n, kUnmatched);
-  std::vector<StorageIndex> match_col(n, kUnmatched);
+  VectorI match_row = VectorI::Constant(n, kUnmatched);
+  VectorI match_col = VectorI::Constant(n, kUnmatched);
 
   // The matching uses the stored sparsity pattern only and is independent of
   // numerical values. This preserves the analyzePattern/factorize contract:
@@ -301,15 +301,16 @@ Index IncompleteLUT<Scalar, StorageIndex>::computeRowMatching(const MatrixType_&
     }
   }
   // Phase 3: augmenting paths for any column still unmatched.
-  std::vector<StorageIndex> visited(n, kUnmatched);
+  VectorI visited = VectorI::Constant(n, kUnmatched);
   // Iterative DFS: the stack frames are (column, edge index, chosen row).
   // chosen_row[k] is the row that frame k will commit to if a path is found.
   std::vector<Index> stack_col;
   std::vector<Index> stack_pos;
   std::vector<Index> stack_chosen_row;
-  stack_col.reserve(n);
-  stack_pos.reserve(n);
-  stack_chosen_row.reserve(n);
+  const auto capacity = static_cast<std::size_t>(n);
+  stack_col.reserve(capacity);
+  stack_pos.reserve(capacity);
+  stack_chosen_row.reserve(capacity);
 
   for (Index start = 0; start < n; ++start) {
     if (match_row[start] != kUnmatched) continue;
@@ -369,20 +370,20 @@ Index IncompleteLUT<Scalar, StorageIndex>::computeRowMatching(const MatrixType_&
   // Build the row permutation. Matched columns get their matching row;
   // any leftover columns are filled in identity-fashion with the leftover rows.
   m_Pr.resize(n);
-  std::vector<bool> col_used(n, false), row_used(n, false);
+  std::vector<bool> col_used(capacity, false), row_used(capacity, false);
   Index matched = 0;
   for (Index j = 0; j < n; ++j) {
     if (match_row[j] != kUnmatched) {
       m_Pr.indices()(match_row[j]) = convert_index<StorageIndex>(j);
-      col_used[j] = true;
-      row_used[match_row[j]] = true;
+      col_used[static_cast<std::size_t>(j)] = true;
+      row_used[static_cast<std::size_t>(match_row[j])] = true;
       ++matched;
     }
   }
   Index next_col = 0;
   for (Index i = 0; i < n; ++i) {
-    if (row_used[i]) continue;
-    while (next_col < n && col_used[next_col]) ++next_col;
+    if (row_used[static_cast<std::size_t>(i)]) continue;
+    while (next_col < n && col_used[static_cast<std::size_t>(next_col)]) ++next_col;
     m_Pr.indices()(i) = convert_index<StorageIndex>(next_col);
     ++next_col;
   }

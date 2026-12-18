@@ -193,7 +193,7 @@ void test_amd_hash_overflow() {
 template <typename Idx>
 SparseMatrix<double, ColMajor, Idx> banded_pattern(Index n, Index pairs) {
   std::vector<Triplet<double, Idx> > triplets;
-  triplets.reserve(n + 2 * pairs);
+  triplets.reserve(static_cast<std::size_t>(n) + 2 * static_cast<std::size_t>(pairs));
   for (Index j = 0; j < n; ++j) triplets.emplace_back(Idx(j), Idx(j), 1.0);
   for (Index band = 1; pairs > 0; ++band) {
     for (Index j = 0; j + band < n && pairs > 0; ++j, --pairs) {

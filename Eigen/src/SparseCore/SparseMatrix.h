@@ -949,6 +949,12 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
   inline SparseMatrix() : m_outerSize(0), m_innerSize(0), m_outerIndex(0), m_innerNonZeros(0) { resize(0, 0); }
 
  private:
+  void setUnitOuterStride() {
+    // iota increments once after its last store. The final offset can already be StorageIndex's maximum.
+    std::iota(m_outerIndex, m_outerIndex + m_outerSize, StorageIndex(0));
+    m_outerIndex[m_outerSize] = internal::convert_index<StorageIndex>(m_outerSize);
+  }
+
   // The target of the delegating constructors below. Delegating makes the object complete before the body runs, so
   // the destructor frees a partial allocation if the body throws. Unlike the default constructor, this one allocates
   // nothing, since the body sizes the matrix itself.
@@ -1054,7 +1060,7 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
     m_innerNonZeros = 0;
     // is it necessary to squeeze?
     m_data.squeeze();
-    std::iota(m_outerIndex, m_outerIndex + m_outerSize + 1, StorageIndex(0));
+    setUnitOuterStride();
     std::iota(innerIndexPtr(), innerIndexPtr() + m_outerSize, StorageIndex(0));
     using std::fill_n;
     fill_n(valuePtr(), m_outerSize, Scalar(1));
@@ -1290,7 +1296,7 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
       m_innerNonZeros = 0;
       resizeNonZeros(n);
       ValueMap valueMap(valuePtr(), n);
-      std::iota(m_outerIndex, m_outerIndex + n + 1, StorageIndex(0));
+      setUnitOuterStride();
       std::iota(innerIndexPtr(), innerIndexPtr() + n, StorageIndex(0));
       valueMap.setZero();
       internal::call_assignment_no_alias(valueMap, diag, assignFunc);
@@ -2232,7 +2238,7 @@ SparseMatrix<Scalar_, Options_, StorageIndex_>::insertUncompressedAtByOuterInner
   if (m_data.allocatedSize() == 0 && m_outerSize <= maxSize) {
     // fast method to allocate space for one element per vector in empty matrix
     m_data.resize(m_outerSize);
-    std::iota(m_outerIndex, m_outerIndex + m_outerSize + 1, StorageIndex(0));
+    setUnitOuterStride();
   } else {
     // The index range bounds the stored entries, m_data.size() here; setZero() and reserve() can leave
     // allocatedSize() at the bound. A full matrix throws, as setFromTriplets() does.
@@ -2300,14 +2306,15 @@ class Serializer<SparseMatrix<Scalar, Options, StorageIndex>, void> {
 
   EIGEN_DEVICE_FUNC size_t size(const SparseMat& value) const {
     // innerNonZeros.
-    std::size_t num_storage_indices = value.isCompressed() ? 0 : value.outerSize();
+    const auto outer_size = static_cast<std::size_t>(value.outerSize());
+    std::size_t num_storage_indices = value.isCompressed() ? 0 : outer_size;
     // Outer indices.
-    num_storage_indices += value.outerSize() + 1;
+    num_storage_indices += outer_size + 1;
     // Inner indices.
-    const StorageIndex inner_buffer_size = value.outerIndexPtr()[value.outerSize()];
+    const auto inner_buffer_size = static_cast<std::size_t>(value.outerIndexPtr()[value.outerSize()]);
     num_storage_indices += inner_buffer_size;
     // Values.
-    std::size_t num_values = inner_buffer_size;
+    const std::size_t num_values = inner_buffer_size;
     return sizeof(Header) + sizeof(Scalar) * num_values + sizeof(StorageIndex) * num_storage_indices;
   }
 
@@ -2333,20 +2340,20 @@ class Serializer<SparseMatrix<Scalar, Options, StorageIndex>, void> {
     // Empty arrays may have null pointers, which memcpy does not accept even for zero bytes.
     // innerNonZeros.
     if (!header.compressed) {
-      std::size_t data_bytes = sizeof(StorageIndex) * header.outer_size;
+      std::size_t data_bytes = sizeof(StorageIndex) * static_cast<std::size_t>(header.outer_size);
       if (data_bytes != 0) memcpy(dest, value.innerNonZeroPtr(), data_bytes);
       dest += data_bytes;
     }
 
     // Outer indices.
-    std::size_t data_bytes = sizeof(StorageIndex) * (header.outer_size + 1);
+    std::size_t data_bytes = sizeof(StorageIndex) * (static_cast<std::size_t>(header.outer_size) + 1);
     memcpy(dest, value.outerIndexPtr(), data_bytes);
     dest += data_bytes;
 
     // Inner indices and values. The reserved slots after the live entries of an uncompressed matrix hold whatever the
     // memory held before, so they are written as zeros rather than copied.
-    const std::size_t index_bytes = sizeof(StorageIndex) * header.inner_buffer_size;
-    const std::size_t value_bytes = sizeof(Scalar) * header.inner_buffer_size;
+    const std::size_t index_bytes = sizeof(StorageIndex) * static_cast<std::size_t>(header.inner_buffer_size);
+    const std::size_t value_bytes = sizeof(Scalar) * static_cast<std::size_t>(header.inner_buffer_size);
     uint8_t* const dest_values = dest + index_bytes;
     if (header.compressed) {
       if (index_bytes != 0) memcpy(dest, value.innerIndexPtr(), index_bytes);
@@ -2354,8 +2361,8 @@ class Serializer<SparseMatrix<Scalar, Options, StorageIndex>, void> {
     } else if (index_bytes != 0) {
       memset(dest, 0, index_bytes + value_bytes);
       for (Index j = 0; j < header.outer_size; ++j) {
-        const Index start = value.outerIndexPtr()[j];
-        const Index live = value.innerNonZeroPtr()[j];
+        const auto start = static_cast<std::size_t>(value.outerIndexPtr()[j]);
+        const auto live = static_cast<std::size_t>(value.innerNonZeroPtr()[j]);
         if (live == 0) continue;
         memcpy(dest + sizeof(StorageIndex) * start, value.innerIndexPtr() + start, sizeof(StorageIndex) * live);
         memcpy(dest_values + sizeof(Scalar) * start, value.valuePtr() + start, sizeof(Scalar) * live);
@@ -2388,10 +2395,10 @@ class Serializer<SparseMatrix<Scalar, Options, StorageIndex>, void> {
             header.outer_size != (SparseMat::IsRowMajor ? header.rows : header.cols) ||
             header.outer_size == NumTraits<Index>::highest() || header.inner_buffer_size < 0 ||
             header.inner_buffer_size > NumTraits<StorageIndex>::highest() ||
-            !take(remaining, compressed ? 0 : header.outer_size, sizeof(StorageIndex)) ||
+            !take(remaining, compressed ? 0 : static_cast<numext::uint64_t>(header.outer_size), sizeof(StorageIndex)) ||
             !take(remaining, static_cast<numext::uint64_t>(header.outer_size) + 1, sizeof(StorageIndex)) ||
-            !take(remaining, header.inner_buffer_size, sizeof(StorageIndex)) ||
-            !take(remaining, header.inner_buffer_size, sizeof(Scalar))))
+            !take(remaining, static_cast<numext::uint64_t>(header.inner_buffer_size), sizeof(StorageIndex)) ||
+            !take(remaining, static_cast<numext::uint64_t>(header.inner_buffer_size), sizeof(Scalar))))
       return nullptr;
     // No array backs the inner size, so the buffer does not bound it. Reject one that makes rows * cols wrap: size()
     // would return the wrapped product, and a dense destination would allocate that many coefficients, too few for the
@@ -2418,7 +2425,7 @@ class Serializer<SparseMatrix<Scalar, Options, StorageIndex>, void> {
     // Initialize compressed state and inner non-zeros.
     if (!compressed) {
       // Inner non-zero counts.
-      std::size_t data_bytes = sizeof(StorageIndex) * header.outer_size;
+      std::size_t data_bytes = sizeof(StorageIndex) * static_cast<std::size_t>(header.outer_size);
       if (data_bytes != 0) {
         memcpy(value.innerNonZeroPtr(), src, data_bytes);
       }
@@ -2426,19 +2433,19 @@ class Serializer<SparseMatrix<Scalar, Options, StorageIndex>, void> {
     }
 
     // Outer indices.
-    std::size_t data_bytes = sizeof(StorageIndex) * (header.outer_size + 1);
+    std::size_t data_bytes = sizeof(StorageIndex) * (static_cast<std::size_t>(header.outer_size) + 1);
     memcpy(value.outerIndexPtr(), src, data_bytes);
     src += data_bytes;
 
     // Inner indices.
-    data_bytes = sizeof(StorageIndex) * header.inner_buffer_size;
+    data_bytes = sizeof(StorageIndex) * static_cast<std::size_t>(header.inner_buffer_size);
     if (data_bytes != 0) {
       memcpy(value.innerIndexPtr(), src, data_bytes);
     }
     src += data_bytes;
 
     // Values.
-    data_bytes = sizeof(Scalar) * header.inner_buffer_size;
+    data_bytes = sizeof(Scalar) * static_cast<std::size_t>(header.inner_buffer_size);
     if (data_bytes != 0) {
       memcpy(value.valuePtr(), src, data_bytes);
     }
@@ -2493,7 +2500,9 @@ class Serializer<SparseMatrix<Scalar, Options, StorageIndex>, void> {
         if (k > outer[j] && inner[k] <= inner[k - 1]) ordered = false;
       }
       if (!ordered && first_unordered == value.outerSize()) first_unordered = j;
-      if (!internal::valid_serialized_values<Scalar>(values + outer[j] * sizeof(Scalar), stop - outer[j])) return false;
+      if (!internal::valid_serialized_values<Scalar>(values + static_cast<std::size_t>(outer[j]) * sizeof(Scalar),
+                                                     stop - outer[j]))
+        return false;
     }
     return true;
   }

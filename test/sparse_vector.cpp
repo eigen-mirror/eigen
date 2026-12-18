@@ -48,7 +48,7 @@ void sparse_vector(int rows, int cols) {
   }
   {
     VERIFY(int(nonzerocoords.size()) == v1.nonZeros());
-    int j = 0;
+    std::size_t j = 0;
     for (typename SparseVectorType::InnerIterator it(v1); it; ++it, ++j) {
       VERIFY(nonzerocoords[j] == it.index());
       VERIFY_IS_EQUAL(it.value(), v1.coeff(it.index()));

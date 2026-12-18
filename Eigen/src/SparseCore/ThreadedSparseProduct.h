@@ -19,7 +19,7 @@ namespace Eigen {
 namespace internal {
 
 inline ThreadPool& default_threaded_sparse_pool() {
-  static ThreadPool pool(numext::maxi<unsigned>(1u, std::thread::hardware_concurrency()));
+  static ThreadPool pool(convert_index<int>(numext::maxi<unsigned>(1u, std::thread::hardware_concurrency())));
   return pool;
 }
 
@@ -35,8 +35,9 @@ inline ThreadPool& default_threaded_sparse_pool() {
 template <typename StorageIndex>
 inline void compute_nnz_balanced_partition(const StorageIndex* outer, Index outerSize, Index totalNnz, int numChunks,
                                            std::vector<Index>& boundaries) {
-  boundaries.assign(numChunks + 1, 0);
-  boundaries[numChunks] = outerSize;
+  const auto chunks = static_cast<std::size_t>(numChunks);
+  boundaries.assign(chunks + 1, 0);
+  boundaries.back() = outerSize;
   if (numChunks <= 1 || outerSize == 0 || totalNnz == 0) return;
   const StorageIndex* const last = outer + outerSize + 1;
   const StorageIndex* lo = outer;
@@ -44,7 +45,7 @@ inline void compute_nnz_balanced_partition(const StorageIndex* outer, Index oute
   // `t * nnzRem` is formed: rem = (t * nnzRem) mod numChunks.
   const Index nnzQuot = totalNnz / numChunks, nnzRem = totalNnz % numChunks;
   Index target = 0, rem = 0;
-  for (int t = 1; t < numChunks; ++t) {
+  for (std::size_t t = 1; t < chunks; ++t) {
     target += nnzQuot;
     if (rem >= numChunks - nnzRem) {
       rem -= numChunks - nnzRem;
@@ -318,7 +319,7 @@ class ThreadedSparseProduct {
     // path before the last leaf starts.
     Barrier barrier(static_cast<unsigned>(T));
     ThreadPool* p = pool();
-    for (int t = 1; t < T; ++t) {
+    for (std::size_t t = 1; t + 1 < part.size(); ++t) {
       const Index lo = part[t], hi = part[t + 1];
       if (lo == hi) {
         barrier.Notify();
