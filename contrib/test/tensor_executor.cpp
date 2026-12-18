@@ -453,16 +453,37 @@ void test_execute_shuffle_rvalue(Device d) {
 
     const auto expr = src.shuffle(shuffle);
 
-    // We assume that shuffling on a default device is tested and correct, so
-    // we can rely on it to verify correctness of tensor executor and tiling.
+    // Compute the reference via direct index arithmetic so a bug in the raw
+    // transpose fast path cannot cancel out against itself.
     Tensor<T, NumDims, Options, Index> golden(shuffled_dims);
-    DefaultAssign(golden, expr);
+    const auto in_strides = internal::strides<Layout>(dims);
+    const auto out_strides = internal::strides<Layout>(shuffled_dims);
+    const Index total = golden.dimensions().TotalSize();
+    for (Index o = 0; o < total; ++o) {
+      Index rem = o;
+      Index s = 0;
+      for (int k = 0; k < NumDims; ++k) {
+        const int dim = (Layout == RowMajor) ? k : (NumDims - 1 - k);
+        const Index coord = rem / out_strides[dim];
+        rem -= coord * out_strides[dim];
+        s += coord * in_strides[shuffle[dim]];
+      }
+      golden.coeffRef(o) = src.coeff(s);
+    }
 
-    // Now do the shuffling using configured tensor executor.
+    // Verify direct assignment (which takes the raw-buffer fast path on CPU).
     Tensor<T, NumDims, Options, Index> dst(shuffled_dims);
     DeviceAssign<Vectorizable, Tiling>(d, dst, expr);
+    for (Index i = 0; i < total; ++i) {
+      VERIFY_IS_EQUAL(dst.coeff(i), golden.coeff(i));
+    }
 
-    for (Index i = 0; i < dst.dimensions().TotalSize(); ++i) {
+    // Adding zero passes a null destination pointer to TensorShufflingOp while
+    // keeping src's RawAccess so scalar, vectorized, and tiled executor paths run.
+    dst.setZero();
+    const auto executor_expr = expr + golden.constant(T(0));
+    DeviceAssign<Vectorizable, Tiling>(d, dst, executor_expr);
+    for (Index i = 0; i < total; ++i) {
       VERIFY_IS_EQUAL(dst.coeff(i), golden.coeff(i));
     }
 

@@ -336,11 +336,21 @@ static void test_identity_shuffling_without_impl_packet_access() {
   const Eigen::TensorRef<const Tensor<T, 3, DataLayout>> ref(tensor);
   array<ptrdiff_t, 3> identity{{0, 1, 2}};
 
-  Tensor<T, 3, DataLayout> result = ref.shuffle(identity);
+  // Adding zero passes a null destination pointer to the shuffle evaluator so the
+  // raw-buffer fast path does not bypass PacketLoader<..., false>.
+  Tensor<T, 3, DataLayout> result = ref.shuffle(identity) + tensor.constant(T(0));
   for (Index i = 0; i < result.size(); ++i) {
     VERIFY_IS_EQUAL(result.coeff(i), tensor.coeff(i));
   }
 }
+
+struct NonDefaultTrivialScalar {
+  int v;
+  explicit NonDefaultTrivialScalar(int x) : v(x) {}
+  bool operator==(const NonDefaultTrivialScalar& other) const { return v == other.v; }
+};
+
+inline std::ostream& operator<<(std::ostream& os, const NonDefaultTrivialScalar& s) { return os << s.v; }
 
 template <typename T>
 static T make_test_val(Index i) {
@@ -411,10 +421,31 @@ static void test_shuffling_raw_fast_path() {
   check_raw_shuffle<float, 3, DataLayout>(DSizes<Index, 3>(1, 1, 1), array<int, 3>{2, 0, 1});
   check_2d_and_4d_raw<uint8_t, DataLayout>();
   check_2d_and_4d_raw<uint16_t, DataLayout>();
+  check_2d_and_4d_raw<numext::int32_t, DataLayout>();
   check_2d_and_4d_raw<float, DataLayout>();
   check_2d_and_4d_raw<double, DataLayout>();
   check_raw_shuffle<std::complex<double>, 2, DataLayout>(DSizes<Index, 2>(9, 11), array<int, 2>{1, 0});
-  check_raw_shuffle<std::string, 2, DataLayout>(DSizes<Index, 2>(7, 11), array<int, 2>{1, 0});
+  check_raw_shuffle<std::string, 2, DataLayout>(DSizes<Index, 2>(9, 11), array<int, 2>{1, 0});
+
+  // Trivially copyable scalar without a default constructor must bypass staged stack tiles.
+  {
+    const DSizes<Index, 2> dims(9, 11);
+    const DSizes<Index, 2> out_dims(11, 9);
+    std::vector<NonDefaultTrivialScalar> in_buf;
+    std::vector<NonDefaultTrivialScalar> out_buf(static_cast<size_t>(dims.TotalSize()), NonDefaultTrivialScalar(-1));
+    in_buf.reserve(static_cast<size_t>(dims.TotalSize()));
+    for (int i = 0; i < static_cast<int>(dims.TotalSize()); ++i) in_buf.emplace_back(i * 7 + 3);
+    Eigen::TensorMap<Eigen::Tensor<const NonDefaultTrivialScalar, 2, DataLayout>> in_map(in_buf.data(), dims);
+    Eigen::TensorMap<Eigen::Tensor<NonDefaultTrivialScalar, 2, DataLayout>> out_map(out_buf.data(), out_dims);
+    out_map = in_map.shuffle(array<int, 2>{1, 0});
+    for (Index i = 0; i < 9; ++i)
+      for (Index j = 0; j < 11; ++j) VERIFY_IS_EQUAL(out_map(j, i), in_map(i, j));
+  }
+
+  for (int k = 2; k <= 4; ++k) {
+    check_raw_shuffle<float, 3, DataLayout>(DSizes<Index, 3>(17, k, k), array<int, 3>{0, 2, 1});
+    check_raw_shuffle<float, 3, DataLayout>(DSizes<Index, 3>(k, k, 17), array<int, 3>{1, 0, 2});
+  }
 
   check_raw_shuffle<float, 4, DataLayout>(DSizes<Index, 4>(1, 7, 1, 13), array<int, 4>{3, 1, 0, 2});
   check_raw_shuffle<uint16_t, 5, DataLayout>(DSizes<Index, 5>(2, 3, 4, 5, 6), array<int, 5>{3, 0, 4, 1, 2});
@@ -435,6 +466,13 @@ static void test_shuffling_raw_fast_path() {
   dst_view = src_view.shuffle(array<int, 2>{1, 0}).eval();
   for (int i = 0; i < 4; ++i)
     for (int j = 0; j < 6; ++j) VERIFY_IS_EQUAL(dst_view(j, i), src_copy(i, j));
+
+  // Non-identity singleton permutation over identical storage hits the overlap fallback directly.
+  Eigen::TensorMap<Eigen::Tensor<int, 4, DataLayout>> ov_src(shared.data(), 1, 4, 1, 6);
+  Eigen::TensorMap<Eigen::Tensor<int, 4, DataLayout>> ov_dst(shared.data(), 1, 1, 4, 6);
+  Eigen::Tensor<int, 4, DataLayout> ov_expected = ov_src;
+  ov_dst = ov_src.shuffle(array<int, 4>{0, 2, 1, 3});
+  for (Index i = 0; i < ov_dst.size(); ++i) VERIFY_IS_EQUAL(ov_dst.data()[i], ov_expected.data()[i]);
 }
 
 EIGEN_DECLARE_TEST(tensor_shuffling) {

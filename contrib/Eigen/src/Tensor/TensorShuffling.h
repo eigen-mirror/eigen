@@ -173,7 +173,7 @@ struct TensorEvaluator<const TensorShufflingOp<Shuffle, ArgType>, Device> {
 #ifdef EIGEN_USE_THREADS
   template <typename EvalSubExprsCallback>
   EIGEN_STRONG_INLINE void evalSubExprsIfNeededAsync(EvaluatorPointerType data, EvalSubExprsCallback done) {
-    m_impl.evalSubExprsIfNeededAsync(nullptr, [this, data, done = std::move(done)](bool) mutable {
+    m_impl.evalSubExprsIfNeededAsync(nullptr, [this, data, done](bool) {
 #if !defined(EIGEN_GPU_COMPILE_PHASE) && !defined(__SYCL_DEVICE_ONLY__)
       EIGEN_IF_CONSTEXPR (internal::is_cpu_shuffle_device<Device>::value) {
         if (data != nullptr) {
@@ -188,8 +188,7 @@ struct TensorEvaluator<const TensorShufflingOp<Shuffle, ArgType>, Device> {
             if (!internal::transpose_buffers_overlap(dst, src,
                                                      static_cast<size_t>(total_size) * sizeof(ScalarNoConst))) {
               internal::TensorTransposeExecutor<ScalarNoConst, NumDims, Index, Device>::runAsync(
-                  m_device, m_impl.dimensions(), m_shuffle, Layout, src, dst,
-                  [done = std::move(done)]() mutable { done(false); });
+                  m_device, m_impl.dimensions(), m_shuffle, Layout, src, dst, [done]() { done(false); });
               return;
             }
           }
