@@ -297,13 +297,14 @@ struct dense_assignment_loop_with_device<Kernel, CoreThreadPoolDevice, LinearVec
   using Scalar = typename Kernel::Scalar;
   using PacketType = typename Kernel::PacketType;
   static constexpr int PacketSize = unpacket_traits<PacketType>::size;
-  static constexpr int SrcAlignment = Kernel::AssignmentTraits::JointAlignment;
   static constexpr int DstAlignment = plain_enum_max(Kernel::AssignmentTraits::DstAlignment, alignof(Scalar));
   static constexpr int RequestedAlignment = unpacket_traits<PacketType>::alignment;
   static constexpr bool Alignable = (DstAlignment >= RequestedAlignment) ||
                                     (static_cast<std::size_t>(RequestedAlignment - DstAlignment) % sizeof(Scalar) == 0);
   static constexpr int Alignment = Alignable ? RequestedAlignment : DstAlignment;
   static constexpr bool DstIsAligned = DstAlignment >= Alignment;
+  // Peeling advances the source by the same element count, which may move a narrower nested scalar by fewer bytes.
+  static constexpr int SrcAlignment = DstIsAligned ? Kernel::AssignmentTraits::JointAlignment : Unaligned;
   static constexpr bool UsePacketSegment = Kernel::AssignmentTraits::UsePacketSegment;
   static constexpr Index XprEvaluationCost = cost_helper<Kernel>::Cost;
 

@@ -11,6 +11,7 @@
 // Silence warnings about the deprecated shiftLeft()/shiftRight(), which are still being tested.
 #define EIGEN_NO_DEPRECATED_WARNING
 
+#include <cstdint>
 #include <vector>
 #include "main.h"
 #include "random_for_arithmetic.h"
@@ -1901,7 +1902,53 @@ void modulus_tests() {
   modulus_test_impl<uint64_t>();
 }
 
+template <typename SrcScalar, typename DstScalar, int SrcAlign, int DstAlign>
+void cast_peeled_alignment_check() {
+  constexpr Index n = 64;
+  constexpr Index dst_offset = DstAlign / Index(sizeof(DstScalar));
+  auto align_up = [](unsigned char* ptr) {
+    const std::uintptr_t mask = std::uintptr_t(SrcAlign - 1);
+    return reinterpret_cast<void*>((reinterpret_cast<std::uintptr_t>(ptr) + mask) & ~mask);
+  };
+  // Align inside heap storage to avoid GCC ASan's 32-byte fake-stack grid on stack alignas(64).
+  std::vector<unsigned char> src_storage(std::size_t(n) * sizeof(SrcScalar) + std::size_t(SrcAlign));
+  std::vector<unsigned char> dst_storage(std::size_t(n + dst_offset) * sizeof(DstScalar) + std::size_t(SrcAlign));
+  SrcScalar* src_buf = static_cast<SrcScalar*>(align_up(src_storage.data()));
+  DstScalar* dst_buf = static_cast<DstScalar*>(align_up(dst_storage.data()));
+  for (Index i = 0; i < n; ++i) {
+    ::new (src_buf + i) SrcScalar(static_cast<float>((i % 13) - 6) * 0.5f);
+  }
+  for (Index i = 0; i < n + dst_offset; ++i) {
+    ::new (dst_buf + i) DstScalar(0);
+  }
+
+  constexpr Index lens[] = {0, 1, n - 4, n - 3};
+  for (Index len : lens) {
+    Map<const Array<SrcScalar, Dynamic, 1>, SrcAlign> src(src_buf, len);
+    Map<Array<DstScalar, Dynamic, 1>, DstAlign> dst(dst_buf + dst_offset, len);
+    dst.setZero();
+    dst = src.template cast<DstScalar>();
+    for (Index i = 0; i < len; ++i) {
+      VERIFY_IS_EQUAL(dst(i), static_cast<DstScalar>(src(i)));
+    }
+  }
+}
+
+template <typename SrcScalar, typename DstScalar>
+void cast_peeled_alignment_check_all() {
+  cast_peeled_alignment_check<SrcScalar, DstScalar, Aligned16, Aligned8>();
+  cast_peeled_alignment_check<SrcScalar, DstScalar, Aligned32, Aligned16>();
+  cast_peeled_alignment_check<SrcScalar, DstScalar, Aligned64, Aligned32>();
+}
+
+void cast_widening_alignment() {
+  cast_peeled_alignment_check_all<Eigen::half, float>();
+  cast_peeled_alignment_check_all<Eigen::bfloat16, float>();
+  cast_peeled_alignment_check_all<float, double>();
+}
+
 EIGEN_DECLARE_TEST(array_cwise) {
+  CALL_SUBTEST_8(cast_widening_alignment());
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(array_generic(Array<float, 1, 1>()));
     CALL_SUBTEST_2(array_generic(Array22f()));
