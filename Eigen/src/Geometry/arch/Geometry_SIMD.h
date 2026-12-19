@@ -134,6 +134,14 @@ struct quat_conj<Architecture::Target, Derived, double> {
     evaluator<typename Derived::Coefficients> qe(q.coeffs());
     Quaternion<double> res;
     const double neg_zero = numext::bit_cast<double>(0x8000000000000000ull);
+#ifdef EIGEN_VECTORIZE_AVX
+    // Keep the conjugate in one packet. This reduces instructions, and downstream functions like inverse() benefit from
+    // having everything in one register.
+    const double arr[4] = {neg_zero, neg_zero, neg_zero, 0.0};
+    const Packet4d mask = ploadu<Packet4d>(arr);
+    pstoret<double, Packet4d, ResAlignment>(&res.x(),
+                                            pxor(mask, qe.template packet<traits<Derived>::Alignment, Packet4d>(0)));
+#else
     const double arr1[2] = {neg_zero, neg_zero};
     const double arr2[2] = {neg_zero, 0.0};
     const Packet2d mask0 = ploadu<Packet2d>(arr1);
@@ -142,6 +150,7 @@ struct quat_conj<Architecture::Target, Derived, double> {
                                             pxor(mask0, qe.template packet<traits<Derived>::Alignment, Packet2d>(0)));
     pstoret<double, Packet2d, ResAlignment>(&res.z(),
                                             pxor(mask2, qe.template packet<traits<Derived>::Alignment, Packet2d>(2)));
+#endif
     return res;
   }
 };
