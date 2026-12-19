@@ -250,12 +250,12 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
     // With small number of threads we want to make sure that we do not reduce
     // parallelism too much. With large number of threads we trade maximum
     // parallelism for better memory locality.
-    const float oversharding_factor = num_worker_threads <= 4    ? 8.0
-                                      : num_worker_threads <= 8  ? 4.0
-                                      : num_worker_threads <= 16 ? 2.0
-                                      : num_worker_threads <= 32 ? 1.0
-                                      : num_worker_threads <= 64 ? 0.8
-                                                                 : /* num_worker_threads > 64 */ 0.6;
+    const float oversharding_factor = num_worker_threads <= 4    ? 8.0f
+                                      : num_worker_threads <= 8  ? 4.0f
+                                      : num_worker_threads <= 16 ? 2.0f
+                                      : num_worker_threads <= 32 ? 1.0f
+                                      : num_worker_threads <= 64 ? 0.8f
+                                                                 : /* num_worker_threads > 64 */ 0.6f;
 
     const bool parallelize_by_sharding_dim_only =
         static_cast<float>(sharding_dim_tasks) >= oversharding_factor * static_cast<float>(num_worker_threads);

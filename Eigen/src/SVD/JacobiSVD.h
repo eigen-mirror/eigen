@@ -999,8 +999,8 @@ JacobiSVD<MatrixType, Options>& JacobiSVD<MatrixType, Options>::compute_impl(con
 #ifdef EIGEN_JACOBI_SVD_BLOCKING_THRESHOLD
       const Index blockingThreshold = EIGEN_JACOBI_SVD_BLOCKING_THRESHOLD;
 #else
-      const Index blockingThreshold =
-          static_cast<Index>(numext::sqrt(static_cast<double>(l2CacheSize() / sizeof(float))));
+      const std::ptrdiff_t floatsInL2 = l2CacheSize() / std::ptrdiff_t(sizeof(float));
+      const Index blockingThreshold = static_cast<Index>(numext::sqrt(static_cast<double>(floatsInL2)));
 #endif
 
       if (n >= blockingThreshold) {

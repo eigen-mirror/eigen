@@ -145,15 +145,16 @@ void vectorwiseop_array(const ArrayType& m) {
 
   // all/any
   Array<bool, Dynamic, Dynamic> mb(rows, cols);
-  mb = (m1.real() <= 0.7).colwise().all();
-  VERIFY((mb.col(c) == (m1.real().col(c) <= 0.7).all()).all());
-  mb = (m1.real() <= 0.7).rowwise().all();
-  VERIFY((mb.row(r) == (m1.real().row(r) <= 0.7).all()).all());
+  const auto threshold = static_cast<typename NumTraits<Scalar>::Real>(0.7);
+  mb = (m1.real() <= threshold).colwise().all();
+  VERIFY((mb.col(c) == (m1.real().col(c) <= threshold).all()).all());
+  mb = (m1.real() <= threshold).rowwise().all();
+  VERIFY((mb.row(r) == (m1.real().row(r) <= threshold).all()).all());
 
-  mb = (m1.real() >= 0.7).colwise().any();
-  VERIFY((mb.col(c) == (m1.real().col(c) >= 0.7).any()).all());
-  mb = (m1.real() >= 0.7).rowwise().any();
-  VERIFY((mb.row(r) == (m1.real().row(r) >= 0.7).any()).all());
+  mb = (m1.real() >= threshold).colwise().any();
+  VERIFY((mb.col(c) == (m1.real().col(c) >= threshold).any()).all());
+  mb = (m1.real() >= threshold).rowwise().any();
+  VERIFY((mb.row(r) == (m1.real().row(r) >= threshold).any()).all());
 
   // test count()
   {

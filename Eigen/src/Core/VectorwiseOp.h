@@ -518,7 +518,9 @@ class VectorwiseOp {
    * of each column (or row) of the referenced expression.
    *
    * \sa DenseBase::mean() */
-  EIGEN_DEVICE_FUNC const MeanReturnType mean() const { return sum() / Scalar(redux_length()); }
+  EIGEN_DEVICE_FUNC const MeanReturnType mean() const {
+    return sum() / internal::scalar_from_index<Scalar>(redux_length());
+  }
 
   /** \returns a row (or column) vector expression representing
    * whether \b all coefficients of each respective column (or row) are \c true.

@@ -59,7 +59,7 @@ void qr() {
     Index size = rows;
     // Create a random diagonally dominant (thus invertible) matrix.
     m1 = MatrixType::Random(size, size);
-    m1.diagonal().array() += Scalar(2 * size);
+    m1.diagonal().array() += Scalar(static_cast<typename MatrixType::RealScalar>(2 * size));
     qr.compute(m1);
     MatrixType m1_inv = qr.inverse();
     m3 = m1 * MatrixType::Random(size, cols2);

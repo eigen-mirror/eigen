@@ -256,7 +256,7 @@ void sparse_product() {
       SparseMatrixType As(Ad.sparseView()), B(2, 2);
       VERIFY_IS_EQUAL((As * As.transpose()).eval().nonZeros(), 4);
       VERIFY_IS_EQUAL((Ad * Ad.transpose()).eval().sparseView().eval().nonZeros(), 2);
-      VERIFY_IS_EQUAL((As * As.transpose()).pruned(1e-6).eval().nonZeros(), 2);
+      VERIFY_IS_EQUAL((As * As.transpose()).pruned(Scalar(1e-6)).eval().nonZeros(), 2);
     }
 
     // dense ?= sparse * sparse

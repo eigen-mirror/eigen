@@ -289,9 +289,9 @@ void eulerangles_gimbal_lock_reproducer() {
 template <typename Scalar>
 void eulerangles_data_constructor() {
   using EulerAnglesType = EulerAngles<Scalar, EulerSystemXYZ>;
-  const auto alpha = Scalar{123.4567};
-  const auto beta = Scalar{-98.7654};
-  const auto gamma = Scalar{4856.2954};
+  const auto alpha = Scalar(123.4567);
+  const auto beta = Scalar(-98.7654);
+  const auto gamma = Scalar(4856.2954);
   const Scalar data[]{alpha, beta, gamma};
   const EulerAnglesType e(data);
   VERIFY_IS_APPROX(e.alpha(), alpha);

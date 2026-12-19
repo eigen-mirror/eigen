@@ -136,7 +136,7 @@ class BDCSVD_LAPACKE : public BDCSVD<MatrixType_, Options> {
 
 template <typename MatrixType_, int Options, typename Derived>
 BDCSVD<MatrixType_, Options>& BDCSVD_wrapper(BDCSVD<MatrixType_, Options>& svd, const MatrixBase<Derived>& matrix,
-                                             int computationOptions) {
+                                             unsigned int computationOptions) {
   // we need to move to the wrapper type and back
   BDCSVD_LAPACKE<MatrixType_, Options> tmpSvd(std::move(svd));
   tmpSvd.compute_impl_lapacke(matrix, computationOptions);

@@ -239,13 +239,13 @@ void jacobisvd_subnormal_diagonal(const Matrix<RealScalar, Dynamic, 1>& diagonal
   using MatrixType = Matrix<RealScalar, Dynamic, Dynamic>;
   const Index n = diagonal.size();
   const MatrixType m = diagonal.asDiagonal();
-  std::vector<Bits> magnitudes;
-  std::vector<Index> order;
+  Array<Bits, Dynamic, 1> magnitudes(n);
+  Array<Index, Dynamic, 1> order(n);
   Index nonzero = 0;
   for (Index i = 0; i < n; ++i) {
-    magnitudes.push_back(Binary::magnitude(diagonal(i)));
-    order.push_back(i);
-    if (magnitudes.back() != 0) ++nonzero;
+    magnitudes[i] = Binary::magnitude(diagonal(i));
+    order[i] = i;
+    if (magnitudes[i] != 0) ++nonzero;
   }
   std::stable_sort(order.begin(), order.end(), [&](Index a, Index b) { return magnitudes[a] > magnitudes[b]; });
   for (Index j = 1; j < nonzero; ++j) VERIFY(magnitudes[order[j - 1]] != magnitudes[order[j]]);

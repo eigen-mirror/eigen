@@ -318,10 +318,11 @@ void schur_reorder(Index size) {
   using RealScalar = typename MatrixType::RealScalar;
 
   const RealScalar eps = NumTraits<RealScalar>::epsilon();
+  const RealScalar n = RealScalar(size);
   // n^2 rotations, each contributing a rounding of order eps ||A|| with a small constant.
-  const RealScalar tolerance = RealScalar(64) * size * size * eps;
+  const RealScalar tolerance = RealScalar(64) * n * n * eps;
   // Orthogonality loses only the rounding of the n^2 plane rotations themselves, which is linear in n per entry.
-  const RealScalar orthogonalityTolerance = RealScalar(64) * size * eps;
+  const RealScalar orthogonalityTolerance = RealScalar(64) * n * eps;
 
   for (int counter = 0; counter < g_repeat; ++counter) {
     const MatrixType A = MatrixType::Random(size, size);
@@ -332,12 +333,14 @@ void schur_reorder(Index size) {
 
     const Index wanted = (size + 1) / 2;
     if (wanted >= size) continue;
-    std::vector<RealScalar> moduli(size);
-    for (Index i = 0; i < size; ++i) moduli[i] = numext::abs(T0.coeff(i, i));
+    std::vector<RealScalar> moduli;
+    moduli.reserve(static_cast<std::size_t>(size));
+    for (Index i = 0; i < size; ++i) moduli.push_back(numext::abs(T0.coeff(i, i)));
     std::sort(moduli.begin(), moduli.end());
-    const RealScalar largestUnselected = moduli[size - wanted - 1];
-    const RealScalar smallestSelected = moduli[size - wanted];
-    if (!(smallestSelected - largestUnselected > RealScalar(1024) * size * eps * (T0.stableNorm() + 1))) continue;
+    const auto split = static_cast<std::size_t>(size - wanted);
+    const RealScalar largestUnselected = moduli[split - 1];
+    const RealScalar smallestSelected = moduli[split];
+    if (!(smallestSelected - largestUnselected > RealScalar(1024) * n * eps * (T0.stableNorm() + 1))) continue;
     const RealScalar threshold = (smallestSelected + largestUnselected) / RealScalar(2);
     const auto select = [threshold](const ComplexScalar& lambda) { return numext::abs(lambda) > threshold; };
 

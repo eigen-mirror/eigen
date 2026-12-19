@@ -1186,7 +1186,7 @@ static IndexType find_ordering /* return the number of garbage collections */
         /* compact the column */
         *new_cp++ = row;
         /* compute hash function */
-        hash += row;
+        hash += static_cast<unsigned int>(row);
         /* add set difference */
         cur_score += row_mark - tag_mark;
         /* integer overflow... */
@@ -1217,7 +1217,7 @@ static IndexType find_ordering /* return the number of garbage collections */
         Col[col].shared2.score = cur_score;
 
         /* add column to hash table, for supercolumn detection */
-        hash %= n_col + 1;
+        hash = static_cast<unsigned int>(hash % (static_cast<std::make_unsigned_t<IndexType>>(n_col) + 1));
 
         COLAMD_DEBUG4((" Hash = %d, n_col = %d.\n", hash, n_col));
         COLAMD_ASSERT(hash <= n_col);

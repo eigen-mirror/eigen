@@ -383,7 +383,7 @@ bool RealSchur<MatrixType>::usePaddedWorkspace(Index size) const {
   // Short reflectors traverse the outer dimension. Strides divisible by 1 KiB concentrate those accesses in
   // very few cache sets. A Ref may already have a suitable stride; owning matrices resize to size-by-size.
   const Index stride = internal::is_ref<MatrixType>::value ? m_matT.outerStride() : size;
-  bool usePadding = size >= 128 && (stride * sizeof(Scalar)) % 1024 == 0;
+  bool usePadding = size >= 128 && (static_cast<std::size_t>(stride) * sizeof(Scalar)) % 1024 == 0;
 #ifdef EIGEN_NO_MALLOC
   usePadding = false;
 #elif defined(EIGEN_RUNTIME_NO_MALLOC)

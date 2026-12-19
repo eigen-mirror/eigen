@@ -21,7 +21,7 @@ namespace internal {
 template <typename Scalar>
 struct scalar_constant_op {
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE scalar_constant_op(const Scalar& other) : m_other(other) {}
-  template <typename T, std::enable_if_t<std::is_integral<T>::value && std::is_integral<Scalar>::value, int> = 0>
+  template <typename T, std::enable_if_t<std::is_arithmetic<T>::value && std::is_arithmetic<Scalar>::value, int> = 0>
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE scalar_constant_op(T other) : m_other(static_cast<Scalar>(other)) {}
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Scalar operator()() const { return m_other; }
   template <typename PacketType>
@@ -199,7 +199,7 @@ struct equalspaced_op {
   EIGEN_DEVICE_FUNC constexpr equalspaced_op(const Scalar& start, const Scalar& step) : m_start(start), m_step(step) {}
   template <typename IndexType>
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Scalar operator()(IndexType i) const {
-    return m_start + m_step * static_cast<Scalar>(i);
+    return m_start + m_step * scalar_from_index<Scalar>(i);
   }
   template <typename Packet, typename IndexType>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(IndexType i) const {

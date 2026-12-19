@@ -601,8 +601,8 @@ void dare_random(Index maxM, Index maxN) {
   for (Index i = 0; i < m; ++i) {
     Scalar phase = internal::random<Scalar>();
     while (numext::is_exactly_zero(phase)) phase = internal::random<Scalar>();
-    const RealScalar modulus =
-        i < unstable ? internal::random<RealScalar>(1.25, 2) : internal::random<RealScalar>(0.1, 0.8);
+    const RealScalar modulus = i < unstable ? internal::random<RealScalar>(1.25, 2)
+                                            : internal::random<RealScalar>(RealScalar(0.1), RealScalar(0.8));
     T(i, i) = phase / numext::abs(phase) * modulus;
   }
   const DynMatrix U = generateRandomUnitaryMatrix<DynMatrix>(m);

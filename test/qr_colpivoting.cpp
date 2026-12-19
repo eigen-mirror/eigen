@@ -166,7 +166,7 @@ void qr() {
     Index size = rows;
     // Create a random diagonally dominant (thus invertible) matrix.
     m1 = MatrixType::Random(size, size);
-    m1.diagonal().array() += Scalar(2 * size);
+    m1.diagonal().array() += Scalar(RealScalar(2 * size));
     qr.compute(m1);
     MatrixType m1_inv = qr.inverse();
     m3 = m1 * MatrixType::Random(size, cols2);
@@ -233,7 +233,7 @@ void qr_kahan_matrix() {
 
   MatrixType m1;
   m1.setZero(rows, cols);
-  RealScalar s = std::pow(NumTraits<RealScalar>::epsilon(), 1.0 / rows);
+  RealScalar s = static_cast<RealScalar>(std::pow(NumTraits<RealScalar>::epsilon(), 1.0 / static_cast<double>(rows)));
   RealScalar c = std::sqrt(1 - s * s);
   RealScalar pow_s_i(1.0);  // pow(s,i)
   for (Index i = 0; i < rows; ++i) {

@@ -762,8 +762,8 @@ struct repeated_squaring_ops {
     twoprod(q, m, p_hi, p_lo);
     fast_twosum(q, pdiv(psub(psub(cst_pos_one, p_hi), p_lo), m), hi, lo);
   }
-  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE State base(const Packet& x, bool reciprocal, bool scaled,
-                                                          const Scalar&) {
+  template <typename Count>
+  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE State base(const Packet& x, bool reciprocal, bool scaled, const Count&) {
     State b;
     if (!scaled) {
       power_base(x, reciprocal, b.hi, b.lo);

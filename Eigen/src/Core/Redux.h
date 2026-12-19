@@ -876,7 +876,8 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE typename internal::traits<Derived>::Scalar
 #pragma warning push
 #pragma warning(disable : 2259)
 #endif
-  return Scalar(derived().redux(Eigen::internal::scalar_sum_op<Scalar, Scalar>())) / Scalar(this->size());
+  return Scalar(derived().redux(Eigen::internal::scalar_sum_op<Scalar, Scalar>())) /
+         internal::scalar_from_index<Scalar>(this->size());
 #ifdef __INTEL_COMPILER
 #pragma warning pop
 #endif

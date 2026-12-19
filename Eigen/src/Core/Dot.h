@@ -403,7 +403,8 @@ MatrixBase<Derived>::stableNormalized() const {
     if (z > Accumulator(0)) {
       const Accumulator sqrt_z = numext::sqrt(z);
       Accumulator factor;
-      PlainObject normalized(rows(), cols());
+      PlainObject normalized;
+      normalized.resize(rows(), cols());
       if (EIGEN_PREDICT_TRUE(internal::stable_normalization_combined_factor(invScale, sqrt_z, factor))) {
         Dispatch::assign_scaled(normalized, vec, factor);
       } else {
@@ -478,7 +479,10 @@ namespace internal {
 // root is truncated to the integer type, like the square root in norm(): it is the largest r with r^p <= sum.
 template <typename RealScalar>
 EIGEN_DEVICE_FUNC inline RealScalar lp_norm_root(const RealScalar& sum, int p, std::false_type /* IsInteger */) {
-  return numext::pow(sum, RealScalar(1) / p);
+  // Rounding 1/p to half or bfloat16 can change the rounded root. Large p can also overflow half.
+  using Accumulator = typename stable_norm_accumulator<RealScalar>::type;
+  using Divisor = std::conditional_t<std::is_floating_point<Accumulator>::value, Accumulator, int>;
+  return RealScalar(numext::pow(static_cast<Accumulator>(sum), Accumulator(1) / Divisor(p)));
 }
 
 // Whether base^p <= limit, without overflowing.

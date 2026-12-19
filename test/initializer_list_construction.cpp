@@ -97,7 +97,7 @@ void fixedsizeVariadicVectorConstruction3() {
   using Vec5 = Matrix<double, 5, 1>;
   using Arr5 = Array<float, 5, 1>;
   CHECK_MIXSCALAR_V5(Vec5, 1, 2., -3, 4.121, 5.53252);
-  CHECK_MIXSCALAR_V5(Arr5, 1, 2., 3.12f, 4.121, 5.53252);
+  CHECK_MIXSCALAR_V5(Arr5, 1, 2., 3.12f, 4.125, 5.53252);
 }
 
 template <typename Scalar>

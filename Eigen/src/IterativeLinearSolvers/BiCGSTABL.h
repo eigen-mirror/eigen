@@ -104,7 +104,7 @@ bool bicgstabl(const MatrixType &mat, const Rhs &rhs, Dest &x, const Preconditio
   VectorType x_min = x_prime + x;
 
   // Criterion for when to apply the group-wise update, conform ref 3.
-  const RealScalar delta = 0.01;
+  const RealScalar delta = RealScalar(0.01);
 
   bool compute_res = false;
   bool update_app = false;

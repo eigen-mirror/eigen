@@ -816,7 +816,7 @@ void check_sparse_square_determinant(Solver& solver) {
     int size = internal::random<int>(1, 30);
     dA.setRandom(size, size);
 
-    dA = (dA.array().abs() < 0.3).select(0, dA);
+    dA = (dA.array().abs() < typename NumTraits<Scalar>::Real(0.3)).select(0, dA);
     dA.diagonal() = (dA.diagonal().array() == 0).select(1, dA.diagonal());
     A = dA.sparseView();
     A.makeCompressed();

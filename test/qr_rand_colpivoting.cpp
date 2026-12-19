@@ -73,7 +73,7 @@ void rqr() {
     MatrixType m2, m3;
     Index size = rows;
     m1 = MatrixType::Random(size, size);
-    m1.diagonal().array() += Scalar(2 * size);
+    m1.diagonal().array() += Scalar(RealScalar(2 * size));
     qr.compute(m1);
     MatrixType m1_inv = qr.inverse();
     m3 = m1 * MatrixType::Random(size, cols2);
@@ -118,7 +118,7 @@ void rqr_kahan_matrix() {
 
   MatrixType m1;
   m1.setZero(rows, cols);
-  RealScalar s = std::pow(NumTraits<RealScalar>::epsilon(), 1.0 / rows);
+  RealScalar s = static_cast<RealScalar>(std::pow(NumTraits<RealScalar>::epsilon(), 1.0 / static_cast<double>(rows)));
   RealScalar c_kahan = std::sqrt(1 - s * s);
   RealScalar pow_s_i(1.0);
   for (Index i = 0; i < rows; ++i) {
@@ -506,7 +506,7 @@ void rqr_sv_decay_classes() {
   {
     const Index r = 12;
     RealVectorType svs(n);
-    for (Index i = 0; i < r; ++i) svs(i) = RealScalar(1) - (RealScalar(0.5) * i) / RealScalar(r - 1);
+    for (Index i = 0; i < r; ++i) svs(i) = RealScalar(1) - (RealScalar(0.5) * RealScalar(i)) / RealScalar(r - 1);
     for (Index i = r; i < n; ++i) svs(i) = NumTraits<RealScalar>::epsilon();
     MatrixType m1;
     generateRandomMatrixSvs(svs, n, n, m1);

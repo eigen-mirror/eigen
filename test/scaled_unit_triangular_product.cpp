@@ -79,7 +79,7 @@ void check_scaled_unit_product(const Lhs& lhs, const Rhs& rhs, const typename Lh
 template <typename Scalar, int Order>
 void scaled_unit_products() {
   using MatrixType = Matrix<Scalar, Dynamic, Dynamic, Order>;
-  const Scalar alpha = Scalar(3.14159265358979323846) + Scalar(internal::random<Scalar>());
+  const Scalar alpha = Scalar(typename NumTraits<Scalar>::Real(EIGEN_PI)) + Scalar(internal::random<Scalar>());
   for (Index n : {Index(0), Index(1), Index(4), Index(24), Index(64)}) {
     MatrixType a = MatrixType::Random(n, n), b = MatrixType::Random(n, n + 2);
     a.diagonal().setConstant(Scalar(NumTraits<typename NumTraits<Scalar>::Real>::quiet_NaN()));

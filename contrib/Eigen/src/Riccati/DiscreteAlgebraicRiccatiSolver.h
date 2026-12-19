@@ -133,7 +133,7 @@ void riccati_balance_exponents(RealMatrix& M, VectorXi& exponents) {
   using RealScalar = typename RealMatrix::Scalar;
   const Index n = M.rows();
   const RealScalar radix(2);
-  const RealScalar factor(0.95);
+  const RealScalar factor = RealScalar(0.95);
   const RealScalar sfmin1 = (std::numeric_limits<RealScalar>::min)() / NumTraits<RealScalar>::epsilon();
   const RealScalar sfmax1 = RealScalar(1) / sfmin1;
   const RealScalar sfmin2 = sfmin1 * radix;

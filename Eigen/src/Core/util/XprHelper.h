@@ -393,8 +393,8 @@ struct find_packet_by_size<T, 1> {
 };
 
 #if EIGEN_MAX_STATIC_ALIGN_BYTES > 0
-constexpr int compute_default_alignment_helper(int ArrayBytes, int AlignmentBytes) {
-  if ((ArrayBytes % AlignmentBytes) == 0) {
+constexpr int compute_default_alignment_helper(std::size_t ArrayBytes, int AlignmentBytes) {
+  if ((ArrayBytes % static_cast<std::size_t>(AlignmentBytes)) == 0) {
     return AlignmentBytes;
   } else if (EIGEN_MIN_ALIGN_BYTES < AlignmentBytes) {
     return compute_default_alignment_helper(ArrayBytes, AlignmentBytes / 2);
@@ -405,7 +405,7 @@ constexpr int compute_default_alignment_helper(int ArrayBytes, int AlignmentByte
 #else
 // If static alignment is disabled, no need to bother.
 // This also avoids a division by zero
-constexpr int compute_default_alignment_helper(int ArrayBytes, int AlignmentBytes) {
+constexpr int compute_default_alignment_helper(std::size_t ArrayBytes, int AlignmentBytes) {
   EIGEN_UNUSED_VARIABLE(ArrayBytes);
   EIGEN_UNUSED_VARIABLE(AlignmentBytes);
   return 0;
@@ -414,7 +414,8 @@ constexpr int compute_default_alignment_helper(int ArrayBytes, int AlignmentByte
 
 template <typename T, int Size>
 struct compute_default_alignment
-    : std::integral_constant<int, compute_default_alignment_helper(Size * sizeof(T), EIGEN_MAX_STATIC_ALIGN_BYTES)> {};
+    : std::integral_constant<int, compute_default_alignment_helper(static_cast<std::size_t>(Size) * sizeof(T),
+                                                                   EIGEN_MAX_STATIC_ALIGN_BYTES)> {};
 
 template <typename T>
 struct compute_default_alignment<T, Dynamic> : std::integral_constant<int, EIGEN_MAX_ALIGN_BYTES> {};

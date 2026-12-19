@@ -399,7 +399,7 @@ typename MatrixType::Scalar RandColPivHouseholderQR<MatrixType, PermutationIndex
   internal::householder_determinant<HCoeffsType, Scalar, NumTraits<Scalar>::IsComplex>::run(m_hCoeffs, detQ);
   if (!isInjective()) return Scalar(0);
   internal::scaled_product<Scalar> det = internal::scaled_prod(m_qr.diagonal());
-  det.multiply(detQ * Scalar(m_det_p));
+  det.multiply(detQ * internal::scalar_from_index<Scalar>(m_det_p));
   return det.value();
 }
 
@@ -423,7 +423,8 @@ typename MatrixType::Scalar RandColPivHouseholderQR<MatrixType, PermutationIndex
   EIGEN_INTERNAL_ASSERT_SQUARE_MSG(m_qr, "You can't take the determinant of a non-square matrix!");
   Scalar detQ;
   internal::householder_determinant<HCoeffsType, Scalar, NumTraits<Scalar>::IsComplex>::run(m_hCoeffs, detQ);
-  return isInjective() ? (detQ * Scalar(m_det_p)) * m_qr.diagonal().array().sign().prod() : Scalar(0);
+  return isInjective() ? (detQ * internal::scalar_from_index<Scalar>(m_det_p)) * m_qr.diagonal().array().sign().prod()
+                       : Scalar(0);
 }
 
 template <typename MatrixType, typename PermutationIndex>

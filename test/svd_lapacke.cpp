@@ -57,7 +57,7 @@ lapack_int svd_probe(int layout, char jobu, char jobvt, lapack_int m, lapack_int
   const lapack_int k = numext::mini(m, n);
   std::fill_n(s, k, RealScalar(0));
   if (mock_singular_values.empty()) return mock_failure_info;
-  for (lapack_int i = 0; i < k; ++i) s[i] = RealScalar(mock_singular_values[i]);
+  for (lapack_int i = 0; i < k; ++i) s[i] = RealScalar(mock_singular_values[static_cast<std::size_t>(i)]);
   const bool col_major = layout == LAPACK_COL_MAJOR;
   if (jobu != 'N') std::fill_n(u, ldu * (col_major ? job_extent(jobu, m, k) : m), Scalar{});
   if (jobvt != 'N') std::fill_n(vt, ldvt * (col_major ? n : job_extent(jobvt, n, k)), Scalar{});

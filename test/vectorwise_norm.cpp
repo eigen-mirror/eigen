@@ -182,7 +182,7 @@ void vectorwise_norm_layout() {
   const Matrix<Real, 1, Dynamic> zeros = matrix.colwise().squaredNorm();
   for (Index i = 0; i < zeros.size(); ++i) {
     VERIFY_IS_EQUAL(zeros(i), Real(0));
-    VERIFY(!numext::signbit(zeros(i)));
+    VERIFY(numext::signbit(zeros(i)) == Real(0));
   }
   matrix(3, 5) = Scalar(NumTraits<Real>::infinity());
   VERIFY((numext::isinf)(matrix.colwise().norm()(5)));

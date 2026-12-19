@@ -32,7 +32,7 @@ enum OptionsMasks {
 
 constexpr int get_qr_preconditioner(int options) { return options & QRPreconditionerBits; }
 
-constexpr int get_computation_options(int options) { return options & ComputationOptionsBits; }
+constexpr unsigned int get_computation_options(unsigned int options) { return options & ComputationOptionsBits; }
 
 // A bool that a move clears in its source: the workspaces it describes were taken. A copy keeps the value, since the
 // copy owns equal buffers. The implicit moves of the decompositions stay noexcept, and their layout is unchanged.
@@ -60,10 +60,10 @@ Index count_nonzero_singular_values(const ValuesType& values) {
 
 constexpr bool should_svd_precondition_square_matrix(int options) { return (options & PreconditionSquareMatrix) != 0; }
 
-constexpr bool should_svd_compute_thin_u(int options) { return (options & ComputeThinU) != 0; }
-constexpr bool should_svd_compute_full_u(int options) { return (options & ComputeFullU) != 0; }
-constexpr bool should_svd_compute_thin_v(int options) { return (options & ComputeThinV) != 0; }
-constexpr bool should_svd_compute_full_v(int options) { return (options & ComputeFullV) != 0; }
+constexpr bool should_svd_compute_thin_u(unsigned int options) { return (options & ComputeThinU) != 0; }
+constexpr bool should_svd_compute_full_u(unsigned int options) { return (options & ComputeFullU) != 0; }
+constexpr bool should_svd_compute_thin_v(unsigned int options) { return (options & ComputeThinV) != 0; }
+constexpr bool should_svd_compute_full_v(unsigned int options) { return (options & ComputeFullV) != 0; }
 
 template <typename MatrixType, int Options>
 void check_svd_options_assertions(unsigned int computationOptions, Index rows, Index cols) {

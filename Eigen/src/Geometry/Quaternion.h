@@ -817,8 +817,9 @@ EIGEN_DEVICE_FUNC inline typename QuaternionBase<Derived>::Vector3 QuaternionBas
  */
 template <typename Scalar, int Options>
 EIGEN_DEVICE_FUNC Quaternion<Scalar, Options> Quaternion<Scalar, Options>::UnitRandom() {
-  const Scalar u1 = internal::random<Scalar>(0, 1), u2 = internal::random<Scalar>(0, 2 * EIGEN_PI),
-               u3 = internal::random<Scalar>(0, 2 * EIGEN_PI);
+  const Scalar twoPi = Scalar(2 * EIGEN_PI);
+  const Scalar u1 = internal::random<Scalar>(0, 1), u2 = internal::random<Scalar>(0, twoPi),
+               u3 = internal::random<Scalar>(0, twoPi);
   const Scalar a = numext::sqrt<Scalar>(Scalar(1) - u1), b = numext::sqrt(u1);
   return Quaternion(a * numext::sin(u2), a * numext::cos(u2), b * numext::sin(u3), b * numext::cos(u3));
 }

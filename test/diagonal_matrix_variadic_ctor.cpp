@@ -90,9 +90,9 @@ void implicitConversionTest() {
   using DiagonalMatrix4 = DiagonalMatrix<Scalar, 4>;
   using DiagonalMatrix5 = DiagonalMatrix<Scalar, 5>;
 
-  { VERIFY_IMPLICIT_CONVERSION_3(DiagonalMatrix3, 1.2647, 2.56f, -3); }
-  { VERIFY_IMPLICIT_CONVERSION_4(DiagonalMatrix4, 1.2647, 2.56f, -3, 3.23f); }
-  { VERIFY_IMPLICIT_CONVERSION_5(DiagonalMatrix5, 1.2647, 2.56f, -3, 3.23f, 2); }
+  { VERIFY_IMPLICIT_CONVERSION_3(DiagonalMatrix3, 1.25, 2.56f, -3); }
+  { VERIFY_IMPLICIT_CONVERSION_4(DiagonalMatrix4, 1.25, 2.56f, -3, 3.23f); }
+  { VERIFY_IMPLICIT_CONVERSION_5(DiagonalMatrix5, 1.25, 2.56f, -3, 3.23f, 2); }
 }
 
 EIGEN_DECLARE_TEST(diagonal_matrix_variadic_ctor) {

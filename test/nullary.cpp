@@ -94,10 +94,11 @@ void testVectorType(const VectorType& base) {
   }
 
   RealScalar range_length = numext::real(high - low);
-  if ((!NumTraits<Scalar>::IsInteger) || (range_length >= size && (Index(range_length) % (size - 1)) == 0) ||
+  if ((!NumTraits<Scalar>::IsInteger) ||
+      (range_length >= RealScalar(size) && (Index(range_length) % (size - 1)) == 0) ||
       (Index(range_length + 1) < size && (size % Index(range_length + 1)) == 0)) {
     VectorType n(size);
-    if ((!NumTraits<Scalar>::IsInteger) || (range_length >= size))
+    if ((!NumTraits<Scalar>::IsInteger) || (range_length >= RealScalar(size)))
       for (int i = 0; i < size; ++i) n(i) = size == 1 ? low : (low + ((high - low) * Scalar(i)) / RealScalar(size - 1));
     else
       for (int i = 0; i < size; ++i)
