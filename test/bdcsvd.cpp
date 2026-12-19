@@ -1022,6 +1022,38 @@ void bdcsvd_deflated_values_stay_as_computed() {
   }
 }
 
+// The bidiagonal entry point of a solver that has been moved from, on both sides of its switch size.
+template <int Options>
+void bdcsvd_moved_from_bidiagonal(Index n) {
+  using Vec = Matrix<double, Dynamic, 1>;
+  using SvdType = BDCSVD<MatrixXd, Options>;
+  const Vec diagonal = Vec::Random(n);
+  const Vec superdiagonal = Vec::Random(n - 1);
+  SvdType expected;
+  expected.compute(diagonal, superdiagonal);
+
+  auto verify = [&](const SvdType& svd) {
+    VERIFY_IS_EQUAL(svd.info(), Success);
+    VERIFY_IS_APPROX(svd.singularValues(), expected.singularValues());
+    if (svd.computeU()) VERIFY_IS_APPROX(svd.matrixU(), expected.matrixU());
+    if (svd.computeV()) VERIFY_IS_APPROX(svd.matrixV(), expected.matrixV());
+  };
+
+  // NOLINTBEGIN(bugprone-use-after-move): the checks compute on the moved-from solvers on purpose.
+  SvdType source;
+  source.compute(diagonal, superdiagonal);
+  SvdType constructed(std::move(source));
+  verify(constructed);
+  verify(source.compute(diagonal, superdiagonal));
+
+  SvdType destination;
+  destination.compute(Vec::Random(n + 5).eval(), Vec::Random(n + 4).eval());
+  destination = std::move(constructed);
+  verify(destination);
+  verify(constructed.compute(diagonal, superdiagonal));
+  // NOLINTEND(bugprone-use-after-move)
+}
+
 EIGEN_DECLARE_TEST(bdcsvd) {
   CALL_SUBTEST_60((svd_normal_equation_roundoff<float, ColMajor>()));
   CALL_SUBTEST_72((svd_normal_equation_roundoff<double, RowMajor>()));
@@ -1180,6 +1212,24 @@ EIGEN_DECLARE_TEST(bdcsvd) {
   CALL_SUBTEST_65((bdcsvd_small_input_full_unitary<Matrix<double, 2, Dynamic>, ComputeThinU | ComputeFullV>(2, 40)));
   CALL_SUBTEST_58((
       bdcsvd_small_input_full_unitary<Matrix<double, Dynamic, Dynamic, RowMajor>, ComputeFullU | ComputeThinV>(40, 4)));
+  // Above the switch size, so that the divide-and-conquer workspaces are used; 100 x 20 and 20 x 100 also take the QR
+  // step.
+  CALL_SUBTEST_65((svd_moved_from_recompute<MatrixXd, ComputeFullU | ComputeFullV>(40, 20)));
+  CALL_SUBTEST_65((svd_moved_from_recompute<MatrixXd, ComputeThinU | ComputeThinV>(30, 30)));
+  CALL_SUBTEST_65((svd_moved_from_recompute<MatrixXd, ComputeThinU | ComputeThinV>(100, 20)));
+  CALL_SUBTEST_65((svd_moved_from_recompute<MatrixXd, ComputeFullU | ComputeFullV>(20, 100)));
+  CALL_SUBTEST_65((svd_moved_from_recompute<MatrixXd, 0>(40, 30)));
+  // Below the switch size, where JacobiSVD takes the input; the 4 x 40 and 40 x 4 inputs lend it the full unitary.
+  CALL_SUBTEST_65((svd_moved_from_recompute<MatrixXd, ComputeFullU | ComputeFullV>(8, 5)));
+  CALL_SUBTEST_65((svd_moved_from_recompute<MatrixXd, ComputeFullV>(5, 8)));
+  CALL_SUBTEST_65((svd_moved_from_recompute<MatrixXd, ComputeThinU | ComputeThinV>(8, 5)));
+  CALL_SUBTEST_65((svd_moved_from_recompute<MatrixXd, ComputeFullU | ComputeThinV>(40, 4)));
+  CALL_SUBTEST_65((svd_moved_from_recompute<MatrixXd, ComputeThinU | ComputeFullV>(4, 40)));
+  CALL_SUBTEST_81((svd_moved_from_recompute<MatrixXcf, ComputeThinU | ComputeThinV>(40, 25)));
+  CALL_SUBTEST_81((svd_moved_from_recompute<Matrix<double, Dynamic, 20>, ComputeThinU | ComputeThinV>(50, 20)));
+  CALL_SUBTEST_81((svd_moved_from_recompute<Matrix4d, ComputeFullU | ComputeFullV>(4, 4)));
+  CALL_SUBTEST_65((bdcsvd_moved_from_bidiagonal<ComputeFullU | ComputeFullV>(40)));
+  CALL_SUBTEST_65((bdcsvd_moved_from_bidiagonal<ComputeThinU | ComputeThinV>(8)));
   CALL_SUBTEST_65((bdcsvd_allocation_size_overflow<>()));
   CALL_SUBTEST_65((bdcsvd_output_size_overflow<>()));
 }

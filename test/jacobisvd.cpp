@@ -647,6 +647,25 @@ EIGEN_DECLARE_TEST(jacobisvd) {
   CALL_SUBTEST_55(svd_preallocate<void>());
   CALL_SUBTEST_55((svd_allocation_failure<MatrixXf, ComputeThinU | ComputeThinV>(4, 3, 6, 5)));
 
+  CALL_SUBTEST_55(
+      (svd_moved_from_recompute<MatrixXd, ColPivHouseholderQRPreconditioner | ComputeThinU | ComputeThinV>(12, 5)));
+  CALL_SUBTEST_55(
+      (svd_moved_from_recompute<MatrixXd, ColPivHouseholderQRPreconditioner | ComputeFullU | ComputeFullV>(5, 12)));
+  CALL_SUBTEST_55(
+      (svd_moved_from_recompute<MatrixXf, HouseholderQRPreconditioner | ComputeThinU | ComputeThinV>(12, 5)));
+  CALL_SUBTEST_55(
+      (svd_moved_from_recompute<MatrixXf, HouseholderQRPreconditioner | ComputeFullU | ComputeFullV>(5, 12)));
+  CALL_SUBTEST_55(
+      (svd_moved_from_recompute<MatrixXcd, FullPivHouseholderQRPreconditioner | ComputeFullU | ComputeFullV>(12, 5)));
+  CALL_SUBTEST_55(
+      (svd_moved_from_recompute<MatrixXcd, FullPivHouseholderQRPreconditioner | ComputeFullU | ComputeFullV>(5, 12)));
+  CALL_SUBTEST_55(
+      (svd_moved_from_recompute<MatrixXd, ColPivHouseholderQRPreconditioner | ComputeThinU | ComputeThinV>(5, 12)));
+  CALL_SUBTEST_55(
+      (svd_moved_from_recompute<MatrixXd, HouseholderQRPreconditioner | ComputeThinU | ComputeThinV>(5, 12)));
+  CALL_SUBTEST_55((svd_moved_from_recompute<MatrixXd, NoQRPreconditioner | ComputeFullU | ComputeFullV>(6, 6)));
+  CALL_SUBTEST_55((svd_moved_from_recompute<MatrixXd, ComputeThinU | ComputeThinV>(7, 7)));
+  CALL_SUBTEST_55((svd_moved_from_recompute<Matrix3d, ComputeFullU | ComputeFullV>(3, 3)));
   CALL_SUBTEST_55((jacobisvd_failed_reallocation<MatrixXd, ColPivHouseholderQRPreconditioner>()));
   CALL_SUBTEST_55((jacobisvd_failed_reallocation<MatrixXf, HouseholderQRPreconditioner>()));
   CALL_SUBTEST_55((jacobisvd_failed_reallocation<MatrixXcd, FullPivHouseholderQRPreconditioner>()));
