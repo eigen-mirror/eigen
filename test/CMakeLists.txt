@@ -327,6 +327,7 @@ ei_add_test(packetmath "-DEIGEN_FAST_MATH=1")
 ei_add_test(packet_cbrt)
 ei_add_test(packetmath_loaddup)
 ei_add_test(packetmath_gather)
+ei_add_test(altivec_endian_macro)
 # The directed-rounding checks need the compiler to keep -a * b as written instead of folding it to -(a * b).
 set(packet_madd_dispatch_flags "${twoprod_test_flags}")
 if(MSVC)
