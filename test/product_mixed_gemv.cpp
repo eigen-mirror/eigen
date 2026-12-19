@@ -47,6 +47,42 @@ void mixed_gemv_value_mapper() {
   }
 }
 
+// Column-major complex<float> GEMV with a by-value rhs mapper, as Tensor contractions run it: each rhs coefficient is a
+// temporary that the kernel must load after it is stored. The rows cover the AltiVec kernel's 8-, 4-, 2- and 1-packet
+// blocks and its scalar tail.
+template <bool Conjugate>
+void complex_gemv_value_rhs() {
+  using Complex = std::complex<float>;
+  using LhsMapper = internal::const_blas_data_mapper<Complex, Index, ColMajor>;
+  using RhsMapper = MixedGemvValueMapper<Complex, RowMajor>;
+  for (Index rows : {1, 3, 4, 7, 8, 9, 16, 17, 53}) {
+    for (Index cols : {1, 7, 37}) {
+      const Matrix<Complex, Dynamic, Dynamic, ColMajor> lhs =
+          Matrix<Complex, Dynamic, Dynamic, ColMajor>::Random(rows, cols);
+      const RhsMapper::MatrixType rhs = RhsMapper::MatrixType::Random(cols, 1);
+      Matrix<Complex, Dynamic, 1> result = Matrix<Complex, Dynamic, 1>::Zero(rows);
+      internal::general_matrix_vector_product<Index, Complex, LhsMapper, ColMajor, Conjugate, Complex, RhsMapper,
+                                              Conjugate>::run(rows, cols, LhsMapper(lhs.data(), lhs.outerStride()),
+                                                              RhsMapper{rhs, 1}, result.data(), 1, Complex(1));
+      for (Index i = 0; i < rows; ++i) {
+        std::complex<long double> reference(0);
+        long double magnitude = 0;
+        for (Index j = 0; j < cols; ++j) {
+          std::complex<long double> a(lhs(i, j)), b(rhs(j, 0));
+          if (Conjugate) {
+            a = std::conj(a);
+            b = std::conj(b);
+          }
+          reference += a * b;
+          magnitude += std::abs(a * b);
+        }
+        VERIFY(std::abs(std::complex<long double>(result(i)) - reference) <=
+               128 * static_cast<long double>(NumTraits<float>::epsilon()) * (1 + magnitude));
+      }
+    }
+  }
+}
+
 template <typename Real, int Order, bool RealLeft>
 void mixed_gemv_layout() {
   using Complex = std::complex<Real>;
@@ -502,6 +538,8 @@ void mixed_packet_tests() {
 EIGEN_DECLARE_TEST(product_mixed_gemv) {
   for (int i = 0; i < g_repeat; ++i) {
     CALL_SUBTEST_1(mixed_gemv<float>());
+    CALL_SUBTEST_1(complex_gemv_value_rhs<false>());
+    CALL_SUBTEST_1(complex_gemv_value_rhs<true>());
     CALL_SUBTEST_1(mixed_packet_tests<float>());
     CALL_SUBTEST_2(mixed_gemv<double>());
     CALL_SUBTEST_2(mixed_packet_tests<double>());
