@@ -1307,9 +1307,8 @@ struct last_row_process_16_packets<LhsScalar, RhsScalar, Index, DataMapper, mr, 
     using SRhsPacketQuarter = typename unpacket_traits<typename unpacket_traits<SRhsPacket>::half>::half;
     using SAccPacketQuarter = typename unpacket_traits<typename unpacket_traits<SAccPacket>::half>::half;
 
-    SResPacketQuarter R =
-        overwrite ? pset1<SResPacketQuarter>(ResScalar(0)) : res.template gatherPacket<SResPacketQuarter>(i, j2);
     SResPacketQuarter alphav = pset1<SResPacketQuarter>(alpha);
+    SResPacketQuarter R = overwrite ? pzero(alphav) : res.template gatherPacket<SResPacketQuarter>(i, j2);
 
     if (depth - endk > 0) {
       // We have to handle the last row(s) of the rhs, which
@@ -1729,8 +1728,10 @@ EIGEN_ALWAYS_INLINE void gebp_micro_panel_impl(GEBPTraits& traits, const DataMap
     LinearMapper_ r = res.getLinearMapper(i, j2 + j);
     EIGEN_GEBP_UNROLL_ACCUMULATORS
     for (int p = 0; p < MrPackets; ++p) {
+      // pzero, not pset1(ResScalar_(0)): GCC 15 on x86-64 writes a complex<double> zero to the stack as two 8-byte
+      // stores and broadcasts it with one 16-byte load, which the stores cannot forward to.
       alignas(ResPacketLocal) ResPacketLocal R =
-          overwrite ? pset1<ResPacketLocal>(ResScalar_(0)) : r.template loadPacket<ResPacketLocal>(p * ResPacketSz);
+          overwrite ? pzero(alphav) : r.template loadPacket<ResPacketLocal>(p * ResPacketSz);
       traits.acc(C[j + p * NrCols], alphav, R);
       r.storePacket(p * ResPacketSz, R);
     }
@@ -1954,7 +1955,7 @@ EIGEN_ALWAYS_INLINE void gebp_unpacked_micro_panel(GEBPTraits& traits, const Sca
     alignas(ResPacketLocal) ResPacketLocal R[3];
     EIGEN_GEBP_UNROLL_ACCUMULATORS
     for (int p = 0; p < MrPackets; ++p) {
-      R[p] = overwrite ? pset1<ResPacketLocal>(Scalar(0)) : ploadu<ResPacketLocal>(r + row[p]);
+      R[p] = overwrite ? pzero(alphav) : ploadu<ResPacketLocal>(r + row[p]);
       traits.acc(C[p * NrCols + j], alphav, R[p]);
     }
     EIGEN_GEBP_UNROLL_ACCUMULATORS
@@ -2324,9 +2325,8 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
             using SAccPacketHalf = std::conditional_t<SwappedTraits::LhsProgress >= 8,
                                                       typename unpacket_traits<SAccPacket>::half, SAccPacket>;
 
-            SResPacketHalf R =
-                overwrite ? pset1<SResPacketHalf>(ResScalar(0)) : res.template gatherPacket<SResPacketHalf>(i, j2);
             SResPacketHalf alphav = pset1<SResPacketHalf>(alpha);
+            SResPacketHalf R = overwrite ? pzero(alphav) : res.template gatherPacket<SResPacketHalf>(i, j2);
 
             if (depth - endk > 0) {
               // We have to handle the last row of the rhs which corresponds to a half-packet
@@ -2349,8 +2349,8 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
             last_row_process_16_packets<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, ConjugateRhs> p;
             p(res, straits, blA, blB, depth, endk, i, j2, alpha, C0, overwrite);
           } else {
-            SResPacket R = overwrite ? pset1<SResPacket>(ResScalar(0)) : res.template gatherPacket<SResPacket>(i, j2);
             SResPacket alphav = pset1<SResPacket>(alpha);
+            SResPacket R = overwrite ? pzero(alphav) : res.template gatherPacket<SResPacket>(i, j2);
             straits.acc(C0, alphav, R);
             res.scatterPacket(i, j2, R);
           }

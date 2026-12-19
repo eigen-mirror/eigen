@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include <benchmark/benchmark.h>
+#include <complex>
 #include <Eigen/Core>
 
 using namespace Eigen;
@@ -115,4 +116,10 @@ BENCHMARK(BM_RankUpdate<float>)
 BENCHMARK(BM_RankUpdate<double>)
     ->Args({2, 2})->Args({4, 4})->Args({8, 8})->Args({12, 12})->Args({16, 16})->Args({24, 24})
     ->Name("RankUpdate_Small_double");
+BENCHMARK(BM_RankUpdate<std::complex<float>>)
+    ->Args({2, 2})->Args({4, 4})->Args({8, 8})->Args({12, 12})->Args({16, 16})->Args({24, 24})
+    ->Name("RankUpdate_Small_cfloat");
+BENCHMARK(BM_RankUpdate<std::complex<double>>)
+    ->Args({2, 2})->Args({4, 4})->Args({8, 8})->Args({12, 12})->Args({16, 16})->Args({24, 24})
+    ->Name("RankUpdate_Small_cdouble");
 // clang-format on

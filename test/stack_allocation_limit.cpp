@@ -49,6 +49,26 @@ void check_triangular_product_scratch() {
   c.noalias() += a.template triangularView<Lower>() * b;
   c.noalias() += b * a.template triangularView<Upper>();
   c.template triangularView<Lower>() += a * a.adjoint();
+  // The same sums through general products of plain matrices, which use none of the panel buffers.
+  const Mat a_lower = a.template triangularView<Lower>();
+  const Mat a_upper = a.template triangularView<Upper>();
+  const Mat a_adjoint_product = a * a.adjoint();
+  Mat c_reference = a_lower * b + b * a_upper;
+  c_reference.template triangularView<Lower>() += a_adjoint_product;
+  VERIFY_IS_APPROX(c, c_reference);
+  // A rank update of order 100 spans several diagonal blocks of the kernel, so one call reuses its buffer.
+  Mat u = Mat::Random(100, 8);
+  const Mat u_adjoint_product = u * u.adjoint();
+  Mat s_lower = Mat::Random(100, 100);
+  Mat s_upper = s_lower;
+  Mat s_lower_reference = s_lower;
+  Mat s_upper_reference = s_upper;
+  s_lower_reference.template triangularView<Lower>() += Scalar(2) * u_adjoint_product;
+  s_upper_reference.template triangularView<Upper>() += Scalar(2) * u_adjoint_product;
+  s_lower.template selfadjointView<Lower>().rankUpdate(u, Scalar(2));
+  s_upper.template selfadjointView<Upper>().rankUpdate(u, Scalar(2));
+  VERIFY_IS_APPROX(s_lower, s_lower_reference);
+  VERIFY_IS_APPROX(s_upper, s_upper_reference);
   // Use a non-multiple-of-PacketSize RHS column count to also exercise TriangularSolverMatrix::solve_padded.
   Mat rhs = Mat::Random(16, 3);
   a.diagonal().array() += Scalar(4);
