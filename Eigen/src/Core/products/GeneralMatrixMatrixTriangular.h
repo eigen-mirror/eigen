@@ -93,8 +93,8 @@ struct general_matrix_matrix_triangular_product<Index, LhsScalar, LhsStorageOrde
       mc = (UnsignedIndex(mc) / Traits::nr) * Traits::nr;
     }
 
-    std::size_t sizeA = kc * mc;
-    std::size_t sizeB = kc * size;
+    std::size_t sizeA = static_cast<std::size_t>(kc) * static_cast<std::size_t>(mc);
+    std::size_t sizeB = static_cast<std::size_t>(kc) * static_cast<std::size_t>(size);
 
     gemm_packing_space<LhsScalar, RhsScalar> packing(sizeA, sizeB, blocking.blockA(), blocking.blockB());
     ei_declare_aligned_stack_constructed_variable(LhsScalar, blockA, sizeA, packing.blockA());

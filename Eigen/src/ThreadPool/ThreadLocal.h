@@ -105,11 +105,11 @@ class ThreadLocal {
       : initialize_(std::move(initialize)),
         release_(std::move(release)),
         capacity_(capacity),
-        data_(capacity_),
-        ptr_(capacity_),
+        data_(static_cast<std::size_t>(capacity_)),
+        ptr_(static_cast<std::size_t>(capacity_)),
         filled_records_(0) {
     eigen_assert(capacity_ >= 0);
-    data_.resize(capacity_);
+    data_.resize(static_cast<std::size_t>(capacity_));
     for (int i = 0; i < capacity_; ++i) {
       ptr_.emplace_back(nullptr);
     }
@@ -120,7 +120,7 @@ class ThreadLocal {
     if (capacity_ == 0) return InsertOrSpill(this_thread, 0);
 
     std::size_t h = std::hash<std::thread::id>()(this_thread);
-    const int start_idx = h % capacity_;
+    const std::size_t start_idx = h % ptr_.size();
 
     // NOTE: From the definition of `std::this_thread::get_id()` it is
     // guaranteed that we never can have concurrent insertions with the same key
@@ -130,12 +130,12 @@ class ThreadLocal {
     // simplify our lock-free insert-only hash map.
 
     // Check if we already have an element for `this_thread`.
-    int idx = start_idx;
+    std::size_t idx = start_idx;
     while (ThreadIdAndValue* record = ptr_[idx].load()) {
       if (record->thread_id == this_thread) return record->value;
 
       idx += 1;
-      if (idx >= capacity_) idx -= capacity_;
+      if (idx == ptr_.size()) idx = 0;
       if (idx == start_idx) break;
     }
 
@@ -188,7 +188,7 @@ class ThreadLocal {
     T value;
   };
 
-  EIGEN_DONT_INLINE T& InsertOrSpill(std::thread::id this_thread, int idx) {
+  EIGEN_DONT_INLINE T& InsertOrSpill(std::thread::id this_thread, std::size_t idx) {
     // If we are here, it means that `capacity_ == 0`, we found an insertion
     // point in lookup table at `idx`, or we did a full traversal and table is
     // full.
@@ -198,21 +198,19 @@ class ThreadLocal {
     // thread added an element while we were traversing lookup table, so we
     // fallback on mutex below.
     if (filled_records_.load() < capacity_) {
-      int insertion_index = filled_records_.fetch_add(1, std::memory_order_relaxed);
+      const int insertion_index = filled_records_.fetch_add(1, std::memory_order_relaxed);
       if (insertion_index < capacity_) {
         // At this point it's guaranteed that we can access to
         // data_[insertion_index] without a data race.
-        data_[insertion_index].thread_id = this_thread;
-        initialize_(data_[insertion_index].value);
-
-        // That's the pointer we'll put into the lookup table.
-        ThreadIdAndValue* inserted = &data_[insertion_index];
+        ThreadIdAndValue* inserted = &data_[static_cast<std::size_t>(insertion_index)];
+        inserted->thread_id = this_thread;
+        initialize_(inserted->value);
 
         // Now we have to find an insertion point into the lookup table. We
         // start from the `idx` that was identified as an insertion point above,
         // it's guaranteed that we will have an empty record somewhere in a
         // lookup table (because we created a record in the `data_`).
-        const int insertion_idx = idx;
+        const std::size_t insertion_idx = idx;
         ThreadIdAndValue* empty;
 
         do {
@@ -220,7 +218,7 @@ class ThreadLocal {
           idx = insertion_idx;
           while (ptr_[idx].load() != nullptr) {
             idx += 1;
-            if (idx >= capacity_) idx -= capacity_;
+            if (idx == ptr_.size()) idx = 0;
             // If we did a full loop, it means that we don't have any free
             // entries in the lookup table, and this means that something is
             // terribly wrong.

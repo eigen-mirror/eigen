@@ -454,7 +454,7 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
       Index totalReserveSize = 0;
       for (Index j = 0; j < m_outerSize; ++j) {
         // Negative: passed as such, or an unsigned size beyond the range of Index.
-        Index reserveSize = internal::sparse_reserve_size(reserveSizes[j]);
+        Index reserveSize = internal::sparse_reserve_size(reserveSizes[internal::index_position(reserveSizes, j)]);
         if (reserveSize < 0 || reserveSize > maxReserveSize - totalReserveSize) internal::throw_std_bad_alloc();
         totalReserveSize += reserveSize;
       }
@@ -474,7 +474,7 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
       Index count = 0;
       for (Index j = 0; j < m_outerSize; ++j) {
         newOuterIndex[j] = internal::convert_index<StorageIndex>(count);
-        Index reserveSize = internal::sparse_reserve_size(reserveSizes[j]);
+        Index reserveSize = internal::sparse_reserve_size(reserveSizes[internal::index_position(reserveSizes, j)]);
         count += reserveSize + internal::convert_index<Index>(m_outerIndex[j + 1] - m_outerIndex[j]);
       }
 
@@ -498,12 +498,14 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
       }
       if (m_outerSize > 0)
         m_outerIndex[m_outerSize] = m_outerIndex[m_outerSize - 1] + m_innerNonZeros[m_outerSize - 1] +
-                                    internal::convert_index<StorageIndex>(reserveSizes[m_outerSize - 1]);
+                                    internal::convert_index<StorageIndex>(
+                                        reserveSizes[internal::index_position(reserveSizes, m_outerSize - 1)]);
 
       m_data.resize(internal::convert_index<Index>(m_outerIndex[m_outerSize]));
     } else {
       // A size beyond the range of Index throws here, before anything is allocated.
-      for (Index j = 0; j < m_outerSize; ++j) internal::sparse_reserve_size(reserveSizes[j]);
+      for (Index j = 0; j < m_outerSize; ++j)
+        internal::sparse_reserve_size(reserveSizes[internal::index_position(reserveSizes, j)]);
       StorageIndex* newOuterIndex = internal::conditional_aligned_new_auto<StorageIndex, true>(m_outerSize + 1);
 
       Index count = 0;
@@ -511,7 +513,7 @@ class SparseMatrix : public SparseCompressedBase<SparseMatrix<Scalar_, Options_,
         newOuterIndex[j] = internal::convert_index<StorageIndex>(count);
         Index alreadyReserved =
             internal::convert_index<Index>(m_outerIndex[j + 1] - m_outerIndex[j] - m_innerNonZeros[j]);
-        Index reserveSize = internal::sparse_reserve_size(reserveSizes[j]);
+        Index reserveSize = internal::sparse_reserve_size(reserveSizes[internal::index_position(reserveSizes, j)]);
         Index toReserve = numext::maxi(reserveSize, alreadyReserved);
         Index innerNNZ = internal::convert_index<Index>(m_innerNonZeros[j]);
         if (toReserve > maxSize - count - innerNNZ) {

@@ -170,7 +170,7 @@ const int TestQueue::kQueueSize;
 // fake queues. Ensure that it does not crash, consumers don't deadlock and
 // number of blocked and unblocked threads match.
 static void test_stress_eventcount() {
-  const int kThreads = (std::min)(static_cast<int>(std::thread::hardware_concurrency()), 16);
+  const std::size_t kThreads = (std::min)(std::thread::hardware_concurrency(), 16u);
   static const int kEvents = 1 << 16;
   static const int kQueues = 10;
 
@@ -180,11 +180,11 @@ static void test_stress_eventcount() {
   TestQueue queues[kQueues];
 
   std::vector<std::unique_ptr<std::thread>> producers;
-  for (int i = 0; i < kThreads; i++) {
+  for (std::size_t i = 0; i < kThreads; i++) {
     producers.emplace_back(new std::thread([&ec, &queues]() {
       unsigned int rnd = static_cast<unsigned int>(std::hash<std::thread::id>()(std::this_thread::get_id()));
       for (int j = 0; j < kEvents; j++) {
-        unsigned idx = rand_reentrant(&rnd) % kQueues;
+        const int idx = rand_reentrant(&rnd) % kQueues;
         if (queues[idx].Push()) {
           ec.Notify(false);
           continue;
@@ -196,12 +196,12 @@ static void test_stress_eventcount() {
   }
 
   std::vector<std::unique_ptr<std::thread>> consumers;
-  for (int i = 0; i < kThreads; i++) {
+  for (std::size_t i = 0; i < kThreads; i++) {
     consumers.emplace_back(new std::thread([&ec, &queues, &waiters, i]() {
       EventCount::Waiter& w = waiters[i];
       unsigned int rnd = static_cast<unsigned int>(std::hash<std::thread::id>()(std::this_thread::get_id()));
       for (int j = 0; j < kEvents; j++) {
-        unsigned idx = rand_reentrant(&rnd) % kQueues;
+        const int idx = rand_reentrant(&rnd) % kQueues;
         if (queues[idx].Pop()) continue;
         j--;
         ec.Prewait();
@@ -221,7 +221,7 @@ static void test_stress_eventcount() {
     }));
   }
 
-  for (int i = 0; i < kThreads; i++) {
+  for (std::size_t i = 0; i < kThreads; i++) {
     producers[i]->join();
     consumers[i]->join();
   }

@@ -47,16 +47,16 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
             // we assume that new work is scheduled at a constant rate, so we divide `kSpinCount` by number of
             // threads and number of spinning threads. The constant was picked based on a fair dice roll, tune it.
             allow_spinning && num_threads_ > 0 ? kSpinCount / kMaxSpinningThreads / num_threads_ : 0),
-        thread_data_(num_threads_),
-        all_coprimes_(num_threads_),
-        waiters_(num_threads_),
-        global_steal_partition_(EncodePartition(0, num_threads_)),
+        thread_data_(static_cast<std::size_t>(num_threads_)),
+        all_coprimes_(static_cast<std::size_t>(num_threads_)),
+        waiters_(static_cast<std::size_t>(num_threads_)),
+        global_steal_partition_(EncodePartition(0, static_cast<unsigned>(num_threads_))),
         spinning_state_(0),
         blocked_(0),
         done_(false),
         cancelled_(false),
         ec_(waiters_) {
-    waiters_.resize(num_threads_);
+    waiters_.resize(static_cast<std::size_t>(num_threads_));
     // Calculate coprimes of all numbers [1, num_threads].
     // Coprimes are used for random walks over all threads in Steal
     // and NonEmptyQueueIndex. Iteration is based on the fact that if we take
@@ -65,17 +65,17 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
     // repetitions (effectively getting a pseudo-random permutation of thread
     // indices).
     eigen_plain_assert(num_threads_ < kMaxThreads);
-    for (int i = 1; i <= num_threads_; ++i) {
+    for (unsigned i = 1; i <= static_cast<unsigned>(num_threads_); ++i) {
       all_coprimes_.emplace_back(i);
       ComputeCoprimes(i, &all_coprimes_.back());
     }
 #ifndef EIGEN_THREAD_LOCAL
-    init_barrier_ = std::make_unique<Barrier>(num_threads_);
+    init_barrier_ = std::make_unique<Barrier>(static_cast<unsigned>(num_threads_));
 #endif
-    thread_data_.resize(num_threads_);
+    thread_data_.resize(static_cast<std::size_t>(num_threads_));
     for (int i = 0; i < num_threads_; i++) {
-      SetStealPartition(i, EncodePartition(0, num_threads_));
-      thread_data_[i].thread.reset(env_.CreateThread([this, i]() { WorkerLoop(i); }));
+      SetStealPartition(static_cast<std::size_t>(i), global_steal_partition_);
+      thread_data_[static_cast<std::size_t>(i)].thread.reset(env_.CreateThread([this, i]() { WorkerLoop(i); }));
     }
 #ifndef EIGEN_THREAD_LOCAL
     // Wait for workers to initialize per_thread_map_. Otherwise we might race
@@ -114,10 +114,10 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
   }
 
   void SetStealPartitions(const std::vector<std::pair<unsigned, unsigned>>& partitions) {
-    eigen_plain_assert(partitions.size() == static_cast<std::size_t>(num_threads_));
+    eigen_plain_assert(partitions.size() == thread_data_.size());
 
     // Pass this information to each thread queue.
-    for (int i = 0; i < num_threads_; i++) {
+    for (std::size_t i = 0; i < thread_data_.size(); ++i) {
       const auto& pair = partitions[i];
       unsigned start = pair.first, end = pair.second;
       AssertBounds(start, end);
@@ -133,22 +133,23 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
     PerThread* pt = GetPerThread();
     if (pt->pool == this) {
       // Worker thread of this pool, push onto the thread's queue.
-      Queue& q = thread_data_[pt->thread_id].queue;
+      Queue& q = thread_data_[static_cast<std::size_t>(pt->thread_id)].queue;
       t = q.PushFront(std::move(t));
     } else {
       // A free-standing thread (or worker of another pool), push onto a random
       // queue.
       eigen_plain_assert(start < limit);
       eigen_plain_assert(limit <= num_threads_);
-      int num_queues = limit - start;
+      const unsigned num_queues = static_cast<unsigned>(limit - start);
 #ifdef EIGEN_THREAD_LOCAL
-      int rnd = Rand(&pt->rand) % num_queues;
+      const unsigned rnd = Rand(&pt->rand) % num_queues;
 #else
       // Without thread-local storage all non-workers share one PerThread, so draw from a shared atomic state.
-      int rnd = SharedRand() % num_queues;
+      const unsigned rnd = SharedRand() % num_queues;
 #endif
-      eigen_plain_assert(start + rnd < limit);
-      Queue& q = thread_data_[start + rnd].queue;
+      const unsigned queue = static_cast<unsigned>(start) + rnd;
+      eigen_plain_assert(queue < static_cast<unsigned>(limit));
+      Queue& q = thread_data_[queue].queue;
       t = q.PushBack(std::move(t));
     }
     // Note: below we touch this after making t available to worker threads.
@@ -173,7 +174,7 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
     const int thread_id = pt->thread_id;
     // If we are not a worker thread of this pool, we can't get any work.
     if (pt->pool != this) return;
-    Queue& q = thread_data_[thread_id].queue;
+    Queue& q = thread_data_[static_cast<std::size_t>(thread_id)].queue;
     *t = q.PopFront();
     if (t->f) return;
     if (num_threads_ == 1) {
@@ -196,7 +197,7 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
           // one we just stole. Pass it on before executing a potentially blocking task.
           if (has_no_notify_task) {
             if (t->f) {
-              if (NonEmptyQueueIndex() != -1) ec_.Notify(false);
+              if (NonEmptyQueueIndex() != thread_data_.size()) ec_.Notify(false);
             } else {
               *t = GlobalSteal();
             }
@@ -251,10 +252,9 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
     *start = val;
   }
 
-  void AssertBounds(int start, int end) {
-    eigen_plain_assert(start >= 0);
+  void AssertBounds(unsigned start, unsigned end) {
     eigen_plain_assert(start < end);  // non-zero sized partition
-    eigen_plain_assert(end <= num_threads_);
+    eigen_plain_assert(end <= static_cast<unsigned>(num_threads_));
     (void)start;
     (void)end;
   }
@@ -263,10 +263,12 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
     thread_data_[i].steal_partition.store(val, std::memory_order_relaxed);
   }
 
-  inline unsigned GetStealPartition(int i) { return thread_data_[i].steal_partition.load(std::memory_order_relaxed); }
+  inline unsigned GetStealPartition(int i) {
+    return thread_data_[static_cast<std::size_t>(i)].steal_partition.load(std::memory_order_relaxed);
+  }
 
-  void ComputeCoprimes(int N, MaxSizeVector<unsigned>* coprimes) {
-    for (int i = 1; i <= N; i++) {
+  void ComputeCoprimes(unsigned N, MaxSizeVector<unsigned>* coprimes) {
+    for (unsigned i = 1; i <= N; i++) {
       unsigned a = i;
       unsigned b = N;
       // If GCD(a, b) == 1, then a and b are coprimes.
@@ -360,7 +362,7 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
   std::unordered_map<uint64_t, std::unique_ptr<PerThread>> per_thread_map_;
 #endif
 
-  unsigned NumActiveThreads() const { return num_threads_ - blocked_.load(); }
+  unsigned NumActiveThreads() const { return static_cast<unsigned>(num_threads_) - blocked_.load(); }
 
   // Main worker thread loop.
   void WorkerLoop(int thread_id) {
@@ -384,7 +386,7 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
       // If we still don't have a task, wait for one. Return if thread pool is
       // in cancelled state.
       if (EIGEN_PREDICT_FALSE(!t.f)) {
-        EventCount::Waiter* waiter = &waiters_[pt->thread_id];
+        EventCount::Waiter* waiter = &waiters_[static_cast<std::size_t>(pt->thread_id)];
         if (!WaitForWork(waiter, &t)) return;
       }
       if (EIGEN_PREDICT_TRUE(t.f)) env_.ExecuteTask(t);
@@ -395,7 +397,7 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
   // limit) in best-effort manner.
   Task Steal(unsigned start, unsigned limit) {
     PerThread* pt = GetPerThread();
-    const size_t size = limit - start;
+    const unsigned size = limit - start;
     unsigned r = Rand(&pt->rand);
     // Reduce r into [0, size) range, this utilizes trick from
     // https://lemire.me/blog/2016/06/27/a-fast-alternative-to-the-modulo-reduction/
@@ -412,7 +414,7 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
       }
       victim += inc;
       if (victim >= size) {
-        victim -= static_cast<unsigned int>(size);
+        victim -= size;
       }
     }
     return Task();
@@ -433,7 +435,7 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
   }
 
   // Steals work from any other thread in the pool.
-  Task GlobalSteal() { return Steal(0, num_threads_); }
+  Task GlobalSteal() { return Steal(0, static_cast<unsigned>(num_threads_)); }
 
   // WaitForWork blocks until new work is available (returns true), or if it is
   // time to exit (returns false). Can optionally return a task to execute in t
@@ -452,8 +454,8 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
       return false;
     }
     // Now do a reliable emptiness check.
-    int victim = NonEmptyQueueIndex();
-    if (victim != -1) {
+    const std::size_t victim = NonEmptyQueueIndex();
+    if (victim != thread_data_.size()) {
       ec_.CancelWait();
       if (cancelled_) {
         return false;
@@ -474,7 +476,7 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
       // right after incrementing blocked_ above. Now a free-standing thread
       // submits work and calls destructor (which sets done_). If we don't
       // re-check queues, we will exit leaving the work unexecuted.
-      if (NonEmptyQueueIndex() != -1) {
+      if (NonEmptyQueueIndex() != thread_data_.size()) {
         // Note: we must not pop from queues before we decrement blocked_,
         // otherwise the following scenario is possible. Consider that instead
         // of checking for emptiness we popped the only element from queues.
@@ -500,12 +502,13 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
     return true;
   }
 
-  int NonEmptyQueueIndex() {
+  // Return thread_data_.size() if no queue has work.
+  std::size_t NonEmptyQueueIndex() {
     PerThread* pt = GetPerThread();
     // We intentionally design NonEmptyQueueIndex to steal work from
     // anywhere in the queue so threads don't block in WaitForWork() forever
     // when all threads in their partition go to sleep. Steal is still local.
-    const size_t size = thread_data_.size();
+    const unsigned size = static_cast<unsigned>(num_threads_);
     unsigned r = Rand(&pt->rand);
     unsigned inc = all_coprimes_[size - 1][r % all_coprimes_[size - 1].size()];
     unsigned victim = r % size;
@@ -515,10 +518,10 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
       }
       victim += inc;
       if (victim >= size) {
-        victim -= static_cast<unsigned int>(size);
+        victim -= size;
       }
     }
-    return -1;
+    return thread_data_.size();
   }
 
   // StartSpinning() checks if the number of threads in the spin loop is less

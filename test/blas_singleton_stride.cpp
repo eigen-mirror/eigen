@@ -50,7 +50,7 @@ void blas_singleton_stride() {
   const Index rows = Order == ColMajor ? count : 1;
   const Index cols = Order == ColMajor ? 1 : count;
   Scalar storage[count];
-  for (Index i = 0; i < count; ++i) storage[i] = Scalar(i + 1);
+  for (Index i = 0; i < count; ++i) storage[i] = Scalar(RealScalar(i + 1));
 
   for (Index stride : blas_singleton_strides(count)) {
     // With one outer vector, even a zero or negative outer stride is unused.
@@ -96,8 +96,8 @@ void blas_singleton_outer_product() {
   constexpr Index count = 24;
   Scalar lhs_storage[count], rhs_storage[count];
   for (Index i = 0; i < count; ++i) {
-    lhs_storage[i] = Scalar(i + 1);
-    rhs_storage[i] = Scalar(2 * i + 1);
+    lhs_storage[i] = Scalar(typename NumTraits<Scalar>::Real(i + 1));
+    rhs_storage[i] = Scalar(typename NumTraits<Scalar>::Real(2 * i + 1));
   }
   DstMatrix expected(count, count), result(count, count);
   for (Index j = 0; j < count; ++j)

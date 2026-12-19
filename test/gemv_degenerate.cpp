@@ -94,8 +94,8 @@ void degenerate_gemv_array_destinations() {
   MatrixType lhs(size, 1);
   ArrayVector expected(size);
   for (Index i = 0; i < size; ++i) {
-    lhs(i, 0) = Scalar(2 * (i + 1));
-    expected[i] = Scalar(3 * (i + 1));
+    lhs(i, 0) = Scalar(typename NumTraits<Scalar>::Real(2 * (i + 1)));
+    expected[i] = Scalar(typename NumTraits<Scalar>::Real(3 * (i + 1)));
   }
   const Vector rhs = Vector::Constant(1, Scalar(3));
   const Scalar alpha(0.5);

@@ -258,8 +258,8 @@ product_selfadjoint_matrix<Scalar, Index, LhsStorageOrder, true, ConjugateLhs, R
   Index mc = (std::min)(rows, blocking.mc());  // cache block size along the M direction
   // kc must be smaller than mc
   kc = (std::min)(kc, mc);
-  std::size_t sizeA = kc * mc;
-  std::size_t sizeB = kc * cols;
+  std::size_t sizeA = static_cast<std::size_t>(kc) * static_cast<std::size_t>(mc);
+  std::size_t sizeB = static_cast<std::size_t>(kc) * static_cast<std::size_t>(cols);
   ei_declare_aligned_stack_constructed_variable(Scalar, blockA, sizeA, blocking.blockA());
   ei_declare_aligned_stack_constructed_variable(Scalar, blockB, sizeB, blocking.blockB());
 
@@ -343,8 +343,8 @@ product_selfadjoint_matrix<Scalar, Index, LhsStorageOrder, false, ConjugateLhs, 
   // Preallocated blocks (fixed-size products) have kc >= size and are never rounded.
   if (kc < size && kc % Traits::nr != 0) kc = (std::min)(kc + Traits::nr - kc % Traits::nr, size);
   eigen_internal_assert(kc == blocking.kc() || (blocking.blockA() == 0 && blocking.blockB() == 0));
-  std::size_t sizeA = kc * mc;
-  std::size_t sizeB = kc * cols;
+  std::size_t sizeA = static_cast<std::size_t>(kc) * static_cast<std::size_t>(mc);
+  std::size_t sizeB = static_cast<std::size_t>(kc) * static_cast<std::size_t>(cols);
   ei_declare_aligned_stack_constructed_variable(Scalar, blockA, sizeA, blocking.blockA());
   ei_declare_aligned_stack_constructed_variable(Scalar, blockB, sizeB, blocking.blockB());
 

@@ -584,8 +584,9 @@ EIGEN_DEVICE_FUNC inline T* conditional_aligned_realloc_new(T* pts, std::size_t 
   return result;
 }
 
-template <typename T, bool Align>
-EIGEN_DEVICE_FUNC inline T* conditional_aligned_new_auto(std::size_t size) {
+template <typename T, bool Align, typename Size>
+EIGEN_DEVICE_FUNC inline T* conditional_aligned_new_auto(Size count) {
+  const std::size_t size = allocation_count(count);
   if (size == 0) return nullptr;  // short-cut. Also fixes Bug 884
   check_size_for_overflow<T>(size);
   T* result = static_cast<T*>(typed_allocator<T, Align>::allocate(sizeof(T) * size));
@@ -599,8 +600,10 @@ EIGEN_DEVICE_FUNC inline T* conditional_aligned_new_auto(std::size_t size) {
   return result;
 }
 
-template <typename T, bool Align>
-EIGEN_DEVICE_FUNC inline T* conditional_aligned_realloc_new_auto(T* pts, std::size_t new_size, std::size_t old_size) {
+template <typename T, bool Align, typename NewSize, typename OldSize>
+EIGEN_DEVICE_FUNC inline T* conditional_aligned_realloc_new_auto(T* pts, NewSize new_count, OldSize old_count) {
+  const std::size_t new_size = allocation_count(new_count);
+  const std::size_t old_size = allocation_count(old_count);
   EIGEN_IF_CONSTEXPR (NumTraits<T>::RequireInitialization) {
     return conditional_aligned_realloc_new<T, Align>(pts, new_size, old_size);
   } else {
@@ -627,9 +630,10 @@ EIGEN_DEVICE_FUNC inline T* conditional_aligned_realloc_new_auto(T* pts, std::si
   }
 }
 
-template <typename T, bool Align>
-EIGEN_DEVICE_FUNC inline void conditional_aligned_delete_auto(T* ptr, std::size_t size) {
-  EIGEN_IF_CONSTEXPR (NumTraits<T>::RequireInitialization) destruct_elements_of_array<T>(ptr, size);
+template <typename T, bool Align, typename Size>
+EIGEN_DEVICE_FUNC inline void conditional_aligned_delete_auto(T* ptr, Size count) {
+  EIGEN_IF_CONSTEXPR (NumTraits<T>::RequireInitialization)
+    destruct_elements_of_array<T>(ptr, static_cast<std::size_t>(count));
   typed_allocator<T, Align>::deallocate(ptr);
 }
 
@@ -924,18 +928,20 @@ struct local_nested_eval_wrapper<Xpr, NbEvaluations, true> {
   ObjectType object;
 
   EIGEN_DEVICE_FUNC local_nested_eval_wrapper(const Xpr& xpr, Scalar* ptr)
-      : object(ptr == 0 ? Eigen::internal::scratch_malloc<Scalar>(sizeof(Scalar) * xpr.size()) : ptr, xpr.rows(),
-               xpr.cols()),
+      : object(ptr == 0 ? Eigen::internal::scratch_malloc<Scalar>(allocation_bytes<Scalar>(xpr.size())) : ptr,
+               xpr.rows(), xpr.cols()),
         m_deallocate(ptr == 0) {
     EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::RequireInitialization) {
-      if (object.data()) Eigen::internal::default_construct_elements_of_array(object.data(), object.size());
+      if (object.data())
+        Eigen::internal::default_construct_elements_of_array(object.data(), static_cast<std::size_t>(object.size()));
     }
     object = xpr;
   }
 
   EIGEN_DEVICE_FUNC ~local_nested_eval_wrapper() {
     EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::RequireInitialization) {
-      if (object.data()) Eigen::internal::destruct_elements_of_array(object.data(), object.size());
+      if (object.data())
+        Eigen::internal::destruct_elements_of_array(object.data(), static_cast<std::size_t>(object.size()));
     }
     if (m_deallocate) Eigen::internal::scratch_free<Scalar>(object.data());
   }
@@ -1007,38 +1013,46 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void* eigen_aligned_alloca_helper(void* pt
 
 // TYPE and NAME form declarations, not expressions.
 // NOLINTBEGIN(bugprone-macro-parentheses)
-#define ei_declare_aligned_stack_constructed_variable_if(NEEDED, TYPE, NAME, SIZE, BUFFER)                        \
-  Eigen::internal::check_size_for_overflow<TYPE>(SIZE);                                                           \
-  TYPE* NAME = !(NEEDED) ? static_cast<TYPE*>(0)                                                                  \
-               : (BUFFER) != 0                                                                                    \
-                   ? (BUFFER)                                                                                     \
-                   : reinterpret_cast<TYPE*>((sizeof(TYPE) * (SIZE) <= EIGEN_STACK_ALLOCATION_LIMIT)              \
-                                                 ? EIGEN_TYPED_ALIGNED_ALLOCA(TYPE, sizeof(TYPE) * (SIZE))        \
-                                                 : Eigen::internal::scratch_malloc<TYPE>(sizeof(TYPE) * (SIZE))); \
-  Eigen::internal::aligned_stack_memory_handler<TYPE> EIGEN_CAT(NAME, _stack_memory_destructor)(                  \
-      (NEEDED) && (BUFFER) == 0 ? NAME : 0, SIZE, (NEEDED) && sizeof(TYPE) * (SIZE) > EIGEN_STACK_ALLOCATION_LIMIT)
+#define ei_declare_aligned_stack_constructed_variable_if(NEEDED, TYPE, NAME, SIZE, BUFFER)                     \
+  const std::size_t EIGEN_CAT(NAME, _count) = Eigen::internal::allocation_count(SIZE);                         \
+  Eigen::internal::check_size_for_overflow<TYPE>(EIGEN_CAT(NAME, _count));                                     \
+  TYPE* NAME = !(NEEDED) ? static_cast<TYPE*>(0)                                                               \
+               : (BUFFER) != 0                                                                                 \
+                   ? (BUFFER)                                                                                  \
+                   : reinterpret_cast<TYPE*>(                                                                  \
+                         (sizeof(TYPE) * EIGEN_CAT(NAME, _count) <= EIGEN_STACK_ALLOCATION_LIMIT)              \
+                             ? EIGEN_TYPED_ALIGNED_ALLOCA(TYPE, sizeof(TYPE) * EIGEN_CAT(NAME, _count))        \
+                             : Eigen::internal::scratch_malloc<TYPE>(sizeof(TYPE) * EIGEN_CAT(NAME, _count))); \
+  Eigen::internal::aligned_stack_memory_handler<TYPE> EIGEN_CAT(NAME, _stack_memory_destructor)(               \
+      (NEEDED) && (BUFFER) == 0 ? NAME : 0, EIGEN_CAT(NAME, _count),                                           \
+      (NEEDED) && sizeof(TYPE) * EIGEN_CAT(NAME, _count) > EIGEN_STACK_ALLOCATION_LIMIT)
 // NOLINTEND(bugprone-macro-parentheses)
 
-#define ei_declare_local_nested_eval(XPR_T, XPR, N, NAME)                                                              \
-  Eigen::internal::local_nested_eval_wrapper<XPR_T, N> EIGEN_CAT(NAME, _wrapper)(                                      \
-      XPR, reinterpret_cast<typename XPR_T::Scalar*>(                                                                  \
-               ((Eigen::internal::local_nested_eval_wrapper<XPR_T, N>::NeedExternalBuffer) &&                          \
-                ((sizeof(typename XPR_T::Scalar) * (XPR).size()) <= EIGEN_STACK_ALLOCATION_LIMIT))                     \
-                   ? EIGEN_TYPED_ALIGNED_ALLOCA(typename XPR_T::Scalar, sizeof(typename XPR_T::Scalar) * (XPR).size()) \
-                   : 0));                                                                                              \
+#define ei_declare_local_nested_eval(XPR_T, XPR, N, NAME)                                        \
+  const std::size_t EIGEN_CAT(NAME, _bytes) =                                                    \
+      Eigen::internal::local_nested_eval_wrapper<XPR_T, N>::NeedExternalBuffer                   \
+          ? Eigen::internal::allocation_bytes<typename XPR_T::Scalar>((XPR).size())              \
+          : 0;                                                                                   \
+  Eigen::internal::local_nested_eval_wrapper<XPR_T, N> EIGEN_CAT(NAME, _wrapper)(                \
+      XPR, reinterpret_cast<typename XPR_T::Scalar*>(                                            \
+               (Eigen::internal::local_nested_eval_wrapper<XPR_T, N>::NeedExternalBuffer &&      \
+                EIGEN_CAT(NAME, _bytes) <= EIGEN_STACK_ALLOCATION_LIMIT)                         \
+                   ? EIGEN_TYPED_ALIGNED_ALLOCA(typename XPR_T::Scalar, EIGEN_CAT(NAME, _bytes)) \
+                   : 0));                                                                        \
   typename Eigen::internal::local_nested_eval_wrapper<XPR_T, N>::ObjectType NAME(EIGEN_CAT(NAME, _wrapper).object)
 
 #else
 
 // TYPE and NAME form declarations, not expressions.
 // NOLINTBEGIN(bugprone-macro-parentheses)
-#define ei_declare_aligned_stack_constructed_variable_if(NEEDED, TYPE, NAME, SIZE, BUFFER)       \
-  Eigen::internal::check_size_for_overflow<TYPE>(SIZE);                                          \
-  TYPE* NAME = !(NEEDED)       ? static_cast<TYPE*>(0)                                           \
-               : (BUFFER) != 0 ? (BUFFER)                                                        \
-                               : Eigen::internal::scratch_malloc<TYPE>(sizeof(TYPE) * (SIZE));   \
-  Eigen::internal::aligned_stack_memory_handler<TYPE> EIGEN_CAT(NAME, _stack_memory_destructor)( \
-      (NEEDED) && (BUFFER) == 0 ? NAME : 0, SIZE, (NEEDED))
+#define ei_declare_aligned_stack_constructed_variable_if(NEEDED, TYPE, NAME, SIZE, BUFFER)                      \
+  const std::size_t EIGEN_CAT(NAME, _count) = Eigen::internal::allocation_count(SIZE);                          \
+  Eigen::internal::check_size_for_overflow<TYPE>(EIGEN_CAT(NAME, _count));                                      \
+  TYPE* NAME = !(NEEDED)       ? static_cast<TYPE*>(0)                                                          \
+               : (BUFFER) != 0 ? (BUFFER)                                                                       \
+                               : Eigen::internal::scratch_malloc<TYPE>(sizeof(TYPE) * EIGEN_CAT(NAME, _count)); \
+  Eigen::internal::aligned_stack_memory_handler<TYPE> EIGEN_CAT(NAME, _stack_memory_destructor)(                \
+      (NEEDED) && (BUFFER) == 0 ? NAME : 0, EIGEN_CAT(NAME, _count), (NEEDED))
 // NOLINTEND(bugprone-macro-parentheses)
 
 #define ei_declare_local_nested_eval(XPR_T, XPR, N, NAME) \

@@ -381,16 +381,18 @@ void test_parallelize_gemm_concurrent_callers() {
 
   std::vector<int> wrong(callers, 0);
   std::vector<std::thread> threads;
-  for (int c = 0; c < callers; ++c)
+  for (std::size_t c = 0; c < callers; ++c)
     threads.emplace_back([&wrong, &products, c, n] {
       // Declared in the lambda: MSVC rejects the use of an uncaptured constexpr local of the enclosing function
       // template, and clang warns when it is captured.
       constexpr int iterations = 300;
-      const MatrixXf a = MatrixXf::Constant(n, n, 1.f + c), b = MatrixXf::Constant(n, n, 1.f);
+      const MatrixXf a = MatrixXf::Constant(n, n, 1.f + static_cast<float>(c)), b = MatrixXf::Constant(n, n, 1.f);
       MatrixXf r(n, n);
       for (int i = 0; i < iterations; ++i) {
         r.noalias() = a * b;
-        if (r(5, 7) != float(n) * (1.f + c) || r(n - 1, n - 1) != float(n) * (1.f + c)) ++wrong[c];
+        if (r(5, 7) != float(n) * (1.f + static_cast<float>(c)) ||
+            r(n - 1, n - 1) != float(n) * (1.f + static_cast<float>(c)))
+          ++wrong[c];
         ++products;
       }
     });
@@ -401,7 +403,7 @@ void test_parallelize_gemm_concurrent_callers() {
   }
   cv.notify_one();
   watchdog.join();
-  for (int c = 0; c < callers; ++c) VERIFY_IS_EQUAL(wrong[c], 0);
+  for (std::size_t c = 0; c < callers; ++c) VERIFY_IS_EQUAL(wrong[c], 0);
 }
 
 // A product issued from a task on the pool runs on that worker, whether or not another caller's product holds the

@@ -293,7 +293,7 @@ static void test_pool_partitions() {
     // Assign each thread to its own partition, so that stealing other work only
     // occurs globally when a thread is idle.
     std::vector<std::pair<unsigned, unsigned>> steal_partitions(kThreads);
-    for (int i = 0; i < kThreads; ++i) {
+    for (unsigned i = 0; i < kThreads; ++i) {
       steal_partitions[i] = std::make_pair(i, i + 1);
     }
     tp.SetStealPartitions(steal_partitions);

@@ -102,6 +102,8 @@ static void BM_EigenGemmRowMajorRhs(benchmark::State& state) { eigen_gemm<ColMaj
     ->Args({768, 768, 768})->Args({1024, 1024, 1024})->Args({1536, 1536, 1536}) \
     ->Args({2048, 2048, 2048})->Args({4096, 4096, 4096}) \
     /* Non-square sizes */ \
+    /* Narrow products either side of a 128 KiB packed float lhs. */ \
+    ->Args({240, 8, 128})->Args({264, 8, 128}) \
     ->Args({64, 64, 1024})->Args({1024, 64, 64})->Args({64, 1024, 64}) \
     ->Args({256, 256, 1024})->Args({1024, 256, 256}) \
     /* Tall-skinny sizes that straddle the computeProductBlockingSizes cache */ \

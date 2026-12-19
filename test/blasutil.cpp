@@ -23,14 +23,14 @@
 
 template <typename Scalar, typename Packet>
 void compare(const Packet& a, const Packet& b) {
-  int pktsz = internal::packet_traits<Scalar>::size;
+  constexpr std::size_t pktsz = internal::packet_traits<Scalar>::size;
   Scalar* buffA = new Scalar[pktsz];
   Scalar* buffB = new Scalar[pktsz];
 
   internal::pstoreu<Scalar, Packet>(buffA, a);
   internal::pstoreu<Scalar, Packet>(buffB, b);
 
-  for (int i = 0; i < pktsz; i++) {
+  for (std::size_t i = 0; i < pktsz; i++) {
     VERIFY_IS_EQUAL(buffA[i], buffB[i]);
   }
 
@@ -59,13 +59,13 @@ struct PacketBlockSet {
 template <typename Scalar, int StorageOrder, int BlockSize>
 void run_bdmp_spec_1() {
   using BlasDataMapper = internal::blas_data_mapper<Scalar, int, StorageOrder>;
-  int packetSize = internal::packet_traits<Scalar>::size;
+  constexpr int packetSize = internal::packet_traits<Scalar>::size;
   int minSize = std::max<int>(packetSize, BlockSize);
   using Packet = typename internal::packet_traits<Scalar>::type;
 
   int szm = internal::random<int>(minSize, 500), szn = internal::random<int>(minSize, 500);
   int stride = StorageOrder == RowMajor ? szn : szm;
-  Scalar* d = new Scalar[szn * szm];
+  Scalar* d = new Scalar[static_cast<std::size_t>(szn * szm)];
 
   // Initializing with random entries
   for (int i = 0; i < szm * szn; i++) {

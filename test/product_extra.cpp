@@ -1430,10 +1430,10 @@ void fixed_gemm_workspace() {
 template <typename Scalar, int Order>
 void quaternion_transposed_product() {
   using MatrixType = Matrix<Scalar, Dynamic, Dynamic, Order>;
-  const MatrixType a =
-      MatrixType::NullaryExpr(3, 2, [](Index i, Index j) { return Scalar(i + 1, 2 * j - 1, i - j, 1); });
-  const MatrixType b =
-      MatrixType::NullaryExpr(2, 4, [](Index i, Index j) { return Scalar(3 - j, i + j, 1 - i, j * j); });
+  const MatrixType a = MatrixType::NullaryExpr(
+      3, 2, [](Index i, Index j) { return Scalar(double(i + 1), double(2 * j - 1), double(i - j), 1); });
+  const MatrixType b = MatrixType::NullaryExpr(
+      2, 4, [](Index i, Index j) { return Scalar(double(3 - j), double(i + j), double(1 - i), double(j * j)); });
   MatrixType expected(a.rows(), b.cols()), expectedT(b.cols(), a.rows()), expectedH(b.cols(), a.rows());
   for (Index i = 0; i < a.rows(); ++i) {
     for (Index j = 0; j < b.cols(); ++j) {

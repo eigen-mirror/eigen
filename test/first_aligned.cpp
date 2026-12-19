@@ -13,7 +13,8 @@
 template <typename Scalar>
 void test_first_aligned_helper(Scalar *array, int size) {
   const int packet_size = sizeof(Scalar) * internal::packet_traits<Scalar>::size;
-  VERIFY(((size_t(array) + sizeof(Scalar) * internal::first_default_aligned(array, size)) % packet_size) == 0);
+  VERIFY(((size_t(array) + sizeof(Scalar) * static_cast<std::size_t>(internal::first_default_aligned(array, size))) %
+          packet_size) == 0);
 }
 
 template <typename Scalar>

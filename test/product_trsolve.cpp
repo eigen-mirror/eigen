@@ -38,7 +38,7 @@ struct triangle_only_functor {
   Scalar operator()(Index i, Index j) const {
     const bool outside = ((Mode & Upper) ? i > j : i < j) || (i == j && (Mode & UnitDiag));
     if (outside) *touched = true;
-    return i == j ? Scalar(2) : Scalar(1) / Scalar(Index(2) + i + j);
+    return i == j ? Scalar(2) : Scalar(1) / Scalar(typename NumTraits<Scalar>::Real(Index(2) + i + j));
   }
 };
 
@@ -561,8 +561,9 @@ void trsolve_ignores_scratch_padding() {
       const MatrixX rhs = MatrixX::Random(rows, cols);
       MatrixX x = rhs;
       {
-        const Index psize = internal::packet_traits<Scalar>::size;
-        const Index size = ((numext::mini<Index>(15 * psize, cols) + psize - 1) / psize + 4) * psize * 64;
+        constexpr std::size_t psize = internal::packet_traits<Scalar>::size;
+        const std::size_t panel_cols = (std::min)(15 * psize, static_cast<std::size_t>(cols));
+        const std::size_t size = ((panel_cols + psize - 1) / psize + 4) * psize * 64;
         Scalar* block = static_cast<Scalar*>(internal::handmade_aligned_malloc(sizeof(Scalar) * size, 64));
         std::fill(block, block + size, NumTraits<Scalar>::highest());
         internal::handmade_aligned_free(block);

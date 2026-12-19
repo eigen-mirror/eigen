@@ -17,6 +17,22 @@
 namespace Eigen {
 
 namespace internal {
+
+template <typename Indices, typename Position>
+EIGEN_DEVICE_FUNC constexpr Position&& index_position(const Indices&, Position&& i) {
+  return std::forward<Position>(i);
+}
+
+template <typename T, typename Allocator, typename Position>
+EIGEN_DEVICE_FUNC constexpr std::size_t index_position(const std::vector<T, Allocator>&, Position i) {
+  return static_cast<std::size_t>(i);
+}
+
+template <typename T, std::size_t N, typename Position>
+EIGEN_DEVICE_FUNC constexpr std::size_t index_position(const std::array<T, N>&, Position i) {
+  return static_cast<std::size_t>(i);
+}
+
 struct symbolic_last_tag {};
 
 struct all_t {};
@@ -334,7 +350,7 @@ template <typename Indices, int SizeAtCompileTime>
 using IvcType = typename internal::IndexedViewHelperIndicesWrapper<Indices, SizeAtCompileTime>::type;
 
 template <int SizeAtCompileTime, typename Indices>
-inline IvcType<Indices, SizeAtCompileTime> CreateIndexSequence(size_t size, const Indices& indices) {
+inline IvcType<Indices, SizeAtCompileTime> CreateIndexSequence(Index size, const Indices& indices) {
   return internal::IndexedViewHelperIndicesWrapper<Indices, SizeAtCompileTime>::CreateIndexSequence(indices, size);
 }
 

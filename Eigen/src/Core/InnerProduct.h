@@ -102,19 +102,18 @@ struct inner_product_impl<Evaluator, false> {
 // vector loop
 template <typename Evaluator>
 struct inner_product_impl<Evaluator, true> {
-  using UnsignedIndex = std::make_unsigned_t<Index>;
   using Scalar = typename Evaluator::Scalar;
   using Packet = typename Evaluator::Packet;
   static constexpr int PacketSize = unpacket_traits<Packet>::size;
   static constexpr int MaxSize = Evaluator::MaxSizeAtCompileTime;
   static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar run(const Evaluator& eval) {
-    const UnsignedIndex size = static_cast<UnsignedIndex>(eval.size());
+    const Index size = eval.size();
     if (size < PacketSize) return inner_product_impl<Evaluator, false>::run(eval);
 
-    const UnsignedIndex packetEnd = numext::round_down(size, PacketSize);
-    const UnsignedIndex quadEnd = numext::round_down(size, 4 * PacketSize);
-    const UnsignedIndex numPackets = size / PacketSize;
-    const UnsignedIndex numRemPackets = (packetEnd - quadEnd) / PacketSize;
+    const Index packetEnd = numext::round_down(size, PacketSize);
+    const Index quadEnd = numext::round_down(size, 4 * PacketSize);
+    const Index numPackets = size / PacketSize;
+    const Index numRemPackets = (packetEnd - quadEnd) / PacketSize;
 
     Packet presult0 = eval.template packet<Packet>(0 * PacketSize);
     // Exclude unreachable packet loads for bounded vectors (also avoids GCC bounds warnings).
@@ -128,7 +127,7 @@ struct inner_product_impl<Evaluator, true> {
               if (numPackets >= 4) {
                 Packet presult3 = eval.template packet<Packet>(3 * PacketSize);
 
-                for (UnsignedIndex k = 4 * PacketSize; k < quadEnd; k += 4 * PacketSize) {
+                for (Index k = 4 * PacketSize; k < quadEnd; k += 4 * PacketSize) {
                   presult0 = eval.packet(presult0, k + 0 * PacketSize);
                   presult1 = eval.packet(presult1, k + 1 * PacketSize);
                   presult2 = eval.packet(presult2, k + 2 * PacketSize);
@@ -160,7 +159,7 @@ struct inner_product_impl<Evaluator, true> {
     }
 
     Scalar result = predux(presult0);
-    for (UnsignedIndex k = packetEnd; k < size; k++) {
+    for (Index k = packetEnd; k < size; k++) {
       result = eval.coeff(result, k);
     }
 

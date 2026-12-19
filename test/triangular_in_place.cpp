@@ -245,11 +245,11 @@ void triangular_inverse_on_strided_map(Index n) {
   check_triangular_inverse<Upper>(well_conditioned_triangular<MatrixType>(n), x, /*well_conditioned=*/true);
 
   // Nothing in the gaps between the mapped coefficients moved.
-  std::vector<bool> mapped(buffer_size, false);
+  std::vector<bool> mapped(static_cast<std::size_t>(buffer_size), false);
   for (Index j = 0; j < n; ++j)
     for (Index i = 0; i < n; ++i) mapped[static_cast<std::size_t>(&x.coeffRef(i, j) - buffer.data())] = true;
   for (Index k = 0; k < buffer_size; ++k)
-    if (!mapped[k]) VERIFY_IS_EQUAL(buffer[k], before[k]);
+    if (!mapped[static_cast<std::size_t>(k)]) VERIFY_IS_EQUAL(buffer[k], before[k]);
 }
 
 // internal::triangular_adjoint_square_in_place() is what LLT::inverse() uses to turn L^-1 into

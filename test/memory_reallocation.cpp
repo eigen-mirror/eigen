@@ -196,8 +196,8 @@ void reallocation_success() {
   Scalar* values = internal::conditional_aligned_new_auto<Scalar, Align>(3);
   for (int i = 0; i < 3; ++i) *values[i].value = i + 1;
   for (int size : {5, 5, 2, 0}) {
-    const int old_size = Scalar::live_objects;
-    values = internal::conditional_aligned_realloc_new<Scalar, Align>(values, size, old_size);
+    const auto old_size = static_cast<std::size_t>(Scalar::live_objects);
+    values = internal::conditional_aligned_realloc_new<Scalar, Align>(values, static_cast<std::size_t>(size), old_size);
     VERIFY_IS_EQUAL(Scalar::live_objects, size);
     VERIFY_IS_EQUAL(Scalar::live_resources, size);
     for (int i = 0; i < size; ++i) VERIFY_IS_EQUAL(*values[i].value, i < 3 ? i + 1 : 0);
@@ -210,7 +210,8 @@ template <bool Align>
 void reallocation_failure(bool fail_move, int successful_constructions, int old_size) {
   using Scalar = ReallocationScalar;
   Scalar::reset_failures();
-  Scalar* values = internal::conditional_aligned_new_auto<Scalar, Align>(old_size);
+  const auto count = static_cast<std::size_t>(old_size);
+  Scalar* values = internal::conditional_aligned_new_auto<Scalar, Align>(count);
   for (int i = 0; i < old_size; ++i) *values[i].value = i + 1;
   if (fail_move)
     Scalar::moves_before_throw = successful_constructions;
@@ -219,7 +220,7 @@ void reallocation_failure(bool fail_move, int successful_constructions, int old_
 
   bool caught = false;
   try {
-    values = internal::conditional_aligned_realloc_new<Scalar, Align>(values, old_size + 2, old_size);
+    values = internal::conditional_aligned_realloc_new<Scalar, Align>(values, count + 2, count);
   } catch (const Scalar::ConstructionFailure&) {
     caught = true;
   }
@@ -231,7 +232,7 @@ void reallocation_failure(bool fail_move, int successful_constructions, int old_
   if (!fail_move) {
     for (int i = 0; i < old_size; ++i) VERIFY_IS_EQUAL(*values[i].value, i + 1);
   }
-  internal::conditional_aligned_delete<Scalar, Align>(values, old_size);
+  internal::conditional_aligned_delete<Scalar, Align>(values, count);
   VERIFY_IS_EQUAL(Scalar::live_objects, 0);
   VERIFY_IS_EQUAL(Scalar::live_resources, 0);
 }

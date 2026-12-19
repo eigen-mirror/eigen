@@ -577,7 +577,7 @@ struct general_matrix_matrix_product<Index, LhsScalar, LhsStorageOrder, Conjugat
       LhsScalar* blockA = blocking.blockA();
       eigen_internal_assert(blockA != 0);
 
-      std::size_t sizeB = kc * nc;
+      std::size_t sizeB = static_cast<std::size_t>(kc) * static_cast<std::size_t>(nc);
       ei_declare_aligned_stack_constructed_variable(RhsScalar, blockB, sizeB, 0);
 
       // For each horizontal panel of the rhs, and corresponding vertical panel of the lhs...
@@ -646,8 +646,8 @@ struct general_matrix_matrix_product<Index, LhsScalar, LhsStorageOrder, Conjugat
       EIGEN_UNUSED_VARIABLE(info);
 
       // this is the sequential version!
-      std::size_t sizeA = kc * mc;
-      std::size_t sizeB = kc * nc;
+      std::size_t sizeA = static_cast<std::size_t>(kc) * static_cast<std::size_t>(mc);
+      std::size_t sizeB = static_cast<std::size_t>(kc) * static_cast<std::size_t>(nc);
 
       gemm_packing_space<LhsScalar, RhsScalar> packing(sizeA, sizeB, blocking.blockA(), blocking.blockB());
       ei_declare_aligned_stack_constructed_variable(LhsScalar, blockA, sizeA, packing.blockA());
@@ -826,8 +826,14 @@ class gemm_blocking_space<StorageOrder, LhsScalar_, RhsScalar_, MaxRows, MaxCols
   using LhsScalar = std::conditional_t<Transpose, RhsScalar_, LhsScalar_>;
   using RhsScalar = std::conditional_t<Transpose, LhsScalar_, RhsScalar_>;
 
-  Index m_sizeA;
-  Index m_sizeB;
+  std::size_t m_sizeA;
+  std::size_t m_sizeB;
+
+  void updateBufferSizes() {
+    const auto kc = static_cast<std::size_t>(this->m_kc);
+    m_sizeA = static_cast<std::size_t>(this->m_mc) * kc;
+    m_sizeB = kc * static_cast<std::size_t>(this->m_nc);
+  }
 
  public:
   gemm_blocking_space(Index rows, Index cols, Index depth, Index num_threads, bool l3_blocking) {
@@ -845,8 +851,7 @@ class gemm_blocking_space<StorageOrder, LhsScalar_, RhsScalar_, MaxRows, MaxCols
       if (this->m_nc > 0) this->m_kc = numext::mini<Index>(this->m_kc, NumTraits<Index>::highest() / this->m_nc);
     }
 
-    m_sizeA = this->m_mc * this->m_kc;
-    m_sizeB = this->m_kc * this->m_nc;
+    updateBufferSizes();
   }
 
   void initParallel(Index rows, Index cols, Index depth, Index num_threads) {
@@ -860,8 +865,7 @@ class gemm_blocking_space<StorageOrder, LhsScalar_, RhsScalar_, MaxRows, MaxCols
     // The threads share one packed lhs block of rows x kc, whose rows cannot be blocked: bound kc so that
     // rows * kc fits Index.
     if (this->m_mc > 0) this->m_kc = numext::mini<Index>(this->m_kc, NumTraits<Index>::highest() / this->m_mc);
-    m_sizeA = this->m_mc * this->m_kc;
-    m_sizeB = this->m_kc * this->m_nc;
+    updateBufferSizes();
   }
 
   // The blocking buffers get the temporaries' alignment (64 bytes in SME builds, EIGEN_STACK_ALIGN_BYTES).

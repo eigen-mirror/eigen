@@ -63,9 +63,9 @@ std::enable_if_t<std::is_same<T1, T2>::value, bool> is_same_seq_type(const T1& a
 enum DummyEnum { XX = 0, YY = 1 };
 
 void check_indexed_view() {
-  Index n = 10;
+  constexpr Index n = 10;
 
-  ArrayXd a = ArrayXd::LinSpaced(n, 0, n - 1);
+  ArrayXd a = ArrayXd::LinSpaced(n, 0, double(n - 1));
   Array<double, 1, Dynamic> b = a.transpose();
 
   ArrayXXi A = ArrayXXi::NullaryExpr(n, n, std::ref(encode));
@@ -446,7 +446,7 @@ void check_indexed_view() {
   // Check compilation of varying integer types as index types:
   Index i = n / 2;
   short i_short = static_cast<short>(i);
-  std::size_t i_sizet(i);
+  constexpr std::size_t i_sizet = n / 2;
   VERIFY_IS_EQUAL(a(i), a.coeff(i_short));
   VERIFY_IS_EQUAL(a(i), a.coeff(i_sizet));
 
@@ -817,7 +817,7 @@ void check_tutorial_examples() {
     std::vector<int> ind{4, 2, 5, 5, 3};
     auto slice1 = A(all, ind);
     for (size_t i = 0; i < ind.size(); ++i) {
-      VERIFY_IS_EQUAL(slice1.col(i), A.col(ind[i]));
+      VERIFY_IS_EQUAL(slice1.col(static_cast<Index>(i)), A.col(ind[i]));
     }
 
     auto slice2 = A(all, {4, 2, 5, 5, 3});

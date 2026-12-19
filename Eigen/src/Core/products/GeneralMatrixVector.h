@@ -594,10 +594,9 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
     UseSegment = UseSegment_
   };
 
-  using UnsignedIndex = std::make_unsigned_t<Index>;
-  const Index fullColBlockEnd = LhsPacketSize * (UnsignedIndex(cols) / LhsPacketSize);
-  const Index halfColBlockEnd = LhsPacketSizeHalf * (UnsignedIndex(cols) / LhsPacketSizeHalf);
-  const Index quarterColBlockEnd = LhsPacketSizeQuarter * (UnsignedIndex(cols) / LhsPacketSizeQuarter);
+  const Index fullColBlockEnd = numext::round_down(cols, Index(LhsPacketSize));
+  const Index halfColBlockEnd = numext::round_down(cols, Index(LhsPacketSizeHalf));
+  const Index quarterColBlockEnd = numext::round_down(cols, Index(LhsPacketSizeQuarter));
   // With segments, the last cols - fullColBlockEnd < LhsPacketSize columns take one masked packet per row and the
   // scalar column loops below are empty.
   const Index segmentCount = cols - fullColBlockEnd;
@@ -903,9 +902,8 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, RowMajor, ConjugateLh
     LhsPacketSizeQuarter = QuarterTraits::LhsPacketSize,
   };
 
-  using UnsignedIndex = std::make_unsigned_t<Index>;
-  const Index halfColBlockEnd = LhsPacketSizeHalf * (UnsignedIndex(cols) / LhsPacketSizeHalf);
-  const Index quarterColBlockEnd = LhsPacketSizeQuarter * (UnsignedIndex(cols) / LhsPacketSizeQuarter);
+  const Index halfColBlockEnd = numext::round_down(cols, Index(LhsPacketSizeHalf));
+  const Index quarterColBlockEnd = numext::round_down(cols, Index(LhsPacketSizeQuarter));
 
   // Disable the 8-row inner unroll once a single column slice no longer fits in L1; with very
   // large LHS strides each unrolled iteration evicts the previously-loaded rows from cache.

@@ -254,6 +254,20 @@ void evaluateProductBlockingSizesHeuristicForSme(Index& k, Index& m, Index& n) {
 }
 #endif
 
+// After reserving the result tile, both panels share the same depth. Budget per depth step
+// so neither panel's full byte count has to fit in Index, even for overlapping input columns.
+template <typename FixedScalar, typename PanelScalar, typename Index>
+EIGEN_STRONG_INLINE Index gemm_panel_capacity(std::ptrdiff_t cache_bytes, std::size_t result_bytes, Index depth,
+                                              Index fixed_width) {
+  if (cache_bytes <= 0 || depth <= 0 || static_cast<std::size_t>(cache_bytes) <= result_bytes) return 0;
+  using Size = std::common_type_t<std::size_t, Index>;
+  const Size budget = (static_cast<Size>(cache_bytes) - result_bytes) / static_cast<Size>(depth);
+  const Size width = static_cast<Size>(fixed_width);
+  if (width > budget / sizeof(FixedScalar)) return 0;
+  const Size capacity = (budget - width * sizeof(FixedScalar)) / sizeof(PanelScalar);
+  return static_cast<Index>((std::min)(capacity, static_cast<Size>(NumTraits<Index>::highest())));
+}
+
 template <typename LhsScalar, typename RhsScalar, int KcFactor, typename Index>
 void evaluateProductBlockingSizesHeuristic(Index& k, Index& m, Index& n, Index num_threads = 1) {
   using Traits = gebp_traits<LhsScalar, RhsScalar>;
@@ -297,7 +311,9 @@ void evaluateProductBlockingSizesHeuristic(Index& k, Index& m, Index& n, Index n
       eigen_internal_assert(k > 0);
     }
 
-    const Index n_cache = static_cast<Index>((l2 - l1) / (nr * sizeof(RhsScalar) * k));
+    // If the adjusted L1 exceeds L2, use the per-thread block without a cache cap.
+    const Index n_cache =
+        l2 < l1 ? NumTraits<Index>::highest() : static_cast<Index>((l2 - l1) / (nr * Index(sizeof(RhsScalar)) * k));
     const Index nr_index = static_cast<Index>(nr);
     // If the cache model says that even one kernel-width RHS panel does not fit,
     // fall back to the minimum useful panel width instead of producing a zero block.
@@ -314,7 +330,7 @@ void evaluateProductBlockingSizesHeuristic(Index& k, Index& m, Index& n, Index n
 
     if (l3 > l2) {
       // l3 is shared between all cores, so we'll give each thread its own chunk of l3.
-      const Index m_cache = static_cast<Index>((l3 - l2) / (sizeof(LhsScalar) * k * num_threads));
+      const Index m_cache = static_cast<Index>((l3 - l2) / (Index(sizeof(LhsScalar)) * k * num_threads));
       const Index m_per_thread = numext::div_ceil(m, num_threads);
       if (m_cache < m_per_thread && m_cache >= static_cast<Index>(mr)) {
         m = m_cache - (m_cache % mr);
@@ -418,19 +434,16 @@ void evaluateProductBlockingSizesHeuristic(Index& k, Index& m, Index& n, Index n
     // However, if the entire lhs block fit within L1, then we are not going to block on the rows at all,
     // and it becomes fruitful to keep the packed rhs blocks in L1 if there is enough remaining space.
     Index max_nc;
-    // m * k need not fit Index (see computeProductBlockingSizes); only an lhs block within L1 matters below.
-    const Index lhs_bytes = m <= l1 / k ? static_cast<Index>(m * k * sizeof(LhsScalar)) : static_cast<Index>(l1);
-    const Index remaining_l1 = static_cast<Index>(l1 - k_sub - lhs_bytes);
-    if (remaining_l1 >= Index(Traits::nr * sizeof(RhsScalar)) * k) {
-      // L1 blocking
-      max_nc = remaining_l1 / (k * sizeof(RhsScalar));
+    const Index l1_cols = gemm_panel_capacity<LhsScalar, RhsScalar>(l1, k_sub, k, m);
+    if (l1_cols >= Traits::nr) {
+      max_nc = l1_cols;
     } else {
       // L2 blocking: use actual kc (k) rather than max_kc so that nc is not
       // unnecessarily squeezed when k < max_kc (e.g. on CPUs with large L1).
-      max_nc = (3 * rhs_panel_budget) / (2 * 2 * k * sizeof(RhsScalar));
+      max_nc = (3 * rhs_panel_budget) / (2 * 2 * k * Index(sizeof(RhsScalar)));
     }
     // WARNING Below, we assume that Traits::nr is a power of two.
-    Index nc = numext::mini<Index>(rhs_panel_budget / (2 * k * sizeof(RhsScalar)), max_nc) & (~(Traits::nr - 1));
+    Index nc = numext::mini<Index>(rhs_panel_budget / (2 * k * Index(sizeof(RhsScalar))), max_nc) & (~(Traits::nr - 1));
     // As in the threaded branch, a budget below one kernel-width panel still takes nr columns: a zero
     // width would divide by zero below.
     nc = numext::maxi<Index>(nc, Traits::nr);
@@ -450,14 +463,14 @@ void evaluateProductBlockingSizesHeuristic(Index& k, Index& m, Index& n, Index n
       // `rows * depth * sizeof(LhsScalar)`. A budget-based alternative
       // (e.g. cap blockA at ~L3/4) is no faster in benchmarks and increases
       // heap use, so the original L1/L2-residency tuning is kept.
-      Index problem_size = k * n * sizeof(LhsScalar);
+      const std::size_t problem_size = static_cast<std::size_t>(k) * static_cast<std::size_t>(n) * sizeof(LhsScalar);
       Index actual_lm = actual_l2;
       Index max_mc = m;
       if (problem_size <= 1024) {
         // problem is small enough to keep in L1
         // Let's choose m such that lhs's block fit in 1/3 of L1
         actual_lm = static_cast<Index>(l1);
-      } else if (l3 != 0 && problem_size <= l1) {
+      } else if (l3 != 0 && problem_size <= static_cast<std::size_t>(l1)) {
         // We have both L2 and L3, and the rhs panel still fits in L1. Choose mc so the
         // lhs block fits in 1/3 of L2 and avoid spilling into the L2+50% fallback band.
         // The 32768 byte threshold previously used here was a stand-in for typical x86
@@ -465,7 +478,7 @@ void evaluateProductBlockingSizesHeuristic(Index& k, Index& m, Index& n, Index n
         actual_lm = static_cast<Index>(l2);
         max_mc = (numext::mini<Index>)(576, max_mc);
       }
-      Index mc = (numext::mini<Index>)(actual_lm / (3 * k * sizeof(LhsScalar)), max_mc);
+      Index mc = (numext::mini<Index>)(actual_lm / (3 * k * Index(sizeof(LhsScalar))), max_mc);
       if (mc > Traits::mr)
         mc -= mc % Traits::mr;
       else if (mc == 0)
@@ -2019,25 +2032,27 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
   // (~5 cycles) and hardware prefetchers absorb the LHS misses, so we use a
   // fraction of L2 instead — effectively disabling sub-blocking when the LHS
   // panel already fits in L2.
-  Index lhs_budget;
+  Index lhs_capacity;
   {
     std::ptrdiff_t l1, l2, l3;
     manage_caching_sizes(GetAction, &l1, &l2, &l3);
 #if EIGEN_ARCH_i386_OR_x86_64
-    lhs_budget = static_cast<Index>(l2 / 2);
+    const std::ptrdiff_t cache_bytes = l2 / 2;
 #else
-    lhs_budget = static_cast<Index>(l1);
+    const std::ptrdiff_t cache_bytes = l1;
 #endif
+    lhs_capacity =
+        gemm_panel_capacity<RhsScalar, LhsScalar>(cache_bytes, sizeof(ResScalar) * mr * nr, depth, Index(nr));
   }
+
+  const auto panel_rows = [lhs_capacity](Index rows_in_range, Index strip) {
+    if (lhs_capacity >= rows_in_range) return rows_in_range;
+    return (std::max)(strip, numext::round_down(lhs_capacity, strip));
+  };
 
   //---------- Process 3 * LhsProgress rows at once ----------
   EIGEN_IF_CONSTEXPR (mr >= 3 * Traits::LhsProgress) {
-    const Index rhs_block = sizeof(ResScalar) * mr * nr + depth * nr * sizeof(RhsScalar);
-    const Index lhs_strip = depth * sizeof(LhsScalar) * 3 * LhsProgress;
-    const Index lhs_avail = (lhs_budget > rhs_block) ? (lhs_budget - rhs_block) : 0;
-    const Index actual_panel_rows = (lhs_avail >= peeled_mc3 * depth * static_cast<Index>(sizeof(LhsScalar)))
-                                        ? peeled_mc3
-                                        : (3 * LhsProgress) * std::max<Index>(1, lhs_avail / lhs_strip);
+    const Index actual_panel_rows = panel_rows(peeled_mc3, 3 * LhsProgress);
     for (Index i1 = 0; i1 < peeled_mc3; i1 += actual_panel_rows) {
       const Index actual_panel_end = (std::min)(i1 + actual_panel_rows, peeled_mc3);
       EIGEN_IF_CONSTEXPR (nr >= 8) {
@@ -2062,13 +2077,7 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
 
   //---------- Process 2 * LhsProgress rows at once ----------
   EIGEN_IF_CONSTEXPR (mr >= 2 * Traits::LhsProgress) {
-    const Index rhs_block2 = sizeof(ResScalar) * mr * nr + depth * nr * sizeof(RhsScalar);
-    const Index lhs_strip2 = depth * sizeof(LhsScalar) * 2 * LhsProgress;
-    const Index lhs_avail2 = (lhs_budget > rhs_block2) ? (lhs_budget - rhs_block2) : 0;
-    const Index mc2_range = peeled_mc2 - peeled_mc3;
-    Index actual_panel_rows = (lhs_avail2 >= mc2_range * depth * static_cast<Index>(sizeof(LhsScalar)))
-                                  ? mc2_range
-                                  : (2 * LhsProgress) * std::max<Index>(1, lhs_avail2 / lhs_strip2);
+    const Index actual_panel_rows = panel_rows(peeled_mc2 - peeled_mc3, 2 * LhsProgress);
     for (Index i1 = peeled_mc3; i1 < peeled_mc2; i1 += actual_panel_rows) {
       Index actual_panel_end = (std::min)(i1 + actual_panel_rows, peeled_mc2);
       EIGEN_IF_CONSTEXPR (nr >= 8) {
@@ -2110,13 +2119,7 @@ gebp_kernel<LhsScalar, RhsScalar, Index, DataMapper, mr, nr, ConjugateLhs, Conju
   } else EIGEN_IF_CONSTEXPR (mr == 1 * Traits::LhsProgress) {
     // Every row comes here, blocked like the wider panels above: rows inside columns keep the rhs panel in cache
     // and walk C down its columns.
-    const Index rhs_block1 = sizeof(ResScalar) * mr * nr + depth * nr * sizeof(RhsScalar);
-    const Index lhs_strip1 = depth * sizeof(LhsScalar) * LhsProgress;
-    const Index lhs_avail1 = (lhs_budget > rhs_block1) ? (lhs_budget - rhs_block1) : 0;
-    const Index mc1_range = peeled_mc1 - peeled_mc2;
-    const Index actual_panel_rows = (lhs_avail1 >= mc1_range * depth * static_cast<Index>(sizeof(LhsScalar)))
-                                        ? mc1_range
-                                        : LhsProgress * std::max<Index>(1, lhs_avail1 / lhs_strip1);
+    const Index actual_panel_rows = panel_rows(peeled_mc1 - peeled_mc2, 1 * LhsProgress);
     for (Index i1 = peeled_mc2; i1 < peeled_mc1; i1 += actual_panel_rows) {
       const Index actual_panel_end = (std::min)(i1 + actual_panel_rows, peeled_mc1);
       EIGEN_IF_CONSTEXPR (nr >= 8) {

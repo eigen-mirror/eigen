@@ -679,9 +679,10 @@ struct TensorReductionEvaluatorBase<const TensorReductionOp<Op, Dims, ArgType, M
       m_reduced[i] = false;
     }
     for (int i = 0; i < NumReducedDims; ++i) {
-      eigen_assert(op.dims()[i] >= 0);
-      eigen_assert(op.dims()[i] < NumInputDims);
-      m_reduced[op.dims()[i]] = true;
+      const auto axis = op.dims()[internal::index_position(op.dims(), i)];
+      eigen_assert(axis >= 0);
+      eigen_assert(axis < NumInputDims);
+      m_reduced[static_cast<std::size_t>(axis)] = true;
     }
 
     const typename TensorEvaluator<ArgType, Device>::Dimensions& input_dims = m_impl.dimensions();

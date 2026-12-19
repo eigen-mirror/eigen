@@ -14,11 +14,11 @@
 
 struct TestData {
   std::unique_ptr<ThreadPool> tp;
-  std::vector<double> data;
+  std::vector<uint64_t> data;
 };
 
-TestData make_test_data(int num_threads, int num_shards) {
-  return {std::make_unique<ThreadPool>(num_threads), std::vector<double>(num_shards, 1.0)};
+TestData make_test_data(int num_threads, std::size_t num_shards) {
+  return {std::make_unique<ThreadPool>(num_threads), std::vector<uint64_t>(num_shards, 1)};
 }
 
 static void test_parallel_for(int granularity) {
@@ -27,9 +27,7 @@ static void test_parallel_for(int granularity) {
   TestData test_data = make_test_data(/*num_threads=*/4, kNumTasks);
   std::atomic<uint64_t> sum(0);
   std::function<void(Index, Index)> binary_do_fn = [&](Index i, Index j) {
-    for (Index k = i; k < j; ++k)
-      for (uint64_t new_sum = sum; !sum.compare_exchange_weak(new_sum, new_sum + test_data.data[k]);) {
-      };
+    for (Index k = i; k < j; ++k) sum.fetch_add(test_data.data[static_cast<std::size_t>(k)]);
   };
   ForkJoinScheduler::ParallelFor(0, kNumTasks, granularity, std::move(binary_do_fn), test_data.tp.get());
   VERIFY_IS_EQUAL(sum.load(), kNumTasks);
@@ -44,10 +42,7 @@ static void test_async_parallel_for() {
   TestData test_data = make_test_data(kNumThreads, kNumTasks);
   std::atomic<uint64_t> sum(0);
   std::function<void(Index, Index)> binary_do_fn = [&](Index i, Index j) {
-    for (Index k = i; k < j; ++k) {
-      for (uint64_t new_sum = sum; !sum.compare_exchange_weak(new_sum, new_sum + test_data.data[i]);) {
-      }
-    }
+    for (Index k = i; k < j; ++k) sum.fetch_add(test_data.data[static_cast<std::size_t>(k)]);
   };
   Barrier barrier(kNumAsyncCalls);
   std::function<void()> done = [&]() { barrier.Notify(); };

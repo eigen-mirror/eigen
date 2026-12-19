@@ -158,7 +158,7 @@ struct triangular_solve_packet_traits {
     const int packets = cols >= RhsPackets * PacketSize ? RhsPackets : 1;
     // Like GEBP's L1 depth model: the RHS tile, reciprocals, and RegisterRows rows
     // of A are reused along k. Leave half of L1 for streaming and associativity.
-    const std::ptrdiff_t rowBytes = (packets * PacketSize + RegisterRows + 1) * sizeof(Scalar);
+    const std::ptrdiff_t rowBytes = (packets * PacketSize + RegisterRows + 1) * std::ptrdiff_t(sizeof(Scalar));
     const std::ptrdiff_t transposeBytes = PacketSize * PacketSize * sizeof(Scalar);
     return std::ptrdiff_t(size) * rowBytes + transposeBytes <= l1 / 2;
   }
@@ -694,8 +694,8 @@ EIGEN_DONT_INLINE void triangular_solve_matrix<Scalar, Index, OnTheLeft, Mode, C
   const Index kc = triangular_solve_kc<Scalar>(size, otherSize, (numext::maxi)(blockARows, nc), budget,
                                                /*slabRuns=*/false, blocking);
 
-  std::size_t sizeA = kc * blockARows;
-  std::size_t sizeB = kc * nc;
+  const std::size_t sizeA = static_cast<std::size_t>(kc) * static_cast<std::size_t>(blockARows);
+  const std::size_t sizeB = static_cast<std::size_t>(kc) * static_cast<std::size_t>(nc);
 
   ei_declare_aligned_stack_constructed_variable(Scalar, blockA, sizeA, blocking.blockA());
   ei_declare_aligned_stack_constructed_variable(Scalar, blockB, sizeB, blocking.blockB());
@@ -708,7 +708,8 @@ EIGEN_DONT_INLINE void triangular_solve_matrix<Scalar, Index, OnTheLeft, Mode, C
 
   // the goal here is to subdivide the Rhs panels such that we keep some cache
   // coherence when accessing the rhs elements
-  Index subcols = otherSize > 0 ? l2 / (4 * sizeof(Scalar) * numext::maxi<Index>(otherStride, size)) : 0;
+  Index subcols =
+      otherSize > 0 ? Index(l2 / std::ptrdiff_t(sizeof(Scalar)) / 4 / numext::maxi<Index>(otherStride, size)) : 0;
   Index colStep = Traits::nr;
   // Width of the diagonal panels solved between gebp updates of their depth.
   Index panelWidth = SmallPanelWidth;
@@ -879,8 +880,8 @@ EIGEN_DONT_INLINE void triangular_solve_matrix<Scalar, Index, OnTheRight, Mode, 
     mc = (numext::mini)(mc, (numext::maxi)(Index(Traits::mr), numext::round_down(Index(maxA / kc), Index(Traits::mr))));
   }
 
-  std::size_t sizeA = kc * mc;
-  std::size_t sizeB = kc * size;
+  const std::size_t sizeA = static_cast<std::size_t>(kc) * static_cast<std::size_t>(mc);
+  const std::size_t sizeB = static_cast<std::size_t>(kc) * static_cast<std::size_t>(size);
 
   ei_declare_aligned_stack_constructed_variable(Scalar, blockA, sizeA, blocking.blockA());
   ei_declare_aligned_stack_constructed_variable(Scalar, blockB, sizeB, blocking.blockB());

@@ -185,7 +185,7 @@ void product_notemporary(const MatrixType& m) {
 
 // Check outer products
 #ifdef EIGEN_ALLOCA
-  bool temp_via_alloca = m3.rows() * sizeof(Scalar) <= EIGEN_STACK_ALLOCATION_LIMIT;
+  bool temp_via_alloca = static_cast<std::size_t>(m3.rows()) * sizeof(Scalar) <= EIGEN_STACK_ALLOCATION_LIMIT;
 #else
   bool temp_via_alloca = false;
 #endif

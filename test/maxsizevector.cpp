@@ -48,13 +48,14 @@ EIGEN_DECLARE_TEST(maxsizevector) {
   VERIFY(!std::is_copy_constructible<VectorX>::value);
   VERIFY(!std::is_copy_assignable<VectorX>::value);
   for (int r = 0; r < g_repeat; r++) {
-    Index rows = internal::random<Index>(3, 30);
+    const Index rows = internal::random<Index>(3, 30);
+    const std::size_t capacity = static_cast<std::size_t>(rows);
     Foo::max_live = internal::random<Index>(0, rows - 2) + 1;
 #ifdef EIGEN_EXCEPTIONS
     bool exception_raised = false;
     try {
-      VectorX vect(rows);
-      for (int i = 0; i < rows; ++i) vect.push_back(Foo());
+      VectorX vect(capacity);
+      for (Index i = 0; i < rows; ++i) vect.push_back(Foo());
       VERIFY(false);  // not reached if exceptions are enabled
     } catch (const Failure&) {
       exception_raised = true;
@@ -65,7 +66,7 @@ EIGEN_DECLARE_TEST(maxsizevector) {
 
     {
       Foo::max_live = rows + 2;
-      VectorX vect2(rows, Foo());
+      VectorX vect2(capacity, Foo());
       VERIFY_IS_EQUAL(Foo::live, rows);
     }
     VERIFY_IS_EQUAL(Index(0), Foo::live);
@@ -74,7 +75,7 @@ EIGEN_DECLARE_TEST(maxsizevector) {
     exception_raised = false;
     Foo::max_live_on_copy = rows / 2 + 1;
     try {
-      VectorX vect3(rows, Foo());
+      VectorX vect3(capacity, Foo());
     } catch (const Failure&) {
       exception_raised = true;
     }
@@ -84,7 +85,7 @@ EIGEN_DECLARE_TEST(maxsizevector) {
 
     // A throwing push_back leaves the vector unchanged.
     {
-      VectorX vect4(rows);
+      VectorX vect4(capacity);
       vect4.push_back(Foo());
       exception_raised = false;
       Foo::max_live_on_copy = 1;

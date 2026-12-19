@@ -39,7 +39,7 @@ void test_simple_thread_local() {
   Eigen::ThreadLocal<Counter, InitCounter> counter(num_threads, InitCounter());
 
   int num_tasks = 3 * num_threads;
-  Eigen::Barrier barrier(num_tasks);
+  Eigen::Barrier barrier(static_cast<unsigned int>(num_tasks));
 
   for (int i = 0; i < num_tasks; ++i) {
     thread_pool.Schedule([&counter, &barrier]() {
@@ -80,7 +80,7 @@ void test_large_number_of_tasks() {
   Eigen::ThreadLocal<Counter, InitCounter> counter(WithSpill ? 1 : num_threads, InitCounter());
 
   int num_tasks = 10000;
-  Eigen::Barrier barrier(num_tasks);
+  Eigen::Barrier barrier(static_cast<unsigned int>(num_tasks));
 
   for (int i = 0; i < num_tasks; ++i) {
     thread_pool.Schedule([&counter, &barrier]() {
@@ -120,7 +120,7 @@ void test_release_with_spill(int capacity) {
   {
     Eigen::ThreadLocal<Counter, InitCounter, ReleaseCounter> counter(capacity, InitCounter(),
                                                                      ReleaseCounter{&released_total});
-    Eigen::Barrier barrier(num_tasks);
+    Eigen::Barrier barrier(static_cast<unsigned int>(num_tasks));
     for (int i = 0; i < num_tasks; ++i) {
       thread_pool.Schedule([&counter, &barrier]() {
         Counter& local = counter.local();
