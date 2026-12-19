@@ -7,8 +7,28 @@
 // This Source Code Form is subject to the terms of the Mozilla
 // Public License v. 2.0. If a copy of the MPL was not distributed
 // SPDX-License-Identifier: MPL-2.0
+
+// Lets test_sparseqr_failed_allocation() make a chosen dynamic allocation fail, dense or sparse.
+static void on_dense_allocation(long int size, int Size);
+static void on_sparse_allocation();
+#define EIGEN_DENSE_STORAGE_CTOR_PLUGIN \
+  { on_dense_allocation(size, Size); }
+#define EIGEN_SPARSE_COMPRESSED_STORAGE_REALLOCATE_PLUGIN on_sparse_allocation();
+
 #include "sparse_solver.h"
 #include <Eigen/SparseQR>
+
+// When nonnegative, the number of dynamic allocations that succeed before one fails.
+static Index allocations_before_failure = -1;
+static void on_sparse_allocation() {
+  if (allocations_before_failure < 0) return;
+  const bool fail = allocations_before_failure == 0;
+  --allocations_before_failure;
+  if (fail) internal::throw_std_bad_alloc();
+}
+static void on_dense_allocation(long int, int Size) {
+  if (Size == Dynamic) on_sparse_allocation();
+}
 
 template <typename MatrixType, typename DenseMat>
 int generate_sparse_rectangular_problem(MatrixType& A, DenseMat& dA, int maxRows = 300, int maxCols = 150) {
@@ -422,6 +442,96 @@ void test_sparseqr_narrow_index() {
   }
 }
 
+#ifdef EIGEN_EXCEPTIONS
+// A call left through std::bad_alloc leaves info() == NumericalIssue, not an earlier Success, and solve() reads none of
+// the factors it left behind (#3268). Each dynamic allocation, dense or sparse, fails in turn: in compute(),
+// factorize() and analyzePattern(), on fresh and on factorized solvers. The rejected columns make factorize() change
+// the elimination tree, which the next factorize() must rebuild.
+template <typename Scalar>
+void verify_sparseqr_failed_allocation(Index rows, Index cols) {
+  using SpMat = SparseMatrix<Scalar>;
+  using Dense = Matrix<Scalar, Dynamic, Dynamic>;
+  using Vector = Matrix<Scalar, Dynamic, 1>;
+  using Solver = SparseQR<SpMat, COLAMDOrdering<int>>;
+  // Every fourth column, and every column past the rows, repeats the one before. The others have a 4 in distinct rows
+  // and one entry of modulus <= sqrt(2) elsewhere, so they are strictly diagonally dominant by columns there.
+  Dense dense = Dense::Zero(rows, cols);
+  Index rank = 0;
+  for (Index j = 0; j < cols; ++j) {
+    if (j % 4 == 3 || j >= rows) {
+      dense.col(j) = dense.col(j - 1);
+    } else {
+      dense(j, j) = Scalar(4);
+      dense(internal::random<Index>(0, rows - 1), j) += internal::random<Scalar>();
+      ++rank;
+    }
+  }
+  const SpMat a = dense.sparseView();
+  const SpMat other = (Scalar(2) * Dense::Identity(25, 25)).sparseView();
+  const Vector b = dense * Vector::Random(cols);
+  const auto verify_factorization = [&](const Solver& qr) {
+    VERIFY_IS_EQUAL(qr.info(), Success);
+    VERIFY_IS_EQUAL(qr.rank(), rank);
+    VERIFY_IS_APPROX(dense * qr.solve(b), b);
+  };
+  const auto verify_failure = [&](const Solver& qr) {
+    VERIFY_IS_EQUAL(qr.info(), NumericalIssue);
+    VERIFY_RAISES_ASSERT(qr.rank());
+    VERIFY_RAISES_ASSERT(qr.solve(b));
+    // What solve() evaluates where assertions are off: it reads none of the factors, and the solution is zero.
+    Vector x = Vector::Constant(cols, Scalar(7));
+    x = Solve<Solver, Vector>(qr, b);
+    VERIFY_IS_EQUAL(x.size(), cols);
+    VERIFY(x.isZero(0));
+    VERIFY_IS_EQUAL(qr.info(), NumericalIssue);
+  };
+
+  for (Index k = 0;; ++k) {
+    bool anyThrew = false;
+    const auto attempt = [&](Solver& qr, const auto& call) {
+      allocations_before_failure = k;
+      const bool threw = throws_bad_alloc([&] { call(qr); });
+      allocations_before_failure = -1;
+      if (threw) {
+        anyThrew = true;
+        verify_failure(qr);
+      }
+      return threw;
+    };
+    const auto compute = [&](Solver& qr) { qr.compute(a); };
+    const auto factorize = [&](Solver& qr) { qr.factorize(a); };
+    const auto analyze = [&](Solver& qr) { qr.analyzePattern(a); };
+
+    // reanalyzed holds a factorization of the same shape, so that only the precondition keeps factorize() out.
+    Solver fresh, reused(other), analyzed, refactorized(a), reanalyzed(a);
+    analyzed.analyzePattern(a);
+    if (attempt(fresh, compute)) fresh.compute(a);
+    if (attempt(reused, compute)) reused.compute(a);
+    // factorize() keeps the analysis, after analyzePattern() and after a completed factorize() alike.
+    if (attempt(analyzed, factorize)) analyzed.factorize(a);
+    if (attempt(refactorized, factorize)) refactorized.factorize(a);
+    if (attempt(reanalyzed, analyze)) {
+      VERIFY_RAISES_ASSERT(reanalyzed.factorize(a));
+      reanalyzed.analyzePattern(a);
+    }
+    reanalyzed.factorize(a);
+    for (const Solver* qr : {&fresh, &reused, &analyzed, &refactorized, &reanalyzed}) verify_factorization(*qr);
+    if (!anyThrew) {
+      VERIFY(k > 0);
+      break;
+    }
+  }
+}
+#endif
+
+template <typename Scalar>
+void test_sparseqr_failed_allocation() {
+#ifdef EIGEN_EXCEPTIONS
+  verify_sparseqr_failed_allocation<Scalar>(30, 20);
+  verify_sparseqr_failed_allocation<Scalar>(12, 30);
+#endif
+}
+
 template <typename Scalar>
 void test_sparseqr_workspace_fill_in() {
   using Sparse = SparseMatrix<Scalar, ColMajor>;
@@ -556,6 +666,8 @@ EIGEN_DECLARE_TEST(sparseqr) {
   CALL_SUBTEST_3(test_sparseqr_solve_bounded_destination<double>());
   CALL_SUBTEST_3(test_sparseqr_solve_bounded_destination<std::complex<double> >());
   CALL_SUBTEST_3(test_sparseqr_narrow_index<>());
+  CALL_SUBTEST_3(test_sparseqr_failed_allocation<double>());
+  CALL_SUBTEST_3(test_sparseqr_failed_allocation<std::complex<double>>());
   CALL_SUBTEST_3(test_sparseqr_workspace_fill_in<std::complex<double>>());
   CALL_SUBTEST_4(test_sparseqr_lookahead_rejects_replaceable_weak_pivot<>());
   CALL_SUBTEST_5(test_sparseqr_tiny_independent_column<>());
