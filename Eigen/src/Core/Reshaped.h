@@ -211,12 +211,16 @@ class ReshapedImpl_dense<XprType, Rows, Cols, Order, true> : public MapBase<Resh
 
   /** Fixed-size constructor
    */
-  EIGEN_DEVICE_FUNC constexpr inline ReshapedImpl_dense(XprType& xpr) : Base(xpr.data()), m_xpr(xpr) {}
+  EIGEN_DEVICE_FUNC constexpr inline ReshapedImpl_dense(XprType& xpr) : Base(xpr.data()), m_xpr(xpr) {
+    checkOuterStride();
+  }
 
   /** Dynamic-size constructor
    */
   EIGEN_DEVICE_FUNC constexpr inline ReshapedImpl_dense(XprType& xpr, Index nRows, Index nCols)
-      : Base(xpr.data(), nRows, nCols), m_xpr(xpr) {}
+      : Base(xpr.data(), nRows, nCols), m_xpr(xpr) {
+    checkOuterStride();
+  }
 
   EIGEN_DEVICE_FUNC constexpr const internal::remove_all_t<XprTypeNested>& nestedExpression() const { return m_xpr; }
 
@@ -234,6 +238,15 @@ class ReshapedImpl_dense<XprType, Rows, Cols, Order, true> : public MapBase<Resh
   }
 
  protected:
+  // outerStride() is the offset of the second inner vector. Only where there is one is it an offset of the nested
+  // expression, and so an Index, but the evaluator reads it in every case.
+  EIGEN_DEVICE_FUNC constexpr void checkOuterStride() const {
+    EIGEN_IF_CONSTEXPR (internal::index_narrower_than_ptrdiff) {
+      const std::ptrdiff_t innerSize = ((Flags & RowMajorBit) == RowMajorBit) ? this->cols() : this->rows();
+      internal::check_strided_extent(0, 0, 0, innerSize * std::ptrdiff_t(m_xpr.innerStride()));
+    }
+  }
+
   XprTypeNested m_xpr;
 };
 

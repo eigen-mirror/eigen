@@ -236,6 +236,36 @@ void test_unaryview_direct_access_product() {
   VERIFY_IS_APPROX(actual, a_values * b_values);
 }
 
+// The strides of a view are those of the nested expression times sizeof(nested scalar) / sizeof(view scalar). The
+// ratio need not be whole for the stride to be: 2 three-byte coefficients are 3 two-byte members apart.
+void test_unaryview_fractional_size_ratio() {
+  struct Pair {
+    char first, second;
+  };
+  struct Pixel {
+    Pair pair;
+    char extra;
+  };
+  static_assert(sizeof(Pixel) == 3 && sizeof(Pair) == 2, "this test needs a size ratio of 3 / 2");
+  using PixelMatrix = Matrix<Pixel, Dynamic, Dynamic, ColMajor>;
+  using Strided = Stride<Dynamic, Dynamic>;
+
+  Pixel buffer[32] = {};
+  Map<PixelMatrix, 0, Strided> pixels(buffer, 3, 4, Strided(6, 2));
+  auto pairs = pixels.unaryViewExpr([](Pixel& pixel) -> Pair& { return pixel.pair; });
+  VERIFY_IS_EQUAL(pairs.innerStride(), Index(3));
+  VERIFY_IS_EQUAL(pairs.outerStride(), Index(9));
+  for (Index j = 0; j < pixels.cols(); ++j)
+    for (Index i = 0; i < pixels.rows(); ++i)
+      VERIFY(pairs.data() + i * pairs.innerStride() + j * pairs.outerStride() == &pixels.coeffRef(i, j).pair);
+
+  Map<PixelMatrix, 0, Strided> flipped(buffer + 22, 3, 4, Strided(-6, -2));
+  auto flippedPairs = flipped.unaryViewExpr([](Pixel& pixel) -> Pair& { return pixel.pair; });
+  VERIFY_IS_EQUAL(flippedPairs.innerStride(), Index(-3));
+  VERIFY_IS_EQUAL(flippedPairs.outerStride(), Index(-9));
+  VERIFY(flippedPairs.data() + 2 * flippedPairs.innerStride() + 3 * flippedPairs.outerStride() == &buffer[0].pair);
+}
+
 void test_unaryview_empty() {
   // An empty view has no coefficient 0, so data() has nothing to apply the functor to.
   struct counting_view_op {
@@ -286,5 +316,6 @@ EIGEN_DECLARE_TEST(unaryviewstride) {
   CALL_SUBTEST_4(test_unaryview_pointer_result());
   CALL_SUBTEST_4(test_unaryview_solve());
   CALL_SUBTEST_4(test_unaryview_direct_access_product());
+  CALL_SUBTEST_4(test_unaryview_fractional_size_ratio());
   CALL_SUBTEST_4(test_unaryview_empty());
 }

@@ -94,9 +94,13 @@ class RefBase : public MapBase<Derived> {
   // Resolves inner stride if default 0.
   static EIGEN_DEVICE_FUNC constexpr Index resolveInnerStride(Index inner) { return inner == 0 ? 1 : inner; }
 
-  // Resolves outer stride if default 0.
-  static EIGEN_DEVICE_FUNC constexpr Index resolveOuterStride(Index inner, Index outer, Index rows, Index cols,
-                                                              bool isVectorAtCompileTime, bool isRowMajor) {
+  // Wide enough for the product of an Index stride and an Index count, where Index is narrower than std::ptrdiff_t.
+  using WideIndex = std::common_type_t<Index, std::ptrdiff_t>;
+
+  // Resolves outer stride if default 0. The derived stride need not be an Index.
+  static EIGEN_DEVICE_FUNC constexpr WideIndex resolveOuterStride(WideIndex inner, WideIndex outer, WideIndex rows,
+                                                                  WideIndex cols, bool isVectorAtCompileTime,
+                                                                  bool isRowMajor) {
     return outer == 0 ? isVectorAtCompileTime ? inner * rows * cols : isRowMajor ? inner * cols : inner * rows : outer;
   }
 
@@ -171,10 +175,11 @@ class RefBase : public MapBase<Derived> {
 
     // If this is a column-major column vector or row-major row vector, the outer-stride
     // is arbitrary, so set it to either the compile-time outer stride or vector size.
-    const Index outer_stride =
-        outer_arbitrary ? (outer_fixed ? Index(StrideType::OuterStrideAtCompileTime) : rows * cols * inner_stride)
-        : swap_stride   ? expr_inner_actual
-                        : expr_outer_actual;
+    // The vector size times the inner stride need not be an Index: check_strided_extent() below rejects it then.
+    const WideIndex outer_stride = outer_arbitrary ? (outer_fixed ? WideIndex(StrideType::OuterStrideAtCompileTime)
+                                                                  : WideIndex(rows) * cols * inner_stride)
+                                   : swap_stride   ? expr_inner_actual
+                                                   : expr_outer_actual;
 
     // Check if given inner/outer strides are compatible with compile-time strides.
     const bool inner_valid = (StrideType::InnerStrideAtCompileTime == Dynamic) ||
@@ -191,8 +196,13 @@ class RefBase : public MapBase<Derived> {
       return false;
     }
 
+    // Kernels form offsets i * stride in Index. An outer_arbitrary outer stride addresses a single inner vector.
+    EIGEN_IF_CONSTEXPR (internal::index_narrower_than_ptrdiff) {
+      internal::check_strided_extent(row_major ? cols : rows, row_major ? rows : cols, inner_stride, outer_stride);
+    }
+
     internal::construct_at<Base>(this, expr.data(), rows, cols);
-    internal::construct_at(&m_stride, (StrideType::OuterStrideAtCompileTime == 0) ? 0 : outer_stride,
+    internal::construct_at(&m_stride, (StrideType::OuterStrideAtCompileTime == 0) ? 0 : Index(outer_stride),
                            (StrideType::InnerStrideAtCompileTime == 0) ? 0 : inner_stride);
     return true;
   }

@@ -17,6 +17,17 @@
 namespace Eigen {
 
 namespace internal {
+// A stride counted in NestedScalar, in units of ViewScalar: stride * sizeNested / sizeView. The product
+// stride * sizeNested need not fit in T, so with stride = a * sizeView + b, |b| < sizeView, the result is formed as
+// a * sizeNested + b * sizeNested / sizeView: both terms have the sign of the result and at most its magnitude.
+template <typename NestedScalar, typename ViewScalar, typename T>
+EIGEN_DEVICE_FUNC constexpr T scale_view_stride(T stride) {
+  constexpr T sizeNested = static_cast<T>(sizeof(NestedScalar));
+  constexpr T sizeView = static_cast<T>(sizeof(ViewScalar));
+  return sizeNested % sizeView == 0 ? stride * (sizeNested / sizeView)
+                                    : (stride / sizeView) * sizeNested + (stride % sizeView) * sizeNested / sizeView;
+}
+
 template <typename ViewOp, typename MatrixType, typename StrideType>
 struct traits<CwiseUnaryView<ViewOp, MatrixType, StrideType> > : traits<MatrixType> {
   using ScalarRef = typename result_of<ViewOp(typename traits<MatrixType>::Scalar&)>::type1;
@@ -77,7 +88,7 @@ class CwiseUnaryViewImpl<ViewOp, MatrixType, StrideType, Dense, false>
     const Index stride = (Base::Flags & DirectAccessBit) && nestedStride != Dynamic
                              ? nestedStride
                              : derived().nestedExpression().innerStride();
-    return stride * Index(sizeof(typename traits<MatrixType>::Scalar)) / Index(sizeof(Scalar));
+    return scale_view_stride<typename traits<MatrixType>::Scalar, Scalar>(stride);
   }
 
   EIGEN_DEVICE_FUNC constexpr Index outerStride() const {
@@ -86,7 +97,7 @@ class CwiseUnaryViewImpl<ViewOp, MatrixType, StrideType, Dense, false>
     const Index stride = (Base::Flags & DirectAccessBit) && nestedStride != Dynamic
                              ? nestedStride
                              : derived().nestedExpression().outerStride();
-    return stride * Index(sizeof(typename traits<MatrixType>::Scalar)) / Index(sizeof(Scalar));
+    return scale_view_stride<typename traits<MatrixType>::Scalar, Scalar>(stride);
   }
 
  protected:
@@ -153,7 +164,9 @@ class CwiseUnaryView : public internal::CwiseUnaryViewImpl<ViewOp, MatrixType, S
   using NestedExpression = internal::remove_all_t<MatrixType>;
 
   explicit EIGEN_DEVICE_FUNC constexpr inline CwiseUnaryView(MatrixType& mat, const ViewOp& func = ViewOp())
-      : m_matrix(mat), m_functor(func) {}
+      : m_matrix(mat), m_functor(func) {
+    checkStrideExtent(internal::bool_constant<(int(internal::traits<CwiseUnaryView>::Flags) & DirectAccessBit) != 0>());
+  }
 
   EIGEN_INHERIT_ASSIGNMENT_OPERATORS(CwiseUnaryView)
 
@@ -172,6 +185,26 @@ class CwiseUnaryView : public internal::CwiseUnaryViewImpl<ViewOp, MatrixType, S
   EIGEN_DEVICE_FUNC constexpr std::remove_reference_t<MatrixTypeNested>& nestedExpression() { return m_matrix; }
 
  protected:
+  EIGEN_DEVICE_FUNC constexpr void checkStrideExtent(std::false_type) const {}
+
+  // The strides are those of the nested expression scaled by the ratio of scalar sizes, e.g. 2 for real(), and
+  // kernels form offsets i * stride in Index.
+  EIGEN_DEVICE_FUNC constexpr void checkStrideExtent(std::true_type) const {
+    EIGEN_IF_CONSTEXPR (internal::index_narrower_than_ptrdiff) {
+      using NestedScalar = typename internal::traits<MatrixType>::Scalar;
+      const bool rowMajor = (int(internal::traits<CwiseUnaryView>::Flags) & RowMajorBit) != 0;
+      const std::ptrdiff_t inner =
+          StrideType::InnerStrideAtCompileTime != 0
+              ? std::ptrdiff_t(StrideType::InnerStrideAtCompileTime)
+              : internal::scale_view_stride<NestedScalar, Scalar>(std::ptrdiff_t(m_matrix.innerStride()));
+      const std::ptrdiff_t outer =
+          StrideType::OuterStrideAtCompileTime != 0
+              ? std::ptrdiff_t(StrideType::OuterStrideAtCompileTime)
+              : internal::scale_view_stride<NestedScalar, Scalar>(std::ptrdiff_t(m_matrix.outerStride()));
+      internal::check_strided_extent(rowMajor ? cols() : rows(), rowMajor ? rows() : cols(), inner, outer);
+    }
+  }
+
   MatrixTypeNested m_matrix;
   ViewOp m_functor;
 };

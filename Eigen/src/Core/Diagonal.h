@@ -89,6 +89,7 @@ class Diagonal : public internal::dense_xpr_base<Diagonal<MatrixType, DiagIndex_
   EIGEN_DEVICE_FUNC constexpr explicit inline Diagonal(MatrixType& matrix, Index a_index = DiagIndex)
       : m_matrix(matrix), m_index(a_index) {
     eigen_assert(a_index <= m_matrix.cols() && -a_index <= m_matrix.rows());
+    checkStride(typename internal::has_direct_access<MatrixType>::type());
   }
 
   EIGEN_INHERIT_ASSIGNMENT_OPERATORS(Diagonal)
@@ -158,6 +159,15 @@ class Diagonal : public internal::dense_xpr_base<Diagonal<MatrixType, DiagIndex_
   // some compilers may fail to optimize std::max etc in case of compile-time constants...
   EIGEN_DEVICE_FUNC constexpr Index rowOffset() const noexcept { return m_index.value() > 0 ? 0 : -m_index.value(); }
   EIGEN_DEVICE_FUNC constexpr Index colOffset() const noexcept { return m_index.value() > 0 ? m_index.value() : 0; }
+  // innerStride() adds the strides of the nested expression. That sum is a difference of two of its coefficient
+  // offsets, and so an Index, only where the diagonal has two coefficients. The tag is whether m_matrix has strides.
+  EIGEN_DEVICE_FUNC constexpr void checkStride(std::false_type) const {}
+  EIGEN_DEVICE_FUNC constexpr void checkStride(std::true_type) const {
+    EIGEN_IF_CONSTEXPR (internal::index_narrower_than_ptrdiff) {
+      internal::check_strided_extent(
+          0, 0, std::ptrdiff_t(m_matrix.outerStride()) + std::ptrdiff_t(m_matrix.innerStride()), 0);
+    }
+  }
   // trigger a compile-time error if someone try to call packet
   template <int LoadMode>
   typename MatrixType::PacketReturnType packet(Index) const;

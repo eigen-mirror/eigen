@@ -213,7 +213,14 @@ class IndexedViewImpl<XprType, RowIndices, ColIndices, StorageKind, true>
   EIGEN_INHERIT_ASSIGNMENT_OPERATORS(IndexedViewImpl)
 
   template <typename T0, typename T1>
-  IndexedViewImpl(XprType& xpr, const T0& rowIndices, const T1& colIndices) : Base(xpr, rowIndices, colIndices) {}
+  IndexedViewImpl(XprType& xpr, const T0& rowIndices, const T1& colIndices) : Base(xpr, rowIndices, colIndices) {
+    // A stride is increment * nested stride, the offset between two consecutive indices. Only where the view has two
+    // indices along that dimension is it a difference of offsets of the nested expression, and so an Index.
+    EIGEN_IF_CONSTEXPR (index_narrower_than_ptrdiff) {
+      check_strided_extent(0, 0, std::ptrdiff_t(rowIncrement()) * std::ptrdiff_t(this->nestedExpression().rowStride()),
+                           std::ptrdiff_t(colIncrement()) * std::ptrdiff_t(this->nestedExpression().colStride()));
+    }
+  }
 
   Index rowIncrement() const {
     EIGEN_IF_CONSTEXPR (traits<Derived>::RowIncr != DynamicIndex && traits<Derived>::RowIncr != Undefined) {

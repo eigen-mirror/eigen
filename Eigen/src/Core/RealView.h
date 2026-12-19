@@ -306,7 +306,9 @@ class RealView : public internal::dense_xpr_base<RealView<Xpr>>::type {
   using Scalar = typename ExpressionTraits::Scalar;
   using Nested = RealView;
 
-  EIGEN_DEVICE_FUNC explicit RealView(Xpr& xpr) : m_xpr(xpr) {}
+  EIGEN_DEVICE_FUNC explicit RealView(Xpr& xpr) : m_xpr(xpr) {
+    checkExtent(typename internal::has_direct_access<Xpr>::type());
+  }
   EIGEN_DEVICE_FUNC constexpr Index rows() const noexcept { return Xpr::IsRowMajor ? m_xpr.rows() : 2 * m_xpr.rows(); }
   EIGEN_DEVICE_FUNC constexpr Index cols() const noexcept { return Xpr::IsRowMajor ? 2 * m_xpr.cols() : m_xpr.cols(); }
   EIGEN_DEVICE_FUNC constexpr Index size() const noexcept { return 2 * m_xpr.size(); }
@@ -385,6 +387,30 @@ class RealView : public internal::dense_xpr_base<RealView<Xpr>>::type {
 
  protected:
   friend struct internal::evaluator<RealView>;
+
+  // The inner dimension and size() double, and where m_xpr has strides, so does outerStride(). All must stay
+  // Indices. With direct access, kernels also form offsets i * stride in Index from the doubled outer stride.
+  // The tag is whether m_xpr has direct access, and with it an outer stride.
+  EIGEN_DEVICE_FUNC void checkExtent(std::false_type) const {
+    EIGEN_IF_CONSTEXPR (internal::index_narrower_than_ptrdiff) {
+      internal::check_strided_extent(2 * std::ptrdiff_t(Xpr::IsRowMajor ? m_xpr.cols() : m_xpr.rows()),
+                                     Xpr::IsRowMajor ? m_xpr.rows() : m_xpr.cols(), 0, 0);
+    }
+  }
+  EIGEN_DEVICE_FUNC void checkExtent(std::true_type) const {
+    EIGEN_IF_CONSTEXPR (internal::index_narrower_than_ptrdiff) {
+      const std::ptrdiff_t innerCount = 2 * std::ptrdiff_t(Xpr::IsRowMajor ? m_xpr.cols() : m_xpr.rows());
+      const std::ptrdiff_t outerCount = Xpr::IsRowMajor ? m_xpr.rows() : m_xpr.cols();
+      const std::ptrdiff_t outerStride = 2 * std::ptrdiff_t(m_xpr.outerStride());
+      EIGEN_IF_CONSTEXPR ((int(ExpressionTraits::Flags) & DirectAccessBit) != 0) {
+        internal::check_strided_extent(innerCount, outerCount, 1, outerStride);
+      } else {
+        // Nothing addresses coefficients through outerStride(), so only the stride itself is bounded.
+        internal::check_strided_extent(innerCount, outerCount, 0, 0);
+        internal::check_strided_extent(0, 0, 0, outerStride);
+      }
+    }
+  }
   typename internal::ref_selector<Xpr>::non_const_type m_xpr;
 };
 
