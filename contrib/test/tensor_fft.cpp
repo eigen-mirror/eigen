@@ -177,7 +177,7 @@ template <int DataLayout, typename RealScalar, bool isComplexInput, int FFTResul
 static void test_fft_real_input_energy() {
   Eigen::DSizes<ptrdiff_t, TensorRank> dimensions;
   ptrdiff_t total_size = 1;
-  for (int i = 0; i < TensorRank; ++i) {
+  for (std::size_t i = 0; i < TensorRank; ++i) {
     dimensions[i] = rand() % 20 + 1;
     total_size *= dimensions[i];
   }
@@ -191,7 +191,7 @@ static void test_fft_real_input_energy() {
 
   array<ptrdiff_t, TensorRank> fft;
   for (int i = 0; i < TensorRank; ++i) {
-    fft[i] = i;
+    fft[static_cast<std::size_t>(i)] = i;
   }
 
   using OutputScalar = std::conditional_t<FFTResultType == Eigen::BothParts, std::complex<RealScalar>, RealScalar>;
@@ -214,9 +214,9 @@ static void test_fft_real_input_energy() {
   }
 
   if (FFTDirection == FFT_FORWARD) {
-    VERIFY_IS_APPROX(energy_original, energy_after_fft / total_size);
+    VERIFY_IS_APPROX(energy_original, energy_after_fft / RealScalar(total_size));
   } else {
-    VERIFY_IS_APPROX(energy_original, energy_after_fft * total_size);
+    VERIFY_IS_APPROX(energy_original, energy_after_fft * RealScalar(total_size));
   }
 }
 
@@ -369,10 +369,10 @@ static void test_fft_non_power_of_2_accuracy(int n) {
   using WideComplex = std::complex<long double>;
   const long double two_pi = 2 * std::acos(-1.L);
   const long double sign = FFTDirection == FFT_FORWARD ? -1.L : 1.L;
-  std::vector<WideComplex> twiddles(n);
+  std::vector<WideComplex> twiddles(static_cast<std::size_t>(n));
   for (int k = 0; k < n; ++k) {
     const long double angle = sign * two_pi * k / n;
-    twiddles[k] = WideComplex(std::cos(angle), std::sin(angle));
+    twiddles[static_cast<std::size_t>(k)] = WideComplex(std::cos(angle), std::sin(angle));
   }
   Tensor<Complex, 1> input(n);
   for (int i = 0; i < n; ++i) {
@@ -386,7 +386,7 @@ static void test_fft_non_power_of_2_accuracy(int n) {
   for (int k = 0; k < n; ++k) {
     WideComplex expected = 0;
     for (int j = 0; j < n; ++j) {
-      expected += WideComplex(input(j)) * twiddles[(static_cast<long long>(j) * k) % n];
+      expected += WideComplex(input(j)) * twiddles[static_cast<std::size_t>((static_cast<long long>(j) * k) % n)];
     }
     if (FFTDirection == FFT_REVERSE) expected /= n;
     max_error = (std::max)(max_error, std::abs(WideComplex(output(k)) - expected));

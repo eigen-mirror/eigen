@@ -144,7 +144,7 @@ static void test_const_slice() {
   DSizes<DenseIndex, 1> offsets;
   offsets[0] = 0;
   TensorRef<const Tensor<const T, 1>> slice_ref(m.slice(offsets, m.dimensions()));
-  VERIFY_IS_EQUAL(slice_ref(0), 42);
+  VERIFY_IS_EQUAL(slice_ref(0), b[0]);
 }
 
 template <typename T, int DataLayout>

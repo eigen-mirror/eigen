@@ -168,7 +168,7 @@ class TensorChippingOp : public TensorBase<TensorChippingOp<DimId, XprType> > {
   }
 
   EIGEN_DEVICE_FUNC const Index offset() const { return m_offset; }
-  EIGEN_DEVICE_FUNC const Index dim() const { return m_dim.actualDim(); }
+  EIGEN_DEVICE_FUNC const Index dim() const { return internal::convert_index<Index>(m_dim.actualDim()); }
 
   EIGEN_DEVICE_FUNC const internal::remove_all_t<typename XprType::Nested>& expression() const { return m_xpr; }
 
@@ -232,52 +232,31 @@ struct TensorEvaluator<const TensorChippingOp<DimId, ArgType>, Device> {
     EIGEN_STATIC_ASSERT((NumInputDims >= 1), YOU_MADE_A_PROGRAMMING_MISTAKE);
 
     const typename TensorEvaluator<ArgType, Device>::Dimensions& input_dims = m_impl.dimensions();
-    eigen_assert(NumInputDims > m_dim.actualDim() && op.offset() < input_dims[m_dim.actualDim()]);
+    const auto chip_dim = static_cast<std::size_t>(m_dim.actualDim());
+    eigen_assert(chip_dim < NumInputDims && op.offset() < input_dims[chip_dim]);
 
-    int j = 0;
-    for (int i = 0; i < NumInputDims; ++i) {
-      if (i != m_dim.actualDim()) {
-        m_dimensions[j] = input_dims[i];
-        ++j;
-      }
+    constexpr bool IsColMajor = static_cast<int>(Layout) == static_cast<int>(ColMajor);
+    const std::size_t inner_dims = IsColMajor ? chip_dim : NumDims - chip_dim;
+    bool empty = false;
+    bool outer_singleton = true;
+    for (std::size_t i = 0; i < NumDims; ++i) {
+      const Index extent = input_dims[i < chip_dim ? i : i + 1];
+      m_dimensions[i] = extent;
+      empty |= extent == 0;
+      if (IsColMajor ? i >= chip_dim : i < chip_dim) outer_singleton &= extent == 1;
     }
 
-    m_stride = 1;
-    m_inputStride = 1;
-    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      for (int i = 0; i < m_dim.actualDim(); ++i) {
-        m_stride *= input_dims[i];
-        m_inputStride *= input_dims[i];
-      }
-    } else {
-      for (int i = NumInputDims - 1; i > m_dim.actualDim(); --i) {
-        m_stride *= input_dims[i];
-        m_inputStride *= input_dims[i];
-      }
+    // A partial stride can overflow before reaching a zero extent in an empty tensor.
+    m_stride = empty ? 0 : 1;
+    for (std::size_t i = 0; i < inner_dims; ++i) {
+      m_stride *= m_dimensions[IsColMajor ? i : NumDims - i - 1];
     }
-    m_inputStride *= input_dims[m_dim.actualDim()];
+    m_inputStride = m_stride * input_dims[chip_dim];
     m_inputOffset = m_stride * op.offset();
 
-    // Check if chipping is effectively inner or outer: product of dimensions
-    // before or after the chipped dimension is `1`, or the chipped dimension itself has size `1`.
-    Index after_chipped_dim_product = 1;
-    for (int i = static_cast<int>(m_dim.actualDim()) + 1; i < NumInputDims; ++i) {
-      after_chipped_dim_product *= input_dims[i];
-    }
-
-    Index before_chipped_dim_product = 1;
-    for (int i = 0; i < m_dim.actualDim(); ++i) {
-      before_chipped_dim_product *= input_dims[i];
-    }
-
-    const bool is_trivial_chip_dim = input_dims[m_dim.actualDim()] == 1;
-    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      m_isEffectivelyInnerChipping = (before_chipped_dim_product == 1) && !is_trivial_chip_dim;
-      m_isEffectivelyOuterChipping = (after_chipped_dim_product == 1) || is_trivial_chip_dim;
-    } else {
-      m_isEffectivelyInnerChipping = (after_chipped_dim_product == 1) && !is_trivial_chip_dim;
-      m_isEffectivelyOuterChipping = (before_chipped_dim_product == 1) || is_trivial_chip_dim;
-    }
+    const bool trivial = input_dims[chip_dim] == 1;
+    m_isEffectivelyInnerChipping = m_stride == 1 && !trivial;
+    m_isEffectivelyOuterChipping = outer_singleton || trivial;
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_dimensions; }
@@ -464,24 +443,14 @@ struct TensorEvaluator<const TensorChippingOp<DimId, ArgType>, Device> {
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE TensorBlock block(TensorBlockDesc& desc, TensorBlockScratch& scratch,
                                                           bool root_of_expr_ast = false) const {
-    const Index chip_dim = m_dim.actualDim();
-
-    DSizes<Index, NumInputDims> input_block_dims;
-    input_block_dims[chip_dim] = 1;
-    for (int i = 0; i < NumDims; ++i) {
-      input_block_dims[i < chip_dim ? i : i + 1] = desc.dimension(i);
-    }
+    const auto input_block_dims = expandChipDimension(desc.dimensions(), 1);
 
     ArgTensorBlockDesc arg_desc(srcCoeff(desc.offset()), input_block_dims);
 
     // Try to reuse destination buffer for materializing argument block.
     if (desc.HasDestinationBuffer()) {
-      DSizes<Index, NumInputDims> arg_destination_strides;
-      arg_destination_strides[chip_dim] = 0;  // The size-one chipped dimension does not use its stride.
-      for (int i = 0; i < NumDims; ++i) {
-        arg_destination_strides[i < chip_dim ? i : i + 1] = desc.destination().strides()[i];
-      }
-
+      // The size-one chipped dimension does not use its stride.
+      const auto arg_destination_strides = expandChipDimension(desc.destination().strides(), 0);
       arg_desc.template AddDestinationBuffer<Layout>(desc.destination().template data<ScalarNoConst>(),
                                                      arg_destination_strides);
     }
@@ -521,6 +490,15 @@ struct TensorEvaluator<const TensorChippingOp<DimId, ArgType>, Device> {
   }
 
  protected:
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE DSizes<Index, NumInputDims> expandChipDimension(const Dimensions& dims,
+                                                                                        Index value) const {
+    const auto chip_dim = static_cast<std::size_t>(m_dim.actualDim());
+    DSizes<Index, NumInputDims> result;
+    result[chip_dim] = value;
+    for (std::size_t i = 0; i < NumDims; ++i) result[i < chip_dim ? i : i + 1] = dims[i];
+    return result;
+  }
+
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Index srcCoeff(Index index) const {
     EIGEN_IF_CONSTEXPR (IsInnerChipping) {
       return srcCoeffInnerChipping(index);
@@ -667,13 +645,7 @@ struct TensorEvaluator<TensorChippingOp<DimId, ArgType>, Device>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void writeBlock(const TensorBlockDesc& desc, const TensorBlock& block) {
     eigen_assert(this->m_impl.data() != nullptr);
 
-    const Index chip_dim = this->m_dim.actualDim();
-
-    DSizes<Index, NumInputDims> input_block_dims;
-    input_block_dims[chip_dim] = 1;
-    for (int i = 0; i < NumDims; ++i) {
-      input_block_dims[i < chip_dim ? i : i + 1] = desc.dimension(i);
-    }
+    const auto input_block_dims = this->expandChipDimension(desc.dimensions(), 1);
 
     using TensorBlockExpr = TensorReshapingOp<const DSizes<Index, NumInputDims>, const typename TensorBlock::XprType>;
 

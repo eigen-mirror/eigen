@@ -56,14 +56,14 @@ struct DimInitializer {
                                     const array<bool, internal::array_size<InputDims>::value>& reduced,
                                     OutputDims* output_dims, ReducedDims* reduced_dims) {
     const int NumInputDims = internal::array_size<InputDims>::value;
-    int outputIndex = 0;
-    int reduceIndex = 0;
-    for (int i = 0; i < NumInputDims; ++i) {
+    std::size_t outputIndex = 0;
+    std::size_t reduceIndex = 0;
+    for (std::size_t i = 0; i < NumInputDims; ++i) {
       if (reduced[i]) {
-        (*reduced_dims)[reduceIndex] = input_dims[i];
+        (*reduced_dims)[reduceIndex] = internal::dimension_at(input_dims, i);
         ++reduceIndex;
       } else {
-        (*output_dims)[outputIndex] = input_dims[i];
+        (*output_dims)[outputIndex] = internal::dimension_at(input_dims, i);
         ++outputIndex;
       }
     }
@@ -76,8 +76,8 @@ struct DimInitializer<Sizes<> > {
   EIGEN_DEVICE_FUNC static void run(const InputDims& input_dims, const array<bool, Rank>&, Sizes<>*,
                                     array<Index, Rank>* reduced_dims) {
     const int NumInputDims = internal::array_size<InputDims>::value;
-    for (int i = 0; i < NumInputDims; ++i) {
-      (*reduced_dims)[i] = input_dims[i];
+    for (std::size_t i = 0; i < NumInputDims; ++i) {
+      (*reduced_dims)[i] = internal::dimension_at(input_dims, i);
     }
   }
 };
@@ -405,7 +405,8 @@ struct FullReducer<Self, Op, ThreadPoolDevice, Vectorizable> {
     }
     const TensorOpCost cost = self.m_impl.costPerCoeff(Vectorizable) +
                               TensorOpCost(0, 0, internal::functor_traits<Op>::Cost, Vectorizable, PacketSize);
-    const Index num_threads = TensorCostModel<ThreadPoolDevice>::numThreads(num_coeffs, cost, device.numThreads());
+    const Index num_threads =
+        TensorCostModel<ThreadPoolDevice>::numThreads(static_cast<double>(num_coeffs), cost, device.numThreads());
     if (num_threads == 1) {
       *output = InnerMostDimReducer<Self, Op, Vectorizable>::reduce(self, 0, num_coeffs, reducer);
       return;
@@ -416,7 +417,7 @@ struct FullReducer<Self, Op, ThreadPoolDevice, Vectorizable> {
 
     // Everything that can throw before the first shard is enqueued comes before the barrier: its destructor requires
     // that all notifications have arrived.
-    MaxSizeVector<typename Self::CoeffReturnType> shards(numblocks, reducer.initialize());
+    MaxSizeVector<typename Self::CoeffReturnType> shards(static_cast<std::size_t>(numblocks), reducer.initialize());
     typename Self::CoeffReturnType finalShard;
     Barrier barrier(internal::convert_index<unsigned int>(numblocks));
     // The enqueued shards reference this frame, the reducer and the caller's evaluator, so an exception from
@@ -425,7 +426,8 @@ struct FullReducer<Self, Op, ThreadPoolDevice, Vectorizable> {
     EIGEN_TRY {
       for (Index i = 0; i < numblocks; ++i) {
         auto run_shard = [i, blocksize, &self, &barrier, &shards, &reducer]() {
-          shards[i] = InnerMostDimReducer<Self, Op, Vectorizable>::reduce(self, i * blocksize, blocksize, reducer);
+          shards[static_cast<std::size_t>(i)] =
+              InnerMostDimReducer<Self, Op, Vectorizable>::reduce(self, i * blocksize, blocksize, reducer);
           barrier.Notify();
         };
         device.enqueue(std::move(run_shard));
@@ -447,7 +449,7 @@ struct FullReducer<Self, Op, ThreadPoolDevice, Vectorizable> {
     barrier.Wait();
 
     for (Index i = 0; i < numblocks; ++i) {
-      reducer.reduce(shards[i], &finalShard);
+      reducer.reduce(shards[static_cast<std::size_t>(i)], &finalShard);
     }
     *output = reducer.finalize(finalShard);
   }
@@ -673,7 +675,7 @@ struct TensorReductionEvaluatorBase<const TensorReductionOp<Op, Dims, ArgType, M
                         YOU_MADE_A_PROGRAMMING_MISTAKE);
 
     // Build the bitmap indicating if an input dimension is reduced or not.
-    for (int i = 0; i < NumInputDims; ++i) {
+    for (std::size_t i = 0; i < NumInputDims; ++i) {
       m_reduced[i] = false;
     }
     for (int i = 0; i < NumReducedDims; ++i) {
@@ -689,15 +691,17 @@ struct TensorReductionEvaluatorBase<const TensorReductionOp<Op, Dims, ArgType, M
     EIGEN_IF_CONSTEXPR (NumOutputDims > 0) {
       EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
         m_outputStrides[0] = 1;
-        for (int i = 1; i < NumOutputDims; ++i) {
-          m_outputStrides[i] = m_outputStrides[i - 1] * m_dimensions[i - 1];
+        for (std::size_t i = 1; i < NumOutputDims; ++i) {
+          m_outputStrides[i] = m_outputStrides[i - 1] * internal::dimension_at(m_dimensions, i - 1);
           m_fastOutputStrides[i] = internal::TensorIntDivisor<Index>(m_outputStrides[i] > 0 ? m_outputStrides[i] : 1);
         }
       } else {
         m_outputStrides[static_cast<size_t>(NumOutputDims - 1)] = 1;
-        for (int i = NumOutputDims - 2; i >= 0; --i) {
-          m_outputStrides[i] = m_outputStrides[i + 1] * m_dimensions[i + 1];
-          m_fastOutputStrides[i] = internal::TensorIntDivisor<Index>(m_outputStrides[i] > 0 ? m_outputStrides[i] : 1);
+        for (std::size_t i = NumOutputDims; i > 1;) {
+          --i;
+          m_outputStrides[i - 1] = m_outputStrides[i] * internal::dimension_at(m_dimensions, i);
+          m_fastOutputStrides[i - 1] =
+              internal::TensorIntDivisor<Index>(m_outputStrides[i - 1] > 0 ? m_outputStrides[i - 1] : 1);
         }
       }
     }
@@ -707,25 +711,25 @@ struct TensorReductionEvaluatorBase<const TensorReductionOp<Op, Dims, ArgType, M
       array<Index, NumInputDims> input_strides;
       EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
         input_strides[0] = 1;
-        for (int i = 1; i < NumInputDims; ++i) {
-          input_strides[i] = input_strides[i - 1] * input_dims[i - 1];
+        for (std::size_t i = 1; i < NumInputDims; ++i) {
+          input_strides[i] = input_strides[i - 1] * internal::dimension_at(input_dims, i - 1);
         }
       } else {
         input_strides.back() = 1;
-        for (int i = NumInputDims - 2; i >= 0; --i) {
-          input_strides[i] = input_strides[i + 1] * input_dims[i + 1];
+        for (std::size_t i = NumInputDims; i > 1;) {
+          --i;
+          input_strides[i - 1] = input_strides[i] * internal::dimension_at(input_dims, i);
         }
       }
 
-      int outputIndex = 0;
-      int reduceIndex = 0;
-      for (int i = 0; i < NumInputDims; ++i) {
+      std::size_t outputIndex = 0;
+      std::size_t reduceIndex = 0;
+      for (std::size_t i = 0; i < NumInputDims; ++i) {
         if (m_reduced[i]) {
           m_reducedStrides[reduceIndex] = input_strides[i];
           ++reduceIndex;
         } else {
           m_preservedStrides[outputIndex] = input_strides[i];
-          m_output_to_input_dim_map[outputIndex] = i;
           ++outputIndex;
         }
       }
@@ -744,8 +748,9 @@ struct TensorReductionEvaluatorBase<const TensorReductionOp<Op, Dims, ArgType, M
     // Runtime mirror of the static `ReducingInnerMostDims` predicate, set when
     // the reduce dims aren't statically known (e.g. a plain std::array).
     m_reducingInnerMostDims = (NumReducedDims > 0);
-    for (int i = 0; i < NumReducedDims && m_reducingInnerMostDims; ++i) {
-      const int axis = (static_cast<int>(Layout) == static_cast<int>(ColMajor)) ? i : NumInputDims - 1 - i;
+    for (std::size_t i = 0; i < NumReducedDims && m_reducingInnerMostDims; ++i) {
+      const std::size_t axis =
+          (static_cast<int>(Layout) == static_cast<int>(ColMajor)) ? i : static_cast<std::size_t>(NumInputDims) - 1 - i;
       if (!m_reduced[axis]) m_reducingInnerMostDims = false;
     }
   }
@@ -759,9 +764,7 @@ struct TensorReductionEvaluatorBase<const TensorReductionOp<Op, Dims, ArgType, M
                             ((RunningOnGPU && (m_device.majorDeviceVersion() >= 3)) || !RunningOnGPU))) {
         bool need_assign = false;
         if (!data) {
-          m_result = static_cast<EvaluatorPointerType>(
-              m_device.get((CoeffReturnType*)m_device.allocate_temp(sizeof(CoeffReturnType))));
-          data = m_result;
+          data = allocateResult(1);
           need_assign = true;
         }
         Op reducer(m_reducer);
@@ -774,11 +777,11 @@ struct TensorReductionEvaluatorBase<const TensorReductionOp<Op, Dims, ArgType, M
     EIGEN_IF_CONSTEXPR (RunningOnGPU || RunningOnSycl) {
       if ((RunningOnGPU && (m_device.majorDeviceVersion() >= 3)) || (RunningOnSycl)) {
         bool reducing_inner_dims = true;
-        for (int i = 0; i < NumReducedDims; ++i) {
+        for (std::size_t i = 0; i < NumReducedDims; ++i) {
           EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
             reducing_inner_dims &= m_reduced[i];
           } else {
-            reducing_inner_dims &= m_reduced[NumInputDims - 1 - i];
+            reducing_inner_dims &= m_reduced[static_cast<std::size_t>(NumInputDims) - 1 - i];
           }
         }
         EIGEN_IF_CONSTEXPR ((internal::InnerReducer<Self, Op, Device>::HasOptimizedImplementation)) {
@@ -789,9 +792,7 @@ struct TensorReductionEvaluatorBase<const TensorReductionOp<Op, Dims, ArgType, M
               if ((num_coeffs_to_preserve < 1024 && num_values_to_reduce > num_coeffs_to_preserve &&
                    num_values_to_reduce > 128) ||
                   (RunningOnSycl)) {
-                data = static_cast<EvaluatorPointerType>(m_device.get(
-                    (CoeffReturnType*)m_device.allocate_temp(sizeof(CoeffReturnType) * num_coeffs_to_preserve)));
-                m_result = data;
+                data = allocateResult(num_coeffs_to_preserve);
               } else {
                 return true;
               }
@@ -812,9 +813,9 @@ struct TensorReductionEvaluatorBase<const TensorReductionOp<Op, Dims, ArgType, M
         }
 
         bool preserving_inner_dims = true;
-        for (int i = 0; i < NumReducedDims; ++i) {
+        for (std::size_t i = 0; i < NumReducedDims; ++i) {
           EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-            preserving_inner_dims &= m_reduced[NumInputDims - 1 - i];
+            preserving_inner_dims &= m_reduced[static_cast<std::size_t>(NumInputDims) - 1 - i];
           } else {
             preserving_inner_dims &= m_reduced[i];
           }
@@ -827,9 +828,7 @@ struct TensorReductionEvaluatorBase<const TensorReductionOp<Op, Dims, ArgType, M
               if ((num_coeffs_to_preserve < 1024 && num_values_to_reduce > num_coeffs_to_preserve &&
                    num_values_to_reduce > 32) ||
                   (RunningOnSycl)) {
-                data = static_cast<EvaluatorPointerType>(m_device.get(
-                    (CoeffReturnType*)m_device.allocate_temp(sizeof(CoeffReturnType) * num_coeffs_to_preserve)));
-                m_result = data;
+                data = allocateResult(num_coeffs_to_preserve);
               } else {
                 return true;
               }
@@ -855,9 +854,7 @@ struct TensorReductionEvaluatorBase<const TensorReductionOp<Op, Dims, ArgType, M
           const Index num_values_to_reduce = internal::array_prod(m_reducedDims);
           const Index num_coeffs_to_preserve = static_cast<Index>(internal::array_prod(m_dimensions));
           if (!data) {
-            data = static_cast<EvaluatorPointerType>(m_device.get(
-                (CoeffReturnType*)m_device.allocate_temp(sizeof(CoeffReturnType) * num_coeffs_to_preserve)));
-            m_result = data;
+            data = allocateResult(num_coeffs_to_preserve);
           }
           Op reducer(m_reducer);
           internal::GenericReducer<Self, Op, Device>::run(*this, reducer, m_device, data, num_values_to_reduce,
@@ -979,8 +976,9 @@ struct TensorReductionEvaluatorBase<const TensorReductionOp<Op, Dims, ArgType, M
       }
     }
     const Index num_values_to_reduce = internal::array_prod(m_reducedDims);
-    const double compute_cost = num_values_to_reduce * internal::functor_traits<Op>::Cost;
-    return m_impl.costPerCoeff(vectorized) * num_values_to_reduce +
+    const double compute_cost =
+        static_cast<double>(num_values_to_reduce) * static_cast<double>(internal::functor_traits<Op>::Cost);
+    return m_impl.costPerCoeff(vectorized) * static_cast<double>(num_values_to_reduce) +
            TensorOpCost(0, 0, compute_cost, vectorized, PacketSize);
   }
 
@@ -989,6 +987,11 @@ struct TensorReductionEvaluatorBase<const TensorReductionOp<Op, Dims, ArgType, M
   EIGEN_DEVICE_FUNC const Device& device() const { return m_device; }
 
  private:
+  EIGEN_STRONG_INLINE EvaluatorPointerType allocateResult(Index count) {
+    m_result = static_cast<EvaluatorPointerType>(internal::allocate_tensor_result<CoeffReturnType>(m_device, count));
+    return m_result;
+  }
+
   template <int, typename, typename>
   friend struct internal::GenericDimReducer;
   template <typename, typename, bool, bool>
@@ -1039,7 +1042,8 @@ struct TensorReductionEvaluatorBase<const TensorReductionOp<Op, Dims, ArgType, M
     // TBD: optimize the case where we preserve the innermost dimensions.
     Index startInput = 0;
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      for (int i = NumOutputDims - 1; i > 0; --i) {
+      for (std::size_t i = NumOutputDims; i > 1;) {
+        --i;
         // This is index_i in the output tensor.
         const Index idx = index / m_outputStrides[i];
         startInput += idx * m_preservedStrides[i];
@@ -1052,7 +1056,7 @@ struct TensorReductionEvaluatorBase<const TensorReductionOp<Op, Dims, ArgType, M
         startInput += index * m_preservedStrides[0];
       }
     } else {
-      for (int i = 0; i < NumOutputDims - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < NumOutputDims; ++i) {
         // This is index_i in the output tensor.
         const Index idx = index / m_outputStrides[i];
         startInput += idx * m_preservedStrides[i];
@@ -1077,8 +1081,6 @@ struct TensorReductionEvaluatorBase<const TensorReductionOp<Op, Dims, ArgType, M
   array<Index, (std::max)(NumOutputDims, 1)> m_outputStrides;
   array<internal::TensorIntDivisor<Index>, (std::max)(NumOutputDims, 1)> m_fastOutputStrides;
   array<Index, (std::max)(NumPreservedStrides, 1)> m_preservedStrides;
-  // Map from output to input dimension index.
-  array<Index, (std::max)(NumOutputDims, 1)> m_output_to_input_dim_map;
   // How many values go into each reduction
   Index m_numValuesToReduce;
 

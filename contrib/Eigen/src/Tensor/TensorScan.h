@@ -384,7 +384,7 @@ struct TensorEvaluator<const TensorScanOp<Op, ArgType>, Device> {
         m_device(device),
         m_exclusive(op.exclusive()),
         m_accumulator(op.accumulator()),
-        m_size(m_impl.dimensions()[op.axis()]),
+        m_size(m_impl.dimensions()[static_cast<std::size_t>(op.axis())]),
         m_stride(1),
         m_consume_dim(op.axis()),
         m_output(nullptr) {
@@ -396,7 +396,7 @@ struct TensorEvaluator<const TensorScanOp<Op, ArgType>, Device> {
     const Dimensions& dims = m_impl.dimensions();
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       for (int i = 0; i < op.axis(); ++i) {
-        m_stride = m_stride * dims[i];
+        m_stride = m_stride * dims[static_cast<std::size_t>(i)];
       }
     } else {
       // dims can only be indexed through unsigned integers,
@@ -435,13 +435,13 @@ struct TensorEvaluator<const TensorScanOp<Op, ArgType>, Device> {
       if (data) {
         launcher(*this, data);
       } else {
-        const Index total_size = internal::array_prod(dimensions());
+        const Index total_size = internal::checked_array_prod(dimensions());
         m_output = static_cast<EvaluatorPointerType>(
-            m_device.get((Scalar*)m_device.allocate_temp(total_size * sizeof(Scalar))));
+            m_device.get((Scalar*)m_device.allocate_temp(internal::allocation_bytes<Scalar>(total_size))));
         // The launcher writes the temporary by assignment, so scalars that require initialization must be constructed
         // first. cleanup() destructs them.
         EIGEN_IF_CONSTEXPR (internal::temporaries_need_construction<Scalar, Device>::value) {
-          EIGEN_TRY { internal::default_construct_elements_of_array(m_output, total_size); }
+          EIGEN_TRY { internal::default_construct_elements_of_array(m_output, static_cast<std::size_t>(total_size)); }
           EIGEN_CATCH(...) {
             m_device.deallocate_temp(m_output);
             m_output = nullptr;
@@ -486,7 +486,7 @@ struct TensorEvaluator<const TensorScanOp<Op, ArgType>, Device> {
   EIGEN_STRONG_INLINE void cleanup() {
     if (m_output) {
       EIGEN_IF_CONSTEXPR (internal::temporaries_need_construction<Scalar, Device>::value) {
-        internal::destruct_elements_of_array(m_output, internal::array_prod(dimensions()));
+        internal::destruct_elements_of_array(m_output, static_cast<std::size_t>(internal::array_prod(dimensions())));
       }
       m_device.deallocate_temp(m_output);
       m_output = nullptr;

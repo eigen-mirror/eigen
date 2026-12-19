@@ -21,8 +21,8 @@ static void test_assign() {
   const TensorMap<Tensor<float, 2>> mat2(data2, 2, 3);
 
   for (int i = 0; i < 6; ++i) {
-    data1[i] = i;
-    data2[i] = -i;
+    data1[i] = static_cast<float>(i);
+    data2[i] = static_cast<float>(-i);
   }
 
   Tensor<float, 2> rslt1;
@@ -55,8 +55,8 @@ static void test_plus() {
   TensorMap<Tensor<float, 2>> mat2(data2, 2, 3);
 
   for (int i = 0; i < 6; ++i) {
-    data1[i] = i;
-    data2[i] = -i;
+    data1[i] = static_cast<float>(i);
+    data2[i] = static_cast<float>(-i);
   }
 
   Tensor<float, 2> sum1;
@@ -79,8 +79,8 @@ static void test_plus_equal() {
   TensorMap<Tensor<float, 2>> mat2(data2, 2, 3);
 
   for (int i = 0; i < 6; ++i) {
-    data1[i] = i;
-    data2[i] = -i;
+    data1[i] = static_cast<float>(i);
+    data2[i] = static_cast<float>(-i);
   }
   mat2 += mat1;
 

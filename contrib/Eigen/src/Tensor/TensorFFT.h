@@ -169,35 +169,32 @@ struct TensorEvaluator<const TensorFFTOp<FFT, ArgType, FFTResultType, FFTDir>, D
   EIGEN_STRONG_INLINE TensorEvaluator(const XprType& op, const Device& device)
       : m_fft(op.fft()), m_impl(op.expression(), device), m_data(nullptr), m_device(device) {
     const typename TensorEvaluator<ArgType, Device>::Dimensions& input_dims = m_impl.dimensions();
-    for (int i = 0; i < NumDims; ++i) {
+    for (std::size_t i = 0; i < NumDims; ++i) {
       eigen_assert(input_dims[i] > 0);
       m_dimensions[i] = input_dims[i];
     }
 
-    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      m_strides[0] = 1;
-      for (int i = 1; i < NumDims; ++i) {
-        m_strides[i] = m_strides[i - 1] * m_dimensions[i - 1];
-      }
-    } else {
-      m_strides[NumDims - 1] = 1;
-      for (int i = NumDims - 2; i >= 0; --i) {
-        m_strides[i] = m_strides[i + 1] * m_dimensions[i + 1];
-      }
-    }
-    m_size = m_dimensions.TotalSize();
+    m_size = internal::checked_array_prod(m_dimensions);
+    m_strides = internal::strides<Layout>(m_dimensions);
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_dimensions; }
 
   EIGEN_STRONG_INLINE bool evalSubExprsIfNeeded(EvaluatorPointerType data) {
+    // Validate all workspaces before evaluating the input or allocating any temporary.
+    internal::allocation_bytes<ComplexScalar>(m_size);
+    for (std::size_t i = 0; i < m_fft.size(); ++i) {
+      const Index dim = m_fft[i];
+      eigen_assert(dim >= 0 && dim < NumDims);
+      const Index length = m_dimensions[static_cast<std::size_t>(dim)];
+      if (length > 1 && !isPowerOfTwo(length)) internal::allocation_bytes<ComplexScalar>(findGoodComposite(length));
+    }
     m_impl.evalSubExprsIfNeeded(nullptr);
     if (data) {
       evalToBuf(data);
       return false;
     } else {
-      m_data = (EvaluatorPointerType)m_device.get(
-          (CoeffReturnType*)(m_device.allocate_temp(sizeof(CoeffReturnType) * m_size)));
+      m_data = static_cast<EvaluatorPointerType>(internal::allocate_tensor_result<CoeffReturnType>(m_device, m_size));
       evalToBuf(m_data);
       return true;
     }
@@ -237,8 +234,9 @@ struct TensorEvaluator<const TensorFFTOp<FFT, ArgType, FFTResultType, FFTDir>, D
  private:
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void evalToBuf(EvaluatorPointerType data) {
     const bool write_to_out = std::is_same<OutputScalar, ComplexScalar>::value;
-    ComplexScalar* buf =
-        write_to_out ? (ComplexScalar*)data : (ComplexScalar*)m_device.allocate(sizeof(ComplexScalar) * m_size);
+    ComplexScalar* buf = write_to_out
+                             ? (ComplexScalar*)data
+                             : (ComplexScalar*)m_device.allocate(internal::allocation_bytes<ComplexScalar>(m_size));
 
     constexpr bool is_real_input = std::is_same<InputScalar, RealScalar>::value;
     if (!is_real_input && m_impl.data() != nullptr) {
@@ -247,7 +245,7 @@ struct TensorEvaluator<const TensorFFTOp<FFT, ArgType, FFTResultType, FFTDir>, D
       // that case the data is already in `buf` and a memcpy would be self-
       // overlapping (UB).
       if (static_cast<const void*>(m_impl.data()) != static_cast<const void*>(buf)) {
-        m_device.memcpy(buf, m_impl.data(), m_size * sizeof(ComplexScalar));
+        m_device.memcpy(buf, m_impl.data(), internal::allocation_bytes<ComplexScalar>(m_size));
       }
     } else {
       for (Index i = 0; i < m_size; ++i) {
@@ -258,10 +256,10 @@ struct TensorEvaluator<const TensorFFTOp<FFT, ArgType, FFTResultType, FFTDir>, D
     for (size_t i = 0; i < m_fft.size(); ++i) {
       Index dim = m_fft[i];
       eigen_assert(dim >= 0 && dim < NumDims);
-      Index line_len = m_dimensions[dim];
+      Index line_len = m_dimensions[static_cast<std::size_t>(dim)];
       eigen_assert(line_len >= 1);
       if (line_len == 1) continue;
-      const Index stride = m_strides[dim];
+      const Index stride = m_strides[static_cast<std::size_t>(dim)];
       const bool is_power_of_two = isPowerOfTwo(line_len);
       const Index good_composite = is_power_of_two ? 0 : findGoodComposite(line_len);
       const Index log_len = is_power_of_two ? getLog2(line_len) : getLog2(good_composite);
@@ -272,15 +270,18 @@ struct TensorEvaluator<const TensorFFTOp<FFT, ArgType, FFTResultType, FFTDir>, D
       // Scratch line buffer is only needed when we have to gather/scatter
       // (stride != 1); for stride == 1 the FFT runs in place on `buf`.
       ComplexScalar* line_buf =
-          (stride == 1) ? nullptr : (ComplexScalar*)m_device.allocate(sizeof(ComplexScalar) * line_len);
+          (stride == 1) ? nullptr
+                        : (ComplexScalar*)m_device.allocate(internal::allocation_bytes<ComplexScalar>(line_len));
 
-      ComplexScalar* a =
-          is_power_of_two ? nullptr : (ComplexScalar*)m_device.allocate(sizeof(ComplexScalar) * good_composite);
-      ComplexScalar* b_fft =
-          is_power_of_two ? nullptr : (ComplexScalar*)m_device.allocate(sizeof(ComplexScalar) * good_composite);
-      ComplexScalar* pos_j_base_powered =
-          is_power_of_two ? nullptr : (ComplexScalar*)m_device.allocate(sizeof(ComplexScalar) * (line_len + 1));
+      ComplexScalar* a = nullptr;
+      ComplexScalar* b_fft = nullptr;
+      ComplexScalar* pos_j_base_powered = nullptr;
       if (!is_power_of_two) {
+        const std::size_t bytes = internal::allocation_bytes<ComplexScalar>(good_composite);
+        a = static_cast<ComplexScalar*>(m_device.allocate(bytes));
+        b_fft = static_cast<ComplexScalar*>(m_device.allocate(bytes));
+        pos_j_base_powered =
+            static_cast<ComplexScalar*>(m_device.allocate(internal::allocation_bytes<ComplexScalar>(line_len + 1)));
         // Bluestein chirp factors t_n = exp(sqrt(-1) * pi * n^2 / line_len),
         // n = 0..line_len. Computed in double for accuracy and cast down. The angle is reduced first,
         //   t_n = exp(sqrt(-1) * pi * r_n / line_len),  r_n = n^2 mod 2 line_len,
@@ -306,7 +307,8 @@ struct TensorEvaluator<const TensorFFTOp<FFT, ArgType, FFTResultType, FFTDir>, D
       }
 
       for (Index partial_index = 0; partial_index < m_size / line_len; ++partial_index) {
-        const Index base_offset = getBaseOffsetFromIndex(partial_index, dim);
+        // Each group of stride lines occupies stride * line_len consecutive coefficients.
+        const Index base_offset = partial_index + (partial_index / stride) * stride * (line_len - 1);
         ComplexScalar* line_ptr = (stride == 1) ? &buf[base_offset] : line_buf;
 
         if (stride != 1) {
@@ -358,6 +360,8 @@ struct TensorEvaluator<const TensorFFTOp<FFT, ArgType, FFTResultType, FFTDir>, D
 
   // The composite number for padding, used in Bluestein's FFT algorithm
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE static Index findGoodComposite(Index n) {
+    // The next power of two covering 2*n-1 must fit in Index.
+    if (n > NumTraits<Index>::highest() / 4 + 1) internal::throw_std_bad_alloc();
     Index i = 2;
     while (i < 2 * n - 1) i *= 2;
     return i;
@@ -657,30 +661,6 @@ struct TensorEvaluator<const TensorFFTOp<FFT, ArgType, FFTResultType, FFTDir>, D
     } else if (n == 2) {
       butterfly_2<Dir>(data);
     }
-  }
-
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Index getBaseOffsetFromIndex(Index index, Index omitted_dim) const {
-    Index result = 0;
-
-    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      for (int i = NumDims - 1; i > omitted_dim; --i) {
-        const Index partial_m_stride = m_strides[i] / m_dimensions[omitted_dim];
-        const Index idx = index / partial_m_stride;
-        index -= idx * partial_m_stride;
-        result += idx * m_strides[i];
-      }
-      result += index;
-    } else {
-      for (Index i = 0; i < omitted_dim; ++i) {
-        const Index partial_m_stride = m_strides[i] / m_dimensions[omitted_dim];
-        const Index idx = index / partial_m_stride;
-        index -= idx * partial_m_stride;
-        result += idx * m_strides[i];
-      }
-      result += index;
-    }
-    // Value of index_coords[omitted_dim] is not determined to this step
-    return result;
   }
 
  protected:

@@ -243,13 +243,16 @@ struct TensorEvaluator<const TensorVolumePatchOp<Planes, Rows, Cols, ArgType>, D
     m_patch_cols_eff = op.patch_cols() + (op.patch_cols() - 1) * (m_in_col_strides - 1);
 
     if (op.padding_explicit()) {
-      m_outputPlanes =
-          numext::ceil((m_input_planes_eff + op.padding_top_z() + op.padding_bottom_z() - m_patch_planes_eff + 1.0) /
-                       static_cast<double>(m_plane_strides));
-      m_outputRows = numext::ceil((m_input_rows_eff + op.padding_top() + op.padding_bottom() - m_patch_rows_eff + 1.0) /
-                                  static_cast<double>(m_row_strides));
-      m_outputCols = numext::ceil((m_input_cols_eff + op.padding_left() + op.padding_right() - m_patch_cols_eff + 1.0) /
-                                  static_cast<double>(m_col_strides));
+      m_outputPlanes = static_cast<Index>(numext::ceil(
+          (static_cast<double>(m_input_planes_eff + op.padding_top_z() + op.padding_bottom_z() - m_patch_planes_eff) +
+           1.0) /
+          static_cast<double>(m_plane_strides)));
+      m_outputRows = static_cast<Index>(numext::ceil(
+          (static_cast<double>(m_input_rows_eff + op.padding_top() + op.padding_bottom() - m_patch_rows_eff) + 1.0) /
+          static_cast<double>(m_row_strides)));
+      m_outputCols = static_cast<Index>(numext::ceil(
+          (static_cast<double>(m_input_cols_eff + op.padding_left() + op.padding_right() - m_patch_cols_eff) + 1.0) /
+          static_cast<double>(m_col_strides)));
       m_planePaddingTop = op.padding_top_z();
       m_rowPaddingTop = op.padding_top();
       m_colPaddingLeft = op.padding_left();
@@ -258,17 +261,23 @@ struct TensorEvaluator<const TensorVolumePatchOp<Planes, Rows, Cols, ArgType>, D
       switch (op.padding_type()) {
         case PADDING_VALID:
           m_outputPlanes =
-              numext::ceil((m_input_planes_eff - m_patch_planes_eff + 1.0) / static_cast<double>(m_plane_strides));
-          m_outputRows = numext::ceil((m_input_rows_eff - m_patch_rows_eff + 1.0) / static_cast<double>(m_row_strides));
-          m_outputCols = numext::ceil((m_input_cols_eff - m_patch_cols_eff + 1.0) / static_cast<double>(m_col_strides));
+              static_cast<Index>(numext::ceil((static_cast<double>(m_input_planes_eff - m_patch_planes_eff) + 1.0) /
+                                              static_cast<double>(m_plane_strides)));
+          m_outputRows = static_cast<Index>(numext::ceil(
+              (static_cast<double>(m_input_rows_eff - m_patch_rows_eff) + 1.0) / static_cast<double>(m_row_strides)));
+          m_outputCols = static_cast<Index>(numext::ceil(
+              (static_cast<double>(m_input_cols_eff - m_patch_cols_eff) + 1.0) / static_cast<double>(m_col_strides)));
           m_planePaddingTop = 0;
           m_rowPaddingTop = 0;
           m_colPaddingLeft = 0;
           break;
         case PADDING_SAME: {
-          m_outputPlanes = numext::ceil(m_input_planes_eff / static_cast<double>(m_plane_strides));
-          m_outputRows = numext::ceil(m_input_rows_eff / static_cast<double>(m_row_strides));
-          m_outputCols = numext::ceil(m_input_cols_eff / static_cast<double>(m_col_strides));
+          m_outputPlanes = static_cast<Index>(
+              numext::ceil(static_cast<double>(m_input_planes_eff) / static_cast<double>(m_plane_strides)));
+          m_outputRows = static_cast<Index>(
+              numext::ceil(static_cast<double>(m_input_rows_eff) / static_cast<double>(m_row_strides)));
+          m_outputCols = static_cast<Index>(
+              numext::ceil(static_cast<double>(m_input_cols_eff) / static_cast<double>(m_col_strides)));
           const Index dz = (m_outputPlanes - 1) * m_plane_strides + m_patch_planes_eff - m_input_planes_eff;
           const Index dy = (m_outputRows - 1) * m_row_strides + m_patch_rows_eff - m_input_rows_eff;
           const Index dx = (m_outputCols - 1) * m_col_strides + m_patch_cols_eff - m_input_cols_eff;
@@ -303,7 +312,7 @@ struct TensorEvaluator<const TensorVolumePatchOp<Planes, Rows, Cols, ArgType>, D
       m_dimensions[3] = op.patch_cols();
       m_dimensions[4] = m_outputPlanes * m_outputRows * m_outputCols;
       for (int i = 5; i < NumDims; ++i) {
-        m_dimensions[i] = input_dims[i - 1];
+        m_dimensions[static_cast<std::size_t>(i)] = input_dims[static_cast<std::size_t>(i - 1)];
       }
     } else {
       // RowMajor
@@ -319,7 +328,7 @@ struct TensorEvaluator<const TensorVolumePatchOp<Planes, Rows, Cols, ArgType>, D
       m_dimensions[NumDims - 4] = op.patch_cols();
       m_dimensions[NumDims - 5] = m_outputPlanes * m_outputRows * m_outputCols;
       for (int i = NumDims - 6; i >= 0; --i) {
-        m_dimensions[i] = input_dims[i];
+        m_dimensions[static_cast<std::size_t>(i)] = input_dims[static_cast<std::size_t>(i)];
       }
     }
 
@@ -546,13 +555,14 @@ struct TensorEvaluator<const TensorVolumePatchOp<Planes, Rows, Cols, ArgType>, D
     array<Index, NumDims> coords;
     Index remaining = desc.offset();
     EIGEN_IF_CONSTEXPR (is_col_major) {
-      for (int i = NumDims - 1; i > 0; --i) {
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
         coords[i] = remaining / output_strides[i];
         remaining -= coords[i] * output_strides[i];
       }
       coords[0] = remaining;
     } else {
-      for (int i = 0; i < NumDims - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
         coords[i] = remaining / output_strides[i];
         remaining -= coords[i] * output_strides[i];
       }
@@ -588,11 +598,11 @@ struct TensorEvaluator<const TensorVolumePatchOp<Planes, Rows, Cols, ArgType>, D
       Index in_stride = m_otherInputStride;
       for (int k = 5; k < NumDims; ++k) {
         const int d = is_col_major ? k : NumDims - 1 - k;
-        other_sizes[num_other] = desc.dimension(d);
-        other_src_stride[num_other] = in_stride;
-        other_count[num_other] = 0;
-        src_other += coords[d] * in_stride;
-        in_stride *= m_dimensions[d];
+        other_sizes[static_cast<std::size_t>(num_other)] = desc.dimension(d);
+        other_src_stride[static_cast<std::size_t>(num_other)] = in_stride;
+        other_count[static_cast<std::size_t>(num_other)] = 0;
+        src_other += coords[static_cast<std::size_t>(d)] * in_stride;
+        in_stride *= m_dimensions[static_cast<std::size_t>(d)];
         ++num_other;
       }
     }
@@ -672,12 +682,12 @@ struct TensorEvaluator<const TensorVolumePatchOp<Planes, Rows, Cols, ArgType>, D
 
       int k = 0;
       for (; k < num_other; ++k) {
-        if (++other_count[k] < other_sizes[k]) {
-          src_other += other_src_stride[k];
+        if (++other_count[static_cast<std::size_t>(k)] < other_sizes[static_cast<std::size_t>(k)]) {
+          src_other += other_src_stride[static_cast<std::size_t>(k)];
           break;
         }
-        other_count[k] = 0;
-        src_other -= other_src_stride[k] * (other_sizes[k] - 1);
+        other_count[static_cast<std::size_t>(k)] = 0;
+        src_other -= other_src_stride[static_cast<std::size_t>(k)] * (other_sizes[static_cast<std::size_t>(k)] - 1);
       }
       if (k == num_other) break;
     }

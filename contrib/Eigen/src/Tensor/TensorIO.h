@@ -45,15 +45,15 @@ struct TensorIOFormatBase {
     spacer.resize(prefix.size());
     if (flags & DontAlignCols) return;
     spacer[0] = "";
-    int i = int(tenPrefix.length()) - 1;
-    while (i >= 0 && tenPrefix[i] != '\n') {
+    std::size_t i = tenPrefix.length();
+    while (i > 0 && tenPrefix[i - 1] != '\n') {
       spacer[0] += ' ';
       i--;
     }
 
     for (std::size_t k = 1; k < prefix.size(); k++) {
-      int j = int(prefix[k].length()) - 1;
-      while (j >= 0 && prefix[k][j] != '\n') {
+      std::size_t j = prefix[k].length();
+      while (j > 0 && prefix[k][j - 1] != '\n') {
         spacer[k] += ' ';
         j--;
       }
@@ -218,9 +218,19 @@ template <typename Tensor, std::size_t rank, typename Format, typename EnableIf>
 struct TensorPrinter {
   using Scalar = std::remove_const_t<typename Tensor::Scalar>;
 
-  static void run(std::ostream& s, const Tensor& tensor, const Format& fmt) {
-    using IndexType = typename Tensor::Index;
+  using IndexType = typename Tensor::Index;
 
+  template <typename Dimensions>
+  static std::array<IndexType, rank> boundaryStrides(const Dimensions& dims) {
+    std::array<IndexType, rank> strides{};
+    strides[0] = 1;
+    for (std::size_t k = 1; k < rank; ++k) {
+      strides[k] = strides[k - 1] * dimension_at(dims, rank - k);
+    }
+    return strides;
+  }
+
+  static void run(std::ostream& s, const Tensor& tensor, const Format& fmt) {
     eigen_assert(Tensor::Layout == RowMajor);
     using PrintType =
         std::conditional_t<std::is_same<Scalar, char>::value || std::is_same<Scalar, unsigned char>::value ||
@@ -252,7 +262,7 @@ struct TensorPrinter {
     std::streamsize old_precision = 0;
     if (explicit_precision) old_precision = s.precision(explicit_precision);
 
-    IndexType width = 0;
+    std::size_t width = 0;
     bool align_cols = !(fmt.flags & DontAlignCols);
     if (align_cols) {
       // compute the largest width
@@ -260,30 +270,19 @@ struct TensorPrinter {
         std::stringstream sstr;
         sstr.copyfmt(s);
         ScalarPrinter<PrintScalar, Format>::run(sstr, static_cast<PrintType>(tensor.data()[i]), fmt);
-        width = std::max<IndexType>(width, IndexType(sstr.str().length()));
+        width = (std::max)(width, sstr.str().length());
       }
     }
     s << fmt.tenPrefix;
+    const auto strides = total_size == 0 ? std::array<IndexType, rank>{} : boundaryStrides(tensor.dimensions());
     for (IndexType i = 0; i < total_size; i++) {
       std::array<bool, rank> is_at_end{};
       std::array<bool, rank> is_at_begin{};
 
-      // is the ith element the end of a coeff (always true), of a row, of a matrix, ...?
-      for (std::size_t k = 0; k < rank; k++) {
-        if ((i + 1) % (std::accumulate(tensor.dimensions().rbegin(), tensor.dimensions().rbegin() + k, 1,
-                                       std::multiplies<IndexType>())) ==
-            0) {
-          is_at_end[k] = true;
-        }
-      }
-
-      // is the ith element the begin of a coeff (always true), of a row, of a matrix, ...?
-      for (std::size_t k = 0; k < rank; k++) {
-        if (i % (std::accumulate(tensor.dimensions().rbegin(), tensor.dimensions().rbegin() + k, 1,
-                                 std::multiplies<IndexType>())) ==
-            0) {
-          is_at_begin[k] = true;
-        }
+      for (std::size_t k = 0; k < rank; ++k) {
+        const IndexType offset = i % strides[k];
+        is_at_begin[k] = offset == 0;
+        is_at_end[k] = offset == strides[k] - 1;
       }
 
       // do we have a line break?
@@ -327,8 +326,8 @@ struct TensorPrinter {
           prefix << fmt.spacer[spacer_index];
         }
       }
-      for (int k = rank - 1; k >= 0; k--) {
-        std::size_t prefix_index = (static_cast<std::size_t>(k) < fmt.prefix.size()) ? k : fmt.prefix.size() - 1;
+      for (std::size_t k = rank; k-- > 0;) {
+        const std::size_t prefix_index = k < fmt.prefix.size() ? k : fmt.prefix.size() - 1;
         if (is_at_begin[k]) {
           prefix << fmt.prefix[prefix_index];
         }
@@ -340,14 +339,7 @@ struct TensorPrinter {
       sstr.copyfmt(s);
       ScalarPrinter<PrintScalar, Format>::run(sstr, static_cast<PrintType>(tensor.data()[i]), fmt);
       std::string scalar_str = sstr.str();
-      IndexType scalar_width = scalar_str.length();
-      if (width && scalar_width < width) {
-        std::string filler;
-        for (IndexType j = scalar_width; j < width; ++j) {
-          filler.push_back(fmt.fill);
-        }
-        s << filler;
-      }
+      if (scalar_str.size() < width) s << std::string(width - scalar_str.size(), fmt.fill);
       s << scalar_str;
       s << suffix.str();
       if (i < total_size - 1) {

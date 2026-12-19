@@ -17,23 +17,24 @@
 // A set of tests for TensorBlockIO: copying data between tensor blocks.
 
 template <int Layout, int NumDims>
-static Index GetInputIndex(Index output_index, const array<Index, NumDims>& output_to_input_dim_map,
+static Index GetInputIndex(Index output_index, const array<int, NumDims>& output_to_input_dim_map,
                            const array<Index, NumDims>& input_strides, const array<Index, NumDims>& output_strides) {
-  int input_index = 0;
+  Index input_index = 0;
   EIGEN_IF_CONSTEXPR (Layout == ColMajor) {
-    for (int i = NumDims - 1; i > 0; --i) {
+    for (std::size_t i = NumDims; i > 1;) {
+      --i;
       const Index idx = output_index / output_strides[i];
-      input_index += idx * input_strides[output_to_input_dim_map[i]];
+      input_index += idx * input_strides[static_cast<std::size_t>(output_to_input_dim_map[i])];
       output_index -= idx * output_strides[i];
     }
-    return input_index + output_index * input_strides[output_to_input_dim_map[0]];
+    return input_index + output_index * input_strides[static_cast<std::size_t>(output_to_input_dim_map[0])];
   } else {
-    for (int i = 0; i < NumDims - 1; ++i) {
+    for (std::size_t i = 0; i + 1 < NumDims; ++i) {
       const Index idx = output_index / output_strides[i];
-      input_index += idx * input_strides[output_to_input_dim_map[i]];
+      input_index += idx * input_strides[static_cast<std::size_t>(output_to_input_dim_map[i])];
       output_index -= idx * output_strides[i];
     }
-    return input_index + output_index * input_strides[output_to_input_dim_map[NumDims - 1]];
+    return input_index + output_index * input_strides[static_cast<std::size_t>(output_to_input_dim_map[NumDims - 1])];
   }
 }
 
@@ -108,12 +109,13 @@ static void test_block_io_copy_using_reordered_dimensions() {
   std::shuffle(shuffle.begin(), shuffle.end(), std::mt19937(g_seed));
 
   DSizes<Index, NumDims> output_tensor_dims;
-  DSizes<Index, NumDims> input_to_output_dim_map;
-  DSizes<Index, NumDims> output_to_input_dim_map;
-  for (Index i = 0; i < NumDims; ++i) {
-    output_tensor_dims[shuffle[i]] = dims[i];
-    input_to_output_dim_map[i] = shuffle[i];
-    output_to_input_dim_map[shuffle[i]] = i;
+  DSizes<int, NumDims> input_to_output_dim_map;
+  DSizes<int, NumDims> output_to_input_dim_map;
+  for (int i = 0; i < NumDims; ++i) {
+    const auto i_idx = static_cast<std::size_t>(i);
+    output_tensor_dims[static_cast<std::size_t>(shuffle[i_idx])] = dims[i_idx];
+    input_to_output_dim_map[i_idx] = shuffle[i_idx];
+    output_to_input_dim_map[static_cast<std::size_t>(shuffle[i_idx])] = i;
   }
 
   // Write data to an output Tensor.
@@ -156,27 +158,21 @@ static void test_block_io_copy_using_reordered_dimensions() {
       IODst dst(blk_dims, blk_strides, block_data, 0);
       IOSrc src(input_strides, input_data, first_coeff_index);
 
-      // TODO(ezhulenev): Remove when fully switched to TensorBlock.
-      DSizes<int, NumDims> dim_map;
-      for (int j = 0; j < NumDims; ++j) dim_map[j] = static_cast<int>(output_to_input_dim_map[j]);
-      TensorBlockIO::Copy(dst, src, /*dst_to_src_dim_map=*/dim_map);
+      TensorBlockIO::Copy(dst, src, output_to_input_dim_map);
     }
 
     {
       // We need to convert block dimensions from output to input order.
       auto dst_dims = blk_dims;
-      for (int out_dim = 0; out_dim < NumDims; ++out_dim) {
-        dst_dims[output_to_input_dim_map[out_dim]] = blk_dims[out_dim];
+      for (std::size_t out_dim = 0; out_dim < NumDims; ++out_dim) {
+        dst_dims[static_cast<std::size_t>(output_to_input_dim_map[out_dim])] = blk_dims[out_dim];
       }
 
       // Write from block buffer to output.
       IODst dst(dst_dims, input_strides, output_data, first_coeff_index);
       IOSrc src(blk_strides, block_data, 0);
 
-      // TODO(ezhulenev): Remove when fully switched to TensorBlock.
-      DSizes<int, NumDims> dim_map;
-      for (int j = 0; j < NumDims; ++j) dim_map[j] = static_cast<int>(input_to_output_dim_map[j]);
-      TensorBlockIO::Copy(dst, src, /*dst_to_src_dim_map=*/dim_map);
+      TensorBlockIO::Copy(dst, src, input_to_output_dim_map);
     }
   }
 

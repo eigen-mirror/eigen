@@ -126,7 +126,7 @@ struct TensorEvaluator<const TensorLayoutSwapOp<ArgType>, Device> {
 
   EIGEN_STRONG_INLINE TensorEvaluator(const XprType& op, const Device& device) : m_impl(op.expression(), device) {
     for (int i = 0; i < NumDims; ++i) {
-      m_dimensions[i] = m_impl.dimensions()[NumDims - 1 - i];
+      m_dimensions[static_cast<std::size_t>(i)] = m_impl.dimensions()[static_cast<std::size_t>(NumDims - 1 - i)];
     }
   }
 
@@ -170,7 +170,8 @@ struct TensorEvaluator<const TensorLayoutSwapOp<ArgType>, Device> {
   // Sizes or strides of this expression in the argument's index order.
   EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE DSizes<Index, NumDims> reversed(const DSizes<Index, NumDims>& sizes) {
     DSizes<Index, NumDims> result;
-    for (int i = 0; i < NumDims; ++i) result[i] = sizes[NumDims - 1 - i];
+    for (int i = 0; i < NumDims; ++i)
+      result[static_cast<std::size_t>(i)] = sizes[static_cast<std::size_t>(NumDims - 1 - i)];
     return result;
   }
 

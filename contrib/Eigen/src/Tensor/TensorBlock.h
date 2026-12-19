@@ -27,27 +27,28 @@ class TensorBlockIO;
 
 // TODO(ezhulenev): We compute strides many times in different evaluators, use
 // this function instead everywhere.
-template <int Layout, typename IndexType, int NumDims>
-EIGEN_ALWAYS_INLINE std::enable_if_t<NumDims == 0, DSizes<IndexType, NumDims> > strides_impl(
-    const DSizes<IndexType, NumDims>& /*dimensions*/) {
+template <int Layout, typename IndexType, int NumDims, typename Dimensions>
+EIGEN_ALWAYS_INLINE std::enable_if_t<NumDims == 0, DSizes<IndexType, NumDims>> strides_impl(
+    const Dimensions& /*dimensions*/) {
   DSizes<IndexType, NumDims> strides;
   return strides;
 }
 
-template <int Layout, typename IndexType, int NumDims>
-EIGEN_ALWAYS_INLINE std::enable_if_t<(NumDims > 0), DSizes<IndexType, NumDims> > strides_impl(
-    const DSizes<IndexType, NumDims>& dimensions) {
+template <int Layout, typename IndexType, int NumDims, typename Dimensions>
+EIGEN_ALWAYS_INLINE std::enable_if_t<(NumDims > 0), DSizes<IndexType, NumDims>> strides_impl(
+    const Dimensions& dimensions) {
   DSizes<IndexType, NumDims> strides;
   // TODO(ezhulenev): Benchmark whether template-unrolling this loop is beneficial.
   EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
     strides[0] = 1;
-    for (int i = 1; i < NumDims; ++i) {
-      strides[i] = strides[i - 1] * dimensions[i - 1];
+    for (std::size_t i = 1; i < NumDims; ++i) {
+      strides[i] = strides[i - 1] * dimension_at(dimensions, i - 1);
     }
   } else {
     strides[NumDims - 1] = 1;
-    for (int i = NumDims - 2; i >= 0; --i) {
-      strides[i] = strides[i + 1] * dimensions[i + 1];
+    for (std::size_t i = NumDims; i > 1;) {
+      --i;
+      strides[i - 1] = strides[i] * dimension_at(dimensions, i);
     }
   }
 
@@ -56,7 +57,7 @@ EIGEN_ALWAYS_INLINE std::enable_if_t<(NumDims > 0), DSizes<IndexType, NumDims> >
 
 template <int Layout, typename IndexType, int NumDims>
 EIGEN_ALWAYS_INLINE DSizes<IndexType, NumDims> strides(const DSizes<IndexType, NumDims>& dimensions) {
-  return strides_impl<Layout>(dimensions);
+  return strides_impl<Layout, IndexType, NumDims>(dimensions);
 }
 
 template <int Layout, typename IndexType, size_t NumDims>
@@ -67,6 +68,19 @@ EIGEN_ALWAYS_INLINE DSizes<IndexType, NumDims> strides(const Eigen::array<IndexT
 template <int Layout, std::ptrdiff_t... Indices>
 EIGEN_STRONG_INLINE DSizes<std::ptrdiff_t, sizeof...(Indices)> strides(const Sizes<Indices...>& sizes) {
   return strides<Layout>(DSizes<std::ptrdiff_t, sizeof...(Indices)>(sizes));
+}
+
+template <int Layout, typename Dimensions, typename IndexType, std::size_t NumDims>
+EIGEN_STRONG_INLINE array<IndexType, NumDims> strides(const Dimensions& dimensions,
+                                                      array<TensorIntDivisor<IndexType>, NumDims>& divisors) {
+  const auto result = strides_impl<Layout, IndexType, NumDims>(dimensions);
+  // The innermost coordinate is the remainder and needs no division.
+  EIGEN_UNROLL_LOOP
+  for (std::size_t i = 1; i < NumDims; ++i) {
+    const std::size_t dim = static_cast<int>(Layout) == static_cast<int>(ColMajor) ? i : NumDims - 1 - i;
+    if (result[dim] > 0) divisors[dim] = TensorIntDivisor<IndexType>(result[dim]);
+  }
+  return result;
 }
 
 // -------------------------------------------------------------------------- //
@@ -251,7 +265,7 @@ class TensorBlockDescriptor {
     static DestinationBufferKind kind(const TensorBlockDescriptor& desc, const Dimensions& strides) {
       const Dimensions& desc_dims = desc.dimensions();
       const Dimensions& desc_strides = internal::strides<Layout>(desc_dims);
-      for (int i = 0; i < NumDims; ++i) {
+      for (std::size_t i = 0; i < NumDims; ++i) {
         if (desc_dims[i] == 1) continue;
         if (desc_strides[i] != strides[i]) return kStrided;
       }
@@ -280,7 +294,7 @@ class TensorBlockDescriptor {
   const Dimensions& dimensions() const { return m_dimensions; }
   IndexType dimension(Index n) const {
     eigen_internal_assert(0 <= n && n < NumDims);
-    return m_dimensions[n];
+    return m_dimensions[static_cast<std::size_t>(n)];
   }
   IndexType size() const { return array_prod<IndexType>(m_dimensions); }
 
@@ -354,7 +368,7 @@ class TensorBlockMapper {
 
     // Iterate outer -> inner dimensions.
     for (int i = NumDims - 1; i >= 0; --i) {
-      const int dim = isColMajor ? i : NumDims - i - 1;
+      const auto dim = static_cast<std::size_t>(isColMajor ? i : NumDims - i - 1);
 
       const IndexType idx = block_index / m_block_strides[dim];
       block_index -= idx * m_block_strides[dim];
@@ -381,7 +395,7 @@ class TensorBlockMapper {
     // Note: we must not yield blocks with zero dimensions (recipe for
     // overflows/underflows, divisions by zero and NaNs later).
     if (tensor_size == 0) {
-      for (int i = 0; i < NumDims; ++i) {
+      for (std::size_t i = 0; i < NumDims; ++i) {
         m_block_dimensions[i] = 1;
       }
       m_total_block_count = 0;
@@ -394,7 +408,7 @@ class TensorBlockMapper {
       m_total_block_count = 1;
       // The only valid block index is `0`, and in this case we do not need
       // to compute real strides for tensor or blocks (see blockDescriptor).
-      for (int i = 0; i < NumDims; ++i) {
+      for (std::size_t i = 0; i < NumDims; ++i) {
         m_tensor_strides[i] = 0;
         m_block_strides[i] = 1;
       }
@@ -410,7 +424,7 @@ class TensorBlockMapper {
       IndexType coeff_to_allocate = target_block_size;
 
       for (int i = 0; i < NumDims; ++i) {
-        const int dim = isColMajor ? i : NumDims - i - 1;
+        const auto dim = static_cast<std::size_t>(isColMajor ? i : NumDims - i - 1);
         m_block_dimensions[dim] = numext::mini(coeff_to_allocate, m_tensor_dimensions[dim]);
         coeff_to_allocate =
             numext::div_ceil(coeff_to_allocate, numext::maxi(static_cast<IndexType>(1), m_block_dimensions[dim]));
@@ -426,7 +440,7 @@ class TensorBlockMapper {
                        : static_cast<IndexType>(numext::pow(static_cast<float>(target_block_size),
                                                             1.0f / static_cast<float>(m_block_dimensions.rank())));
 
-      for (int i = 0; i < NumDims; ++i) {
+      for (std::size_t i = 0; i < NumDims; ++i) {
         // TODO(andydavis): Adjust the inner most 'block_dim_size' to make it
         // a multiple of the packet size. Note that reducing
         // 'block_dim_size' in this manner can increase the number of
@@ -437,7 +451,7 @@ class TensorBlockMapper {
       // Add any un-allocated coefficients to inner dimension(s).
       IndexType total_size = m_block_dimensions.TotalSize();
       for (int i = 0; i < NumDims; ++i) {
-        const int dim = isColMajor ? i : NumDims - i - 1;
+        const auto dim = static_cast<std::size_t>(isColMajor ? i : NumDims - i - 1);
 
         if (m_block_dimensions[dim] < m_tensor_dimensions[dim]) {
           const IndexType total_size_other_dims = total_size / m_block_dimensions[dim];
@@ -460,7 +474,7 @@ class TensorBlockMapper {
 
     // Calculate block counts by dimension and total block count.
     DSizes<IndexType, NumDims> block_count;
-    for (int i = 0; i < NumDims; ++i) {
+    for (std::size_t i = 0; i < NumDims; ++i) {
       block_count[i] = numext::div_ceil(m_tensor_dimensions[i], m_block_dimensions[i]);
     }
     m_total_block_count = array_prod(block_count);
@@ -505,7 +519,7 @@ class TensorBlockScratchAllocator {
     if (m_allocations.capacity() == 0) m_allocations.reserve(8);
 
     // Check if we already have an existing allocation at current index.
-    const int num_allocations = static_cast<int>(m_allocations.size());
+    const std::size_t num_allocations = m_allocations.size();
     const bool has_allocation = m_allocation_index < num_allocations;
 
     // Allocation index can't be larger than the number of allocations.
@@ -553,7 +567,7 @@ class TensorBlockScratchAllocator {
   };
 
   const Device& m_device;
-  int m_allocation_index;
+  std::size_t m_allocation_index;
   // TODO(ezhulenev): This should be an inlined vector.
   std::vector<Allocation, Allocator<Allocation>> m_allocations;
 };
@@ -620,10 +634,11 @@ class TensorBlockView : public TensorBase<TensorBlockView<Scalar_, NumDims, Layo
 
   TensorBlockView(const Scalar* data, const Dimensions& dimensions, const Dimensions& strides)
       : m_data(data), m_dimensions(dimensions), m_strides(strides), m_contiguous(true) {
-    eigen_assert(NumDims == 0 || strides[Layout == ColMajor || NumDims == 0 ? 0 : NumDims - 1] == 1);
+    eigen_assert(NumDims == 0 ||
+                 strides[static_cast<std::size_t>(Layout == ColMajor || NumDims == 0 ? 0 : NumDims - 1)] == 1);
     Index stride = 1;
     for (int i = 0; i < NumDims; ++i) {
-      const int dim = Layout == ColMajor ? i : NumDims - 1 - i;
+      const auto dim = static_cast<std::size_t>(Layout == ColMajor ? i : NumDims - 1 - i);
       if (dimensions[dim] > 1 && strides[dim] != stride) m_contiguous = false;
       stride *= dimensions[dim];
     }
@@ -664,7 +679,7 @@ struct TensorEvaluator<const internal::TensorBlockView<Scalar_, NumDims, Layout_
   TensorEvaluator(const XprType& expression, const Device&)
       : m_expression(expression), m_output_strides(internal::strides<Layout>(expression.dimensions())) {
     if (!expression.data()) {
-      for (int i = 0; i < NumDims; ++i) {
+      for (std::size_t i = 0; i < NumDims; ++i) {
         m_divisors[i] = internal::TensorIntDivisor<Index>(numext::maxi(Index(1), m_output_strides[i]));
       }
     }
@@ -679,7 +694,7 @@ struct TensorEvaluator<const internal::TensorBlockView<Scalar_, NumDims, Layout_
     if (m_expression.data()) return index;
     Index offset = 0;
     for (int i = NumDims - 1; i > 0; --i) {
-      const int dim = Layout == ColMajor ? i : NumDims - 1 - i;
+      const auto dim = static_cast<std::size_t>(Layout == ColMajor ? i : NumDims - 1 - i);
       const Index coordinate = index / m_divisors[dim];
       offset += coordinate * m_expression.strides()[dim];
       index -= coordinate * m_output_strides[dim];
@@ -860,7 +875,7 @@ class TensorMaterializedBlock {
                      /*materialized_in_output=*/true, /*strided_storage=*/true);
 
     } else {
-      void* mem = scratch.allocate(desc.size() * sizeof(Scalar));
+      void* mem = scratch.allocate(internal::allocation_bytes<Scalar>(desc.size()));
       return Storage(static_cast<Scalar*>(mem), desc.dimensions(), internal::strides<Layout>(desc.dimensions()),
                      /*materialized_in_output=*/false,
                      /*strided_storage=*/false);
@@ -1065,7 +1080,7 @@ class StridedLinearBufferCopy {
   };
 
   template <typename StridedLinearBufferCopy::Kind kind>
-  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void Run(const Dst& dst, const Src& src, const size_t count) {
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void Run(const Dst& dst, const Src& src, const IndexType count) {
     Run<kind>(count, dst.offset, dst.stride, dst.data, src.offset, src.stride, src.data);
   }
 
@@ -1334,7 +1349,7 @@ class TensorBlockIO {
     // effective inner dim.
     int num_size_one_inner_dims = 0;
     for (int i = 0; i < num_squeezable_dims; ++i) {
-      const int dst_dim = IsColMajor ? i : NumDims - i - 1;
+      const auto dst_dim = static_cast<std::size_t>(IsColMajor ? i : NumDims - i - 1);
       if (dst.dims[dst_dim] != 1) break;
       num_size_one_inner_dims++;
     }
@@ -1347,10 +1362,11 @@ class TensorBlockIO {
 
     // Innermost dimension in the dst that still has to be copied. Its stride
     // need not be 1: the run may be dilated or reversed.
-    const int dst_inner_dim = IsColMajor ? num_size_one_inner_dims : NumDims - num_size_one_inner_dims - 1;
+    const auto dst_inner_dim =
+        static_cast<std::size_t>(IsColMajor ? num_size_one_inner_dims : NumDims - num_size_one_inner_dims - 1);
 
     // Dimension in the src that corresponds to the dst innermost dimension.
-    const int src_dim_for_dst_inner_dim = NumDims == 0 ? 1 : dim_map[dst_inner_dim];
+    const auto src_dim_for_dst_inner_dim = static_cast<std::size_t>(NumDims == 0 ? 1 : dim_map[dst_inner_dim]);
 
     // Number of elements copied per line.
     IndexType dst_inner_dim_size = NumDims == 0 ? 1 : dst.dims[dst_inner_dim];
@@ -1362,9 +1378,9 @@ class TensorBlockIO {
     const IndexType output_stride = NumDims == 0 ? 1 : dst.strides[dst_inner_dim];
     const IndexType input_stride = NumDims == 0 ? 1 : src.strides[src_dim_for_dst_inner_dim];
     for (int i = num_size_one_inner_dims + 1; i < num_squeezable_dims; ++i) {
-      const int dst_dim = IsColMajor ? i : NumDims - i - 1;
+      const auto dst_dim = static_cast<std::size_t>(IsColMajor ? i : NumDims - i - 1);
       const IndexType dst_stride = dst.strides[dst_dim];
-      const IndexType src_stride = src.strides[dim_map[dst_dim]];
+      const IndexType src_stride = src.strides[static_cast<std::size_t>(dim_map[dst_dim])];
       if (dst_stride == dst_inner_dim_size * output_stride && src_stride == dst_inner_dim_size * input_stride) {
         dst_inner_dim_size *= dst.dims[dst_dim];
         ++num_size_one_inner_dims;
@@ -1381,13 +1397,13 @@ class TensorBlockIO {
     array<BlockIteratorState, at_least_1_dim> it;
 
     // Initialize block iterator state. Squeeze away any dimension of size 1.
-    int idx = 0;  // currently initialized iterator state index
+    std::size_t idx = 0;  // currently initialized iterator state index
     for (int i = num_size_one_inner_dims; i < NumDims - 1; ++i) {
-      const int dst_dim = IsColMajor ? i + 1 : NumDims - i - 2;
+      const auto dst_dim = static_cast<std::size_t>(IsColMajor ? i + 1 : NumDims - i - 2);
       if (dst.dims[dst_dim] == 1) continue;
 
       it[idx].size = dst.dims[dst_dim];
-      it[idx].input_stride = src.strides[dim_map[dst_dim]];
+      it[idx].input_stride = src.strides[static_cast<std::size_t>(dim_map[dst_dim])];
       it[idx].output_stride = dst.strides[dst_dim];
 
       it[idx].input_span = it[idx].input_stride * (it[idx].size - 1);
@@ -1405,7 +1421,7 @@ class TensorBlockIO {
     LinCopy::template Run<KIND>(typename LinCopy::Dst(output_offset, output_stride, dst.data),                    \
                                 typename LinCopy::Src(input_offset, input_stride, src.data), dst_inner_dim_size); \
                                                                                                                   \
-    for (int j = 0; j < idx; ++j) {                                                                               \
+    for (std::size_t j = 0; j < idx; ++j) {                                                                       \
       if (++it[j].count < it[j].size) {                                                                           \
         input_offset += it[j].input_stride;                                                                       \
         output_offset += it[j].output_stride;                                                                     \
@@ -1445,7 +1461,7 @@ class TensorBlockIO {
   // the number of copied elements.
   static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE IndexType Copy(const Dst& dst, const Src& src) {
     DimensionsMap dst_to_src_map;
-    for (int i = 0; i < NumDims; ++i) dst_to_src_map[i] = i;
+    for (int i = 0; i < NumDims; ++i) dst_to_src_map[static_cast<std::size_t>(i)] = i;
     return Copy(dst, src, dst_to_src_map);
   }
 
@@ -1468,7 +1484,7 @@ class TensorBlockIO {
     int num_squeezable_dims = 0;
     for (int i = 0; i < NumDims; ++i) {
       const int dim = IsColMajor ? i : NumDims - i - 1;
-      if (dim_map[dim] != dim) break;
+      if (dim_map[static_cast<std::size_t>(dim)] != dim) break;
       num_squeezable_dims++;
     }
     return num_squeezable_dims;
@@ -1498,7 +1514,7 @@ struct TensorBlockRead<TensorBlockView<Scalar, NumDims, Layout, Index>> {
   using Expression = TensorBlockView<Scalar, 1, Layout, Index>;
   explicit TensorBlockRead(const XprType& expression) : m_evaluator(expression, m_device), m_inner_size(1) {
     for (int i = 0; i < NumDims; ++i) {
-      const int dim = Layout == ColMajor ? i : NumDims - 1 - i;
+      const auto dim = static_cast<std::size_t>(Layout == ColMajor ? i : NumDims - 1 - i);
       if (expression.dimensions()[dim] > 1 && expression.strides()[dim] != m_inner_size) break;
       m_inner_size *= expression.dimensions()[dim];
     }
@@ -1817,9 +1833,9 @@ class TensorBlockAssignment {
     }
 
     // Squeeze multiple inner dims into one if they are contiguous in `target`.
-    IndexType num_squeezed_dims = 0;
-    for (Index i = 1; i < NumDims; ++i) {
-      const Index dim = is_col_major ? i : NumDims - i - 1;
+    std::size_t num_squeezed_dims = 0;
+    for (std::size_t i = 1; i < NumDims; ++i) {
+      const std::size_t dim = is_col_major ? i : NumDims - i - 1;
       const IndexType target_stride = target.strides[dim];
 
       if (output_inner_dim_size == target_stride &&
@@ -1835,9 +1851,9 @@ class TensorBlockAssignment {
     // always in inner_most -> outer_most order (col major layout).
     array<BlockIteratorState, NumDims> it;
 
-    int idx = 0;  // currently initialized iterator state index
-    for (Index i = num_squeezed_dims; i < NumDims - 1; ++i) {
-      const Index dim = is_col_major ? i + 1 : NumDims - i - 2;
+    std::size_t idx = 0;  // currently initialized iterator state index
+    for (std::size_t i = num_squeezed_dims; i + 1 < NumDims; ++i) {
+      const std::size_t dim = is_col_major ? i + 1 : NumDims - i - 2;
 
       it[idx].count = 0;
       it[idx].size = target.dims[dim];
@@ -1861,7 +1877,7 @@ class TensorBlockAssignment {
       input_offset += output_inner_dim_size;
 
       // Update index.
-      for (int j = 0; j < idx; ++j) {
+      for (std::size_t j = 0; j < idx; ++j) {
         if (++it[j].count < it[j].size) {
           output_offset += it[j].output_stride;
           break;

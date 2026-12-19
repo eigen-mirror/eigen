@@ -65,7 +65,7 @@ static void test_simple_inflation() {
           if (i % 2 == 0 && j % 4 == 0 && k % 2 == 0 && l % 3 == 0) {
             VERIFY_IS_EQUAL(inflated(i, j, k, l), tensor(i / 2, j / 4, k / 2, l / 3));
           } else {
-            VERIFY_IS_EQUAL(0, inflated(i, j, k, l));
+            VERIFY_IS_EQUAL(0.0f, inflated(i, j, k, l));
           }
         }
       }
@@ -148,7 +148,8 @@ static void test_inflation_thread_pool() {
   strides[2] = 1;
 
   Eigen::array<Index, 3> inflated_dims;
-  for (int i = 0; i < 3; ++i) inflated_dims[i] = (tensor.dimension(i) - 1) * strides[i] + 1;
+  for (int i = 0; i < 3; ++i)
+    inflated_dims[static_cast<std::size_t>(i)] = (tensor.dimension(i) - 1) * strides[static_cast<std::size_t>(i)] + 1;
 
   Eigen::ThreadPool tp(4);
   Eigen::ThreadPoolDevice device(&tp, 4);

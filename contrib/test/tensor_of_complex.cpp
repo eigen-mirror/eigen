@@ -18,13 +18,13 @@ static void test_additions() {
   Tensor<std::complex<float>, 1> data1(3);
   Tensor<std::complex<float>, 1> data2(3);
   for (int i = 0; i < 3; ++i) {
-    data1(i) = std::complex<float>(i, -i);
-    data2(i) = std::complex<float>(i, 7 * i);
+    data1(i) = std::complex<float>(static_cast<float>(i), static_cast<float>(-i));
+    data2(i) = std::complex<float>(static_cast<float>(i), static_cast<float>(7 * i));
   }
 
   Tensor<std::complex<float>, 1> sum = data1 + data2;
   for (int i = 0; i < 3; ++i) {
-    VERIFY_IS_EQUAL(sum(i), std::complex<float>(2 * i, 6 * i));
+    VERIFY_IS_EQUAL(sum(i), std::complex<float>(static_cast<float>(2 * i), static_cast<float>(6 * i)));
   }
 }
 

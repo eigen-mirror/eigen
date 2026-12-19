@@ -118,14 +118,15 @@ class DynamicSGroup {
   template <typename Index, std::size_t N, int... n>
   inline std::array<Index, N> h_permute(std::size_t which, const std::array<Index, N>& idx,
                                         std::integer_sequence<int, n...>) const {
-    return std::array<Index, N>{{idx[n >= m_numIndices ? n : m_elements[which].representation[n]]...}};
+    return std::array<Index, N>{
+        {idx[static_cast<std::size_t>(n >= m_numIndices ? n : m_elements[which].representation[n])]...}};
   }
 
   template <typename Index>
   inline std::vector<Index> h_permute(std::size_t which, const std::vector<Index>& idx) const {
     std::vector<Index> result;
     result.reserve(idx.size());
-    for (auto k : m_elements[which].representation) result.push_back(idx[k]);
+    for (auto k : m_elements[which].representation) result.push_back(idx[static_cast<std::size_t>(k)]);
     for (std::size_t i = m_numIndices; i < idx.size(); i++) result.push_back(idx[i]);
     return result;
   }
@@ -195,7 +196,7 @@ inline DynamicSGroup::GroupElement DynamicSGroup::mul(const GroupElement& g1, co
   GroupElement result;
   result.representation.reserve(m_numIndices);
   for (std::size_t i = 0; i < m_numIndices; i++) {
-    int v = g2.representation[g1.representation[i]];
+    int v = g2.representation[static_cast<std::size_t>(g1.representation[i])];
     eigen_assert(v >= 0);
     result.representation.push_back(v);
   }
@@ -209,7 +210,7 @@ inline void DynamicSGroup::add(int one, int two, int flags) {
   eigen_assert(one != two);
 
   if ((std::size_t)one >= m_numIndices || (std::size_t)two >= m_numIndices) {
-    std::size_t newNumIndices = ((one > two) ? one : two) + 1;
+    std::size_t newNumIndices = static_cast<std::size_t>((one > two) ? one : two) + 1;
     for (auto& gelem : m_elements) {
       gelem.representation.reserve(newNumIndices);
       for (std::size_t i = m_numIndices; i < newNumIndices; i++) gelem.representation.push_back(static_cast<int>(i));

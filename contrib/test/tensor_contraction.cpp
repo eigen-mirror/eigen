@@ -715,8 +715,8 @@ static void test_autodiff_contraction() {
   Tensor<AD, 2> x(2, 2);
   Tensor<AD, 2> w(2, 2);
   for (int i = 0; i < 4; ++i) {
-    x.data()[i] = AD(1.0f + i, 8, i);
-    w.data()[i] = AD(5.0f + i, 8, 4 + i);
+    x.data()[i] = AD(1.0f + static_cast<float>(i), 8, i);
+    w.data()[i] = AD(5.0f + static_cast<float>(i), 8, 4 + i);
   }
   Eigen::array<DimPair, 1> dims = {{DimPair(1, 0)}};
   const Tensor<AD, 2> z = x.contract(w, dims);

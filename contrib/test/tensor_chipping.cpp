@@ -419,7 +419,7 @@ EIGEN_DONT_INLINE Tensor<double, Rank - 1, Layout> runtime_axis_chip(const Tenso
 template <int Rank, int Layout, int Axis>
 void test_runtime_axis_block_chip() {
   DSizes<Index, Rank> dimensions;
-  for (int i = 0; i < Rank; ++i) dimensions[i] = 3 + i;
+  for (int i = 0; i < Rank; ++i) dimensions[static_cast<std::size_t>(i)] = 3 + i;
   Tensor<double, Rank, Layout> input(dimensions);
   for (Index i = 0; i < input.size(); ++i) input.data()[i] = double(i);
   for (Index offset : {Index(0), dimensions[Axis] - 1}) {
@@ -658,7 +658,7 @@ void test_chip_trivial_size_one_dim() {
   DefaultDevice device;
   for (int singleton_axis = 0; singleton_axis < 4; ++singleton_axis) {
     DSizes<Index, 4> dims(5, 3, 7, 4);
-    dims[singleton_axis] = 1;
+    dims[static_cast<std::size_t>(singleton_axis)] = 1;
     Tensor<float, 4, Layout> src(dims);
     for (Index i = 0; i < src.size(); ++i) {
       src.data()[i] = static_cast<float>(i + 1);
@@ -754,6 +754,17 @@ void test_chip_subpackets_and_empty_for_type() {
 
 template <int Layout>
 void test_chip_subpackets_and_empty() {
+  // The stride product would overflow before reaching the zero extent.
+  const Index big = NumTraits<Index>::highest() / 2 + 1;
+  const bool colMajor = Layout == ColMajor;
+  const DSizes<Index, 4> shape = colMajor ? DSizes<Index, 4>(big, big, 0, 3) : DSizes<Index, 4>(3, 0, big, big);
+  TensorMap<Tensor<const float, 4, Layout>> input(nullptr, shape);
+  const Tensor<float, 3, Layout> chip = input.chip(1, colMajor ? 3 : 0);
+  VERIFY_IS_EQUAL(chip.size(), 0);
+  VERIFY_IS_EQUAL(chip.dimension(0), colMajor ? big : 0);
+  VERIFY_IS_EQUAL(chip.dimension(1), big);
+  VERIFY_IS_EQUAL(chip.dimension(2), colMajor ? 0 : big);
+
   test_chip_subpackets_and_empty_for_type<float, Layout>();
   test_chip_subpackets_and_empty_for_type<double, Layout>();
   test_chip_subpackets_and_empty_for_type<int, Layout>();

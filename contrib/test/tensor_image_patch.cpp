@@ -186,7 +186,7 @@ void test_patch_padding_valid() {
   Tensor<float, 4> tensor(input_depth, input_rows, input_cols, input_batches);
   // Initializes tensor with incrementing numbers.
   for (int i = 0; i < tensor.size(); ++i) {
-    tensor.data()[i] = i + 1;
+    tensor.data()[i] = static_cast<float>(i + 1);
   }
   // ColMajor
   Tensor<float, 5> result = tensor.extract_image_patches(ksize, ksize, stride, stride, 1, 1, PADDING_VALID);
@@ -340,7 +340,7 @@ void test_patch_padding_same() {
   Tensor<float, 4> tensor(input_depth, input_rows, input_cols, input_batches);
   // Initializes tensor with incrementing numbers.
   for (int i = 0; i < tensor.size(); ++i) {
-    tensor.data()[i] = i + 1;
+    tensor.data()[i] = static_cast<float>(i + 1);
   }
   Tensor<float, 5> result = tensor.extract_image_patches(ksize, ksize, stride, stride, PADDING_SAME);
 
@@ -422,7 +422,7 @@ void test_patch_padding_same_negative_padding_clip_to_zero() {
   Tensor<float, 4> tensor(input_depth, input_rows, input_cols, input_batches);
   // Initializes tensor with incrementing numbers.
   for (int i = 0; i < tensor.size(); ++i) {
-    tensor.data()[i] = i + 1;
+    tensor.data()[i] = static_cast<float>(i + 1);
   }
   Tensor<float, 5> result = tensor.extract_image_patches(ksize, ksize, row_stride, col_stride, 1, 1, PADDING_SAME);
   // row padding will be computed as -2 originally and then be clipped to 0.

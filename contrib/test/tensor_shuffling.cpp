@@ -178,13 +178,13 @@ static void test_shuffle_unshuffle() {
   // Choose a random permutation.
   array<ptrdiff_t, 4> shuffles;
   for (int i = 0; i < 4; ++i) {
-    shuffles[i] = i;
+    shuffles[static_cast<std::size_t>(i)] = i;
   }
   array<ptrdiff_t, 4> shuffles_inverse;
   for (int i = 0; i < 4; ++i) {
     const ptrdiff_t index = internal::random<ptrdiff_t>(i, 3);
-    shuffles_inverse[shuffles[index]] = i;
-    std::swap(shuffles[i], shuffles[index]);
+    shuffles_inverse[static_cast<std::size_t>(shuffles[static_cast<std::size_t>(index)])] = i;
+    std::swap(shuffles[static_cast<std::size_t>(i)], shuffles[static_cast<std::size_t>(index)]);
   }
 
   Tensor<float, 4, DataLayout> shuffle;
@@ -298,9 +298,9 @@ static void test_shuffling_packet_paths() {
         for (Index k = 0; k < result.dimension(2); ++k) {
           array<Index, 3> out_idx{{i, j, k}};
           array<Index, 3> in_idx;
-          in_idx[p[0]] = i;
-          in_idx[p[1]] = j;
-          in_idx[p[2]] = k;
+          in_idx[static_cast<std::size_t>(p[0])] = i;
+          in_idx[static_cast<std::size_t>(p[1])] = j;
+          in_idx[static_cast<std::size_t>(p[2])] = k;
           VERIFY_IS_EQUAL(result(out_idx), T(2) * tensor(in_idx[0], in_idx[1], in_idx[2]));
         }
       }
@@ -310,7 +310,8 @@ static void test_shuffling_packet_paths() {
     Tensor<T, 3, DataLayout> dst(17, 5, 7);
     dst.setZero();
     array<Index, 3> dst_dims{{17, 5, 7}};
-    Tensor<T, 3, DataLayout> src(dst_dims[p[0]], dst_dims[p[1]], dst_dims[p[2]]);
+    Tensor<T, 3, DataLayout> src(dst_dims[static_cast<std::size_t>(p[0])], dst_dims[static_cast<std::size_t>(p[1])],
+                                 dst_dims[static_cast<std::size_t>(p[2])]);
     src.setRandom();
     array<Index, 3> no_strides{{1, 1, 1}};
     // Unit striding keeps packet access but disables block evaluation.
@@ -319,9 +320,9 @@ static void test_shuffling_packet_paths() {
       for (Index j = 0; j < src.dimension(1); ++j) {
         for (Index k = 0; k < src.dimension(2); ++k) {
           array<Index, 3> in_idx;
-          in_idx[p[0]] = i;
-          in_idx[p[1]] = j;
-          in_idx[p[2]] = k;
+          in_idx[static_cast<std::size_t>(p[0])] = i;
+          in_idx[static_cast<std::size_t>(p[1])] = j;
+          in_idx[static_cast<std::size_t>(p[2])] = k;
           VERIFY_IS_EQUAL(src(i, j, k), dst(in_idx[0], in_idx[1], in_idx[2]));
         }
       }

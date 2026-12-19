@@ -97,24 +97,7 @@ struct TensorEvaluator<const TensorGeneratorOp<Generator, ArgType>, Device> {
       : m_device(device), m_generator(op.generator()) {
     TensorEvaluator<ArgType, Device> argImpl(op.expression(), device);
     m_dimensions = argImpl.dimensions();
-    // A rank-0 generator has no strides or coordinates.
-    EIGEN_IF_CONSTEXPR (NumDims == 0) return;
-
-    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      m_strides[0] = 1;
-      EIGEN_UNROLL_LOOP
-      for (int i = 1; i < NumDims; ++i) {
-        m_strides[i] = m_strides[i - 1] * m_dimensions[i - 1];
-        if (m_strides[i] != 0) m_fast_strides[i] = IndexDivisor(m_strides[i]);
-      }
-    } else {
-      m_strides[NumDims > 0 ? NumDims - 1 : 0] = 1;
-      EIGEN_UNROLL_LOOP
-      for (int i = NumDims - 2; i >= 0; --i) {
-        m_strides[i] = m_strides[i + 1] * m_dimensions[i + 1];
-        if (m_strides[i] != 0) m_fast_strides[i] = IndexDivisor(m_strides[i]);
-      }
-    }
+    m_strides = internal::strides<Layout>(m_dimensions, m_fast_strides);
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_dimensions; }
@@ -177,9 +160,9 @@ struct TensorEvaluator<const TensorGeneratorOp<Generator, ArgType>, Device> {
     // Initialize output block iterator state. Dimensions in this array are
     // always in inner_most -> outer_most order (col major layout).
     array<BlockIteratorState, NumDims> it;
-    for (int i = 0; i < NumDims; ++i) {
-      const int dim = is_col_major ? i : NumDims - 1 - i;
-      it[i].size = desc.dimension(dim);
+    for (std::size_t i = 0; i < NumDims; ++i) {
+      const std::size_t dim = is_col_major ? i : NumDims - 1 - i;
+      it[i].size = desc.dimensions()[dim];
       it[i].stride = i == 0 ? 1 : (it[i - 1].size * it[i - 1].stride);
       it[i].span = it[i].stride * (it[i].size - 1);
       it[i].count = 0;
@@ -219,15 +202,16 @@ struct TensorEvaluator<const TensorGeneratorOp<Generator, ArgType>, Device> {
       EIGEN_IF_CONSTEXPR (NumDims == 1) break;
 
       // Update offset.
-      for (i = 1; i < NumDims; ++i) {
-        if (++it[i].count < it[i].size) {
-          offset += it[i].stride;
-          coords[is_col_major ? i : NumDims - 1 - i]++;
+      for (std::size_t axis = 1; axis < NumDims; ++axis) {
+        const std::size_t dim = is_col_major ? axis : NumDims - 1 - axis;
+        if (++it[axis].count < it[axis].size) {
+          offset += it[axis].stride;
+          coords[dim]++;
           break;
         }
-        if (i != NumDims - 1) it[i].count = 0;
-        coords[is_col_major ? i : NumDims - 1 - i] = initial_coords[is_col_major ? i : NumDims - 1 - i];
-        offset -= it[i].span;
+        if (axis + 1 != NumDims) it[axis].count = 0;
+        coords[dim] = initial_coords[dim];
+        offset -= it[axis].span;
       }
     }
 
@@ -246,19 +230,20 @@ struct TensorEvaluator<const TensorGeneratorOp<Generator, ArgType>, Device> {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void extract_coordinates(Index index, array<Index, NumDims>& coords) const {
     EIGEN_IF_CONSTEXPR (NumDims == 0) return;
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      for (int i = NumDims - 1; i > 0; --i) {
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
         const Index idx = index / m_fast_strides[i];
         index -= idx * m_strides[i];
         coords[i] = idx;
       }
       coords[0] = index;
     } else {
-      for (int i = 0; i < NumDims - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
         const Index idx = index / m_fast_strides[i];
         index -= idx * m_strides[i];
         coords[i] = idx;
       }
-      coords[NumDims > 0 ? NumDims - 1 : 0] = index;
+      coords[static_cast<std::size_t>(NumDims > 0 ? NumDims - 1 : 0)] = index;
     }
   }
 

@@ -203,12 +203,12 @@ TensorExecutorTilingContext<TensorBlockMapper> GetTensorExecutorTilingContext(co
 
   TensorBlockMapper block_mapper(typename TensorBlockMapper::Dimensions(evaluator.dimensions()), requirements);
 
-  size_t block_size = block_mapper.blockTotalSize();
+  size_t block_size = static_cast<size_t>(block_mapper.blockTotalSize());
   const size_t align = numext::maxi(EIGEN_MAX_ALIGN_BYTES, 1);
   const size_t aligned_blocksize =
       align * numext::div_ceil<size_t>(block_size * sizeof(typename Evaluator::Scalar), align);
 
-  return {block_mapper, requirements.cost_per_coeff * block_size, aligned_blocksize};
+  return {block_mapper, requirements.cost_per_coeff * static_cast<double>(block_size), aligned_blocksize};
 }
 
 template <typename Evaluator, typename StorageIndex, bool Vectorizable>

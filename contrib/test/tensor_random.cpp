@@ -113,7 +113,7 @@ static void test_block_shape(const DSizes<Index, NumDims>& dims, const DSizes<In
   const DSizes<Index, NumDims> tensor_strides = internal::strides<Layout>(dims);
   const DSizes<Index, NumDims> block_strides = internal::strides<Layout>(sizes);
   Index offset = 0;
-  for (int d = 0; d < NumDims; ++d) offset += origin[d] * tensor_strides[d];
+  for (std::size_t d = 0; d < NumDims; ++d) offset += origin[d] * tensor_strides[d];
 
   internal::TensorBlockDescriptor<NumDims, Index> desc(offset, sizes);
   auto block = eval.block(desc, scratch);
@@ -121,19 +121,19 @@ static void test_block_shape(const DSizes<Index, NumDims>& dims, const DSizes<In
   VERIFY(data != nullptr);
 
   DSizes<Index, NumDims> coord;
-  for (int d = 0; d < NumDims; ++d) coord[d] = 0;
+  for (std::size_t d = 0; d < NumDims; ++d) coord[d] = 0;
   for (Index i = 0; i < sizes.TotalSize(); ++i) {
     Index in_block = 0;
     Index in_tensor = 0;
-    for (int d = 0; d < NumDims; ++d) {
+    for (std::size_t d = 0; d < NumDims; ++d) {
       in_block += coord[d] * block_strides[d];
       in_tensor += (origin[d] + coord[d]) * tensor_strides[d];
     }
     VERIFY_IS_EQUAL(data[in_block], eval.coeff(in_tensor));
     for (int d = 0; d < NumDims; ++d) {
       const int dim = (Layout == ColMajor) ? d : NumDims - 1 - d;
-      if (++coord[dim] < sizes[dim]) break;
-      coord[dim] = 0;
+      if (++coord[static_cast<std::size_t>(dim)] < sizes[static_cast<std::size_t>(dim)]) break;
+      coord[static_cast<std::size_t>(dim)] = 0;
     }
   }
   block.cleanup();

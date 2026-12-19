@@ -112,7 +112,7 @@ class TensorMap : public TensorBase<TensorMap<PlainObjectType, Options_, MakePoi
   }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Index dimension(Index n) const {
     eigen_assert(0 <= n && n < NumIndices);
-    return m_dimensions[n];
+    return internal::dimension_at(m_dimensions, n);
   }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_dimensions; }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Index size() const { return m_dimensions.TotalSize(); }

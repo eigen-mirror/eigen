@@ -68,7 +68,7 @@ struct DefaultDevice {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE size_t firstLevelCacheSize() const {
 #if !defined(EIGEN_GPU_COMPILE_PHASE) && !defined(__SYCL_DEVICE_ONLY__)
     // Running on the host CPU
-    return l1CacheSize();
+    return static_cast<std::size_t>(l1CacheSize());
 #elif defined(EIGEN_HIP_DEVICE_COMPILE)
     // Running on a HIP device
     return 48 * 1024;  // FIXME: Update this number for HIP.
@@ -81,7 +81,7 @@ struct DefaultDevice {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE size_t lastLevelCacheSize() const {
 #if !defined(EIGEN_GPU_COMPILE_PHASE) && !defined(__SYCL_DEVICE_ONLY__)
     // Running single threaded on the host CPU
-    return l3CacheSize();
+    return static_cast<std::size_t>(l3CacheSize());
 #elif defined(EIGEN_HIP_DEVICE_COMPILE)
     // Running on a HIP device
     return firstLevelCacheSize();  // FIXME: Update this number for HIP.
@@ -110,6 +110,16 @@ struct DefaultDevice {
 #endif
   }
 };
+
+namespace internal {
+
+template <typename Scalar, typename Device, typename Size>
+EIGEN_STRONG_INLINE auto allocate_tensor_result(const Device& device, Size count) {
+  const std::size_t bytes = allocation_bytes<Scalar>(count);
+  return device.get(static_cast<Scalar*>(device.allocate_temp(bytes)));
+}
+
+}  // namespace internal
 
 }  // namespace Eigen
 

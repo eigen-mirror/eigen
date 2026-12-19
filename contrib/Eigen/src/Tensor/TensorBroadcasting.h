@@ -133,46 +133,49 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
     const InputDimensions& input_dims = m_impl.dimensions();
     isCopy = true;
     for (int i = 0; i < NumDims; ++i) {
-      m_dimensions[i] = internal::checked_extent_product<Index>(input_dims[i], m_broadcast[i]);
-      if (m_broadcast[i] != 1) {
+      const auto dim = static_cast<std::size_t>(i);
+      m_dimensions[dim] = internal::checked_extent_product<Index>(internal::dimension_at(input_dims, dim),
+                                                                  internal::dimension_at(m_broadcast, i));
+      if (internal::dimension_at(m_broadcast, i) != 1) {
         isCopy = false;
       }
     }
 
     // Lazy consumers may never resize a Tensor. Validate the output here, before forming any stride.
     if (internal::checked_array_prod(m_dimensions) == 0) {
-      for (int i = 0; i < NumDims; ++i) m_inputStrides[i] = m_outputStrides[i] = 0;
+      for (std::size_t i = 0; i < NumDims; ++i) m_inputStrides[i] = m_outputStrides[i] = 0;
       return;
     }
 
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       m_inputStrides[0] = 1;
       m_outputStrides[0] = 1;
-      for (int i = 1; i < NumDims; ++i) {
-        m_inputStrides[i] = m_inputStrides[i - 1] * static_cast<Index>(input_dims[i - 1]);
+      for (std::size_t i = 1; i < NumDims; ++i) {
+        m_inputStrides[i] = m_inputStrides[i - 1] * static_cast<Index>(internal::dimension_at(input_dims, i - 1));
         m_outputStrides[i] = m_outputStrides[i - 1] * m_dimensions[i - 1];
       }
     } else {
       m_inputStrides[NumDims - 1] = 1;
       m_outputStrides[NumDims - 1] = 1;
-      for (int i = NumDims - 2; i >= 0; --i) {
-        m_inputStrides[i] = m_inputStrides[i + 1] * static_cast<Index>(input_dims[i + 1]);
-        m_outputStrides[i] = m_outputStrides[i + 1] * m_dimensions[i + 1];
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
+        m_inputStrides[i - 1] = m_inputStrides[i] * static_cast<Index>(internal::dimension_at(input_dims, i));
+        m_outputStrides[i - 1] = m_outputStrides[i] * m_dimensions[i];
       }
     }
 
     if (input_dims[0] == 1) {
       oneByN = true;
       for (int i = 1; i < NumDims; ++i) {
-        if (m_broadcast[i] != 1) {
+        if (internal::dimension_at(m_broadcast, i) != 1) {
           oneByN = false;
           break;
         }
       }
     } else if (input_dims[NumDims - 1] == 1) {
       nByOne = true;
-      for (int i = 0; i < NumDims - 1; ++i) {
-        if (m_broadcast[i] != 1) {
+      for (int i = 0; i + 1 < NumDims; ++i) {
+        if (internal::dimension_at(m_broadcast, i) != 1) {
           nByOne = false;
           break;
         }
@@ -185,8 +188,8 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
       if (input_dims[0] == 1 && input_dims[NumDims - 1] == 1 && NumDims > 2) {
         nByOne = true;
         oneByN = true;
-        for (int i = 1; i < NumDims - 1; ++i) {
-          if (m_broadcast[i] != 1) {
+        for (int i = 1; i + 1 < NumDims; ++i) {
+          if (internal::dimension_at(m_broadcast, i) != 1) {
             nByOne = false;
             oneByN = false;
             break;
@@ -242,18 +245,19 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
     Index inputIndex = 0;
     EIGEN_UNROLL_LOOP
     for (int i = NumDims - 1; i > 0; --i) {
-      const Index idx = index / m_outputStrides[i];
+      const auto i_idx = static_cast<std::size_t>(i);
+      const Index idx = index / m_outputStrides[i_idx];
       if (internal::index_statically_eq<Broadcast>(i, 1)) {
-        eigen_assert(idx < m_impl.dimensions()[i]);
-        inputIndex += idx * m_inputStrides[i];
+        eigen_assert(idx < internal::dimension_at(m_impl.dimensions(), i_idx));
+        inputIndex += idx * m_inputStrides[i_idx];
       } else {
         if (internal::index_statically_eq<InputDimensions>(i, 1)) {
-          eigen_assert(idx % m_impl.dimensions()[i] == 0);
+          eigen_assert(idx % internal::dimension_at(m_impl.dimensions(), i_idx) == 0);
         } else {
-          inputIndex += (idx % m_impl.dimensions()[i]) * m_inputStrides[i];
+          inputIndex += (idx % internal::dimension_at(m_impl.dimensions(), i_idx)) * m_inputStrides[i_idx];
         }
       }
-      index -= idx * m_outputStrides[i];
+      index -= idx * m_outputStrides[i_idx];
     }
     EIGEN_IF_CONSTEXPR (internal::index_statically_eq<Broadcast>(0, 1)) {
       eigen_assert(index < m_impl.dimensions()[0]);
@@ -276,18 +280,19 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
     Index inputIndex = 0;
     EIGEN_UNROLL_LOOP
     for (int i = 0; i < NumDims - 1; ++i) {
-      const Index idx = index / m_outputStrides[i];
+      const auto i_idx = static_cast<std::size_t>(i);
+      const Index idx = index / m_outputStrides[i_idx];
       if (internal::index_statically_eq<Broadcast>(i, 1)) {
-        eigen_assert(idx < m_impl.dimensions()[i]);
-        inputIndex += idx * m_inputStrides[i];
+        eigen_assert(idx < internal::dimension_at(m_impl.dimensions(), i_idx));
+        inputIndex += idx * m_inputStrides[i_idx];
       } else {
         if (internal::index_statically_eq<InputDimensions>(i, 1)) {
-          eigen_assert(idx % m_impl.dimensions()[i] == 0);
+          eigen_assert(idx % internal::dimension_at(m_impl.dimensions(), i_idx) == 0);
         } else {
-          inputIndex += (idx % m_impl.dimensions()[i]) * m_inputStrides[i];
+          inputIndex += (idx % internal::dimension_at(m_impl.dimensions(), i_idx)) * m_inputStrides[i_idx];
         }
       }
-      index -= idx * m_outputStrides[i];
+      index -= idx * m_outputStrides[i_idx];
     }
     EIGEN_IF_CONSTEXPR (internal::index_statically_eq<Broadcast>(NumDims - 1, 1)) {
       eigen_assert(index < m_impl.dimensions()[NumDims - 1]);
@@ -367,21 +372,21 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
       endDim = NumDims - 2;
     }
 
-    batchedIndex = index % m_outputStrides[startDim];
-    inputIndex = batchedIndex / m_outputStrides[endDim];
-    outputOffset = batchedIndex % m_outputStrides[endDim];
+    batchedIndex = index % m_outputStrides[static_cast<std::size_t>(startDim)];
+    inputIndex = batchedIndex / m_outputStrides[static_cast<std::size_t>(endDim)];
+    outputOffset = batchedIndex % m_outputStrides[static_cast<std::size_t>(endDim)];
 
-    if (outputOffset + PacketSize <= m_outputStrides[endDim]) {
+    if (outputOffset + PacketSize <= m_outputStrides[static_cast<std::size_t>(endDim)]) {
       values[0] = m_impl.coeff(inputIndex);
       return internal::pload1<PacketReturnType>(values);
     } else {
       EIGEN_UNROLL_LOOP
       for (int i = 0, cur = 0; i < PacketSize; ++i, ++cur) {
-        if (outputOffset + cur < m_outputStrides[endDim]) {
+        if (outputOffset + cur < m_outputStrides[static_cast<std::size_t>(endDim)]) {
           values[i] = m_impl.coeff(inputIndex);
         } else {
           ++inputIndex;
-          inputIndex = (inputIndex == m_inputStrides[startDim] ? 0 : inputIndex);
+          inputIndex = (inputIndex == m_inputStrides[static_cast<std::size_t>(startDim)] ? 0 : inputIndex);
           values[i] = m_impl.coeff(inputIndex);
           outputOffset = 0;
           cur = 0;
@@ -462,18 +467,19 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
     Index inputIndex = 0;
     EIGEN_UNROLL_LOOP
     for (int i = NumDims - 1; i > 0; --i) {
-      const Index idx = index / m_outputStrides[i];
+      const auto i_idx = static_cast<std::size_t>(i);
+      const Index idx = index / m_outputStrides[i_idx];
       if (internal::index_statically_eq<Broadcast>(i, 1)) {
-        eigen_assert(idx < m_impl.dimensions()[i]);
-        inputIndex += idx * m_inputStrides[i];
+        eigen_assert(idx < internal::dimension_at(m_impl.dimensions(), i_idx));
+        inputIndex += idx * m_inputStrides[i_idx];
       } else {
         if (internal::index_statically_eq<InputDimensions>(i, 1)) {
-          eigen_assert(idx % m_impl.dimensions()[i] == 0);
+          eigen_assert(idx % internal::dimension_at(m_impl.dimensions(), i_idx) == 0);
         } else {
-          inputIndex += (idx % m_impl.dimensions()[i]) * m_inputStrides[i];
+          inputIndex += (idx % internal::dimension_at(m_impl.dimensions(), i_idx)) * m_inputStrides[i_idx];
         }
       }
-      index -= idx * m_outputStrides[i];
+      index -= idx * m_outputStrides[i_idx];
     }
     Index innermostLoc;
     EIGEN_IF_CONSTEXPR (internal::index_statically_eq<Broadcast>(0, 1)) {
@@ -519,18 +525,19 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
     Index inputIndex = 0;
     EIGEN_UNROLL_LOOP
     for (int i = 0; i < NumDims - 1; ++i) {
-      const Index idx = index / m_outputStrides[i];
+      const auto i_idx = static_cast<std::size_t>(i);
+      const Index idx = index / m_outputStrides[i_idx];
       if (internal::index_statically_eq<Broadcast>(i, 1)) {
-        eigen_assert(idx < m_impl.dimensions()[i]);
-        inputIndex += idx * m_inputStrides[i];
+        eigen_assert(idx < internal::dimension_at(m_impl.dimensions(), i_idx));
+        inputIndex += idx * m_inputStrides[i_idx];
       } else {
         if (internal::index_statically_eq<InputDimensions>(i, 1)) {
-          eigen_assert(idx % m_impl.dimensions()[i] == 0);
+          eigen_assert(idx % internal::dimension_at(m_impl.dimensions(), i_idx) == 0);
         } else {
-          inputIndex += (idx % m_impl.dimensions()[i]) * m_inputStrides[i];
+          inputIndex += (idx % internal::dimension_at(m_impl.dimensions(), i_idx)) * m_inputStrides[i_idx];
         }
       }
-      index -= idx * m_outputStrides[i];
+      index -= idx * m_outputStrides[i_idx];
     }
     Index innermostLoc;
     EIGEN_IF_CONSTEXPR (internal::index_statically_eq<Broadcast>(NumDims - 1, 1)) {
@@ -617,10 +624,10 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
     // with regard to bcast dimension). Dimensions in this array are always in
     // inner_most -> outer_most order (col major layout).
     array<BlockBroadcastingIteratorState, NumDims> it;
-    int idx = 0;
+    std::size_t idx = 0;
 
     for (int i = params.inner_dim_count + 1; i < NumDims; ++i) {
-      const Index dim = IsColMajor ? i : NumDims - 1 - i;
+      const auto dim = static_cast<std::size_t>(IsColMajor ? i : NumDims - 1 - i);
       it[idx].size = params.output_dims[dim];
       it[idx].count = 0;
       it[idx].output_stride = m_outputStrides[dim];
@@ -644,7 +651,7 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
                                                        &materialized_input_size);
 
       // Switch to the next outer dimension.
-      for (int j = 0; j < idx; ++j) {
+      for (std::size_t j = 0; j < idx; ++j) {
         if (++it[j].count < it[j].size) {
           output_offset += it[j].output_stride;
           break;
@@ -731,7 +738,8 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
     params.inner_dim_count = 0;
 
     for (int i = 0; i < NumDims; ++i) {
-      const int dim = IsColMajor ? i : NumDims - i - 1;
+      const int axis = IsColMajor ? i : NumDims - i - 1;
+      const auto dim = static_cast<std::size_t>(axis);
 
       if (params.output_dims[dim] == m_dimensions[dim]) {
         params.inner_dim_size *= params.output_dims[dim];
@@ -741,18 +749,18 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
 
       // First non-matching dimension is the broadcasting dimension.
       eigen_assert(params.output_dims[dim] < m_dimensions[dim]);
-      params.bcast_dim = dim;
+      params.bcast_dim = axis;
       params.bcast_dim_size = params.output_dims[dim];
       break;
     }
 
     // Calculate the input block size for looking into the input.
     for (int i = 0; i < params.inner_dim_count; ++i) {
-      const int dim = IsColMajor ? i : NumDims - i - 1;
+      const auto dim = static_cast<std::size_t>(IsColMajor ? i : NumDims - i - 1);
       params.input_block_sizes[dim] = params.input_dims[dim];
     }
     for (int i = params.inner_dim_count; i < NumDims; ++i) {
-      const int dim = IsColMajor ? i : NumDims - i - 1;
+      const auto dim = static_cast<std::size_t>(IsColMajor ? i : NumDims - i - 1);
       params.input_block_sizes[dim] = 1;
     }
     params.input_block_strides = internal::strides<Layout>(params.input_block_sizes);
@@ -776,13 +784,14 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
     //   ...].
     //
     for (int i = 0; i < params.inner_dim_count; ++i) {
-      const int dim = IsColMajor ? i : NumDims - i - 1;
+      const int axis = IsColMajor ? i : NumDims - i - 1;
+      const auto dim = static_cast<std::size_t>(axis);
 
-      const int copy_dim = IsColMajor ? 2 * i : 2 * NumDims - 2 * i - 1;
-      const int broadcast_dim = IsColMajor ? copy_dim + 1 : copy_dim - 1;
+      const std::size_t copy_dim = 2 * dim + (IsColMajor ? 0 : 1);
+      const std::size_t broadcast_dim = 2 * dim + (IsColMajor ? 1 : 0);
 
       params.bcast_block_sizes[copy_dim] = params.input_dims[dim];
-      params.bcast_block_sizes[broadcast_dim] = m_broadcast[dim];
+      params.bcast_block_sizes[broadcast_dim] = internal::dimension_at(m_broadcast, axis);
       params.bcast_block_strides[copy_dim] = params.output_strides[dim];
       params.bcast_block_strides[broadcast_dim] = params.output_strides[dim] * params.input_dims[dim];
       params.bcast_input_strides[copy_dim] = params.input_block_strides[dim];
@@ -790,7 +799,7 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
     }
 
     for (int i = 2 * params.inner_dim_count; i < 2 * NumDims; ++i) {
-      const int dim = IsColMajor ? i : 2 * NumDims - i - 1;
+      const auto dim = static_cast<std::size_t>(IsColMajor ? i : 2 * NumDims - i - 1);
       params.bcast_block_sizes[dim] = 1;
       params.bcast_block_strides[dim] = 0;
       params.bcast_input_strides[dim] = 0;
@@ -801,27 +810,28 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE TensorBlock emptyBlock() const {
     DSizes<Index, NumDims> dimensions;
-    for (int i = 0; i < NumDims; ++i) dimensions[i] = 0;
+    for (std::size_t i = 0; i < NumDims; ++i) dimensions[i] = 0;
     return TensorBlock(internal::TensorBlockKind::kView, nullptr, dimensions);
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Index BroadcastBlockAlongBcastDim(
       BlockBroadcastingParams params, Index bcast_offset, TensorBlockScratch& scratch,
       ScalarNoConst* materialized_output, ScalarNoConst** materialized_input, size_t* materialized_input_size) const {
+    const auto bcast_dim = static_cast<std::size_t>(params.bcast_dim);
+    const std::size_t copy_dim = 2 * bcast_dim + (IsColMajor ? 0 : 1);
+    const std::size_t broadcast_dim = 2 * bcast_dim + (IsColMajor ? 1 : 0);
     if (params.bcast_dim_size == 1) {
       // We just need one block read using the ready-set values above.
       return BroadcastBlock(params.input_block_sizes, params.input_block_strides, params.bcast_block_sizes,
                             params.bcast_block_strides, params.bcast_input_strides, bcast_offset, 0, scratch,
                             materialized_output, materialized_input, materialized_input_size);
 
-    } else if (params.input_dims[params.bcast_dim] == 1) {
+    } else if (params.input_dims[bcast_dim] == 1) {
       // Broadcast bcast dimension (< NumDims) by bcast_dim_size.
-      const int broadcast_bcast_dim =
-          IsColMajor ? 2 * params.inner_dim_count + 1 : 2 * NumDims - 2 * params.inner_dim_count - 2;
 
-      params.bcast_block_sizes[broadcast_bcast_dim] = params.bcast_dim_size;
-      params.bcast_input_strides[broadcast_bcast_dim] = 0;
-      params.bcast_block_strides[broadcast_bcast_dim] = params.output_strides[params.bcast_dim];
+      params.bcast_block_sizes[broadcast_dim] = params.bcast_dim_size;
+      params.bcast_input_strides[broadcast_dim] = 0;
+      params.bcast_block_strides[broadcast_dim] = params.output_strides[bcast_dim];
 
       return BroadcastBlock(params.input_block_sizes, params.input_block_strides, params.bcast_block_sizes,
                             params.bcast_block_strides, params.bcast_input_strides, bcast_offset, 0, scratch,
@@ -852,10 +862,10 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
       // together.
 
       // Find a.
-      const Index bcast_dim_left_index = bcast_offset / m_outputStrides[params.bcast_dim];
+      const Index bcast_dim_left_index = bcast_offset / m_outputStrides[bcast_dim];
 
       // Find b and c.
-      const Index input_bcast_dim_size = params.input_dims[params.bcast_dim];
+      const Index input_bcast_dim_size = params.input_dims[bcast_dim];
 
       // First multiple after a. This is b when <= bcast_dim_left_index +
       // bcast_dim_size.
@@ -866,21 +876,16 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
         // b exists, so does c. Find it.
         const Index last_multiple =
             (bcast_dim_left_index + params.bcast_dim_size) / input_bcast_dim_size * input_bcast_dim_size;
-        const int copy_bcast_dim =
-            IsColMajor ? 2 * params.inner_dim_count : 2 * NumDims - 2 * params.inner_dim_count - 1;
-        const int broadcast_bcast_dim =
-            IsColMajor ? 2 * params.inner_dim_count + 1 : 2 * NumDims - 2 * params.inner_dim_count - 2;
 
         if (first_multiple > bcast_dim_left_index) {
           const Index head_size = first_multiple - bcast_dim_left_index;
-          params.input_block_sizes[params.bcast_dim] = head_size;
-          params.bcast_block_sizes[copy_bcast_dim] = head_size;
-          params.bcast_input_strides[copy_bcast_dim] = params.input_block_strides[params.bcast_dim];
-          params.bcast_block_strides[copy_bcast_dim] = params.output_strides[params.bcast_dim];
-          params.bcast_block_sizes[broadcast_bcast_dim] = 1;
-          params.bcast_input_strides[broadcast_bcast_dim] = 0;
-          params.bcast_block_strides[broadcast_bcast_dim] =
-              params.output_strides[params.bcast_dim] * params.input_dims[params.bcast_dim];
+          params.input_block_sizes[bcast_dim] = head_size;
+          params.bcast_block_sizes[copy_dim] = head_size;
+          params.bcast_input_strides[copy_dim] = params.input_block_strides[bcast_dim];
+          params.bcast_block_strides[copy_dim] = params.output_strides[bcast_dim];
+          params.bcast_block_sizes[broadcast_dim] = 1;
+          params.bcast_input_strides[broadcast_dim] = 0;
+          params.bcast_block_strides[broadcast_dim] = params.output_strides[bcast_dim] * params.input_dims[bcast_dim];
 
           num_output_coeffs +=
               BroadcastBlock(params.input_block_sizes, params.input_block_strides, params.bcast_block_sizes,
@@ -888,15 +893,14 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
                              materialized_output, materialized_input, materialized_input_size);
         }
         if (first_multiple < last_multiple) {
-          params.input_block_sizes[params.bcast_dim] = input_bcast_dim_size;
-          params.bcast_block_sizes[copy_bcast_dim] = input_bcast_dim_size;
-          params.bcast_input_strides[copy_bcast_dim] = params.input_block_strides[params.bcast_dim];
-          params.bcast_block_strides[copy_bcast_dim] = params.output_strides[params.bcast_dim];
-          params.bcast_block_sizes[broadcast_bcast_dim] = (last_multiple - first_multiple) / input_bcast_dim_size;
-          params.bcast_input_strides[broadcast_bcast_dim] = 0;
-          params.bcast_block_strides[broadcast_bcast_dim] =
-              params.output_strides[params.bcast_dim] * params.input_dims[params.bcast_dim];
-          const Index offset = (first_multiple - bcast_dim_left_index) * m_outputStrides[params.bcast_dim];
+          params.input_block_sizes[bcast_dim] = input_bcast_dim_size;
+          params.bcast_block_sizes[copy_dim] = input_bcast_dim_size;
+          params.bcast_input_strides[copy_dim] = params.input_block_strides[bcast_dim];
+          params.bcast_block_strides[copy_dim] = params.output_strides[bcast_dim];
+          params.bcast_block_sizes[broadcast_dim] = (last_multiple - first_multiple) / input_bcast_dim_size;
+          params.bcast_input_strides[broadcast_dim] = 0;
+          params.bcast_block_strides[broadcast_dim] = params.output_strides[bcast_dim] * params.input_dims[bcast_dim];
+          const Index offset = (first_multiple - bcast_dim_left_index) * m_outputStrides[bcast_dim];
 
           num_output_coeffs +=
               BroadcastBlock(params.input_block_sizes, params.input_block_strides, params.bcast_block_sizes,
@@ -905,15 +909,14 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
         }
         if (last_multiple < bcast_dim_left_index + params.bcast_dim_size) {
           const Index tail_size = bcast_dim_left_index + params.bcast_dim_size - last_multiple;
-          params.input_block_sizes[params.bcast_dim] = tail_size;
-          params.bcast_block_sizes[copy_bcast_dim] = tail_size;
-          params.bcast_input_strides[copy_bcast_dim] = params.input_block_strides[params.bcast_dim];
-          params.bcast_block_strides[copy_bcast_dim] = params.output_strides[params.bcast_dim];
-          params.bcast_block_sizes[broadcast_bcast_dim] = 1;
-          params.bcast_input_strides[broadcast_bcast_dim] = 0;
-          params.bcast_block_strides[broadcast_bcast_dim] =
-              params.output_strides[params.bcast_dim] * params.input_dims[params.bcast_dim];
-          const Index offset = (last_multiple - bcast_dim_left_index) * m_outputStrides[params.bcast_dim];
+          params.input_block_sizes[bcast_dim] = tail_size;
+          params.bcast_block_sizes[copy_dim] = tail_size;
+          params.bcast_input_strides[copy_dim] = params.input_block_strides[bcast_dim];
+          params.bcast_block_strides[copy_dim] = params.output_strides[bcast_dim];
+          params.bcast_block_sizes[broadcast_dim] = 1;
+          params.bcast_input_strides[broadcast_dim] = 0;
+          params.bcast_block_strides[broadcast_dim] = params.output_strides[bcast_dim] * params.input_dims[bcast_dim];
+          const Index offset = (last_multiple - bcast_dim_left_index) * m_outputStrides[bcast_dim];
 
           num_output_coeffs +=
               BroadcastBlock(params.input_block_sizes, params.input_block_strides, params.bcast_block_sizes,
@@ -922,12 +925,10 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
         }
       } else {
         // b and c do not exist.
-        const int copy_bcast_dim =
-            IsColMajor ? 2 * params.inner_dim_count : 2 * NumDims - 2 * params.inner_dim_count - 1;
-        params.input_block_sizes[params.bcast_dim] = params.bcast_dim_size;
-        params.bcast_block_sizes[copy_bcast_dim] = params.bcast_dim_size;
-        params.bcast_input_strides[copy_bcast_dim] = params.input_block_strides[params.bcast_dim];
-        params.bcast_block_strides[copy_bcast_dim] = params.output_strides[params.bcast_dim];
+        params.input_block_sizes[bcast_dim] = params.bcast_dim_size;
+        params.bcast_block_sizes[copy_dim] = params.bcast_dim_size;
+        params.bcast_input_strides[copy_dim] = params.input_block_strides[bcast_dim];
+        params.bcast_block_strides[copy_dim] = params.output_strides[bcast_dim];
 
         num_output_coeffs +=
             BroadcastBlock(params.input_block_sizes, params.input_block_strides, params.bcast_block_sizes,
@@ -966,10 +967,10 @@ struct TensorEvaluator<const TensorBroadcastingOp<Broadcast, ArgType>, Device> {
 
       // Maybe reuse previously allocated buffer, or allocate a new one with a
       // scratch allocator.
-      const size_t input_total_size = input_block_sizes.TotalSize();
+      const auto input_total_size = internal::allocation_count(internal::checked_array_prod(input_block_sizes));
       if (*materialized_input == nullptr || *materialized_input_size < input_total_size) {
         *materialized_input_size = input_total_size;
-        void* mem = scratch.allocate(*materialized_input_size * sizeof(Scalar));
+        void* mem = scratch.allocate(internal::allocation_bytes<Scalar>(*materialized_input_size));
         *materialized_input = static_cast<ScalarNoConst*>(mem);
       }
 

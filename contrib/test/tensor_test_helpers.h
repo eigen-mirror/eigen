@@ -12,7 +12,7 @@ namespace Eigen {
 template <int NumDims, typename RandomIndex = Index>
 DSizes<Index, NumDims> randomTensorDims(Index min = 1, Index max = 20) {
   DSizes<Index, NumDims> dims;
-  for (int i = 0; i < NumDims; ++i) {
+  for (std::size_t i = 0; i < NumDims; ++i) {
     dims[i] = internal::random<RandomIndex>(RandomIndex(min), RandomIndex(max));
   }
   return dims;
@@ -25,7 +25,7 @@ inline internal::TensorBlockShapeType randomTensorBlockShape() {
 
 template <int NumDims>
 size_t randomTensorBlockSize(const DSizes<Index, NumDims>& dims) {
-  return internal::random<size_t>(1, dims.TotalSize());
+  return internal::random<size_t>(1, static_cast<std::size_t>(dims.TotalSize()));
 }
 
 }  // namespace Eigen

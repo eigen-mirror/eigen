@@ -168,8 +168,8 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
     // _parallelizable_ computations, and computations are not parallelizable
     // across k dimension.
     const TensorOpCost cost = contractionCost(m, n, bm, bn, bk, shard_by_col, false);
-    int num_threads =
-        TensorCostModel<ThreadPoolDevice>::numThreads(static_cast<double>(n) * m, cost, this->m_device.numThreads());
+    int num_threads = TensorCostModel<ThreadPoolDevice>::numThreads(static_cast<double>(n) * static_cast<double>(m),
+                                                                    cost, this->m_device.numThreads());
     int num_threads_by_k = numThreadsInnerDim(m, n, k);
     if (shardByInnerDim(m, n, k, num_threads, num_threads_by_k)) {
       // We are in the scenario where it is more effective to shard by the
@@ -257,7 +257,8 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
                                       : num_worker_threads <= 64 ? 0.8
                                                                  : /* num_worker_threads > 64 */ 0.6;
 
-    const bool parallelize_by_sharding_dim_only = sharding_dim_tasks >= oversharding_factor * num_worker_threads;
+    const bool parallelize_by_sharding_dim_only =
+        static_cast<float>(sharding_dim_tasks) >= oversharding_factor * static_cast<float>(num_worker_threads);
 
     // Last by not least, decide whether we want to issue both lhs and rhs
     // packing in parallel; or issue lhs packing first, and then issue rhs
@@ -423,9 +424,9 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
         state_switch_[x] =
             x == 0 ? 1 : (parallel_pack_ ? nn_ + nm_ : (shard_by_col_ ? nn_ : nm_)) + (x == P - 1 ? nm_ * nn_ : 0);
         state_packing_ready_[x] = parallel_pack_ ? 0 : (shard_by_col_ ? nm_ : nn_);
-        state_kernel_[x] = new std::atomic<uint8_t>*[nm_];
+        state_kernel_[x] = new std::atomic<uint8_t>*[static_cast<std::size_t>(nm_)];
         for (Index m = 0; m < nm_; m++) {
-          state_kernel_[x][m] = new std::atomic<uint8_t>[nn_];
+          state_kernel_[x][m] = new std::atomic<uint8_t>[static_cast<std::size_t>(nn_)];
           // Kernels generally receive 3 notifications (previous kernel + 2
           // packing), but the first slice won't get notifications from previous
           // kernels.
@@ -456,7 +457,7 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
           const int num_worker_threads = device_.numThreadsInPool();
 
           if (shard_by_col) {
-            can_use_thread_local_packed_ = new std::atomic<bool>[nn_];
+            can_use_thread_local_packed_ = new std::atomic<bool>[static_cast<std::size_t>(nn_)];
             for (int i = 0; i < nn_; ++i) can_use_thread_local_packed_[i].store(true, std::memory_order_relaxed);
 
             Index num_blocks = num_worker_threads * gn_;
@@ -468,7 +469,7 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
                 /*lhs_blocks=*/nullptr, &rhs_thread_local_pre_allocated_);
 
           } else {
-            can_use_thread_local_packed_ = new std::atomic<bool>[nm_];
+            can_use_thread_local_packed_ = new std::atomic<bool>[static_cast<std::size_t>(nm_)];
             for (int i = 0; i < nm_; ++i) can_use_thread_local_packed_[i].store(true, std::memory_order_relaxed);
 
             Index num_blocks = num_worker_threads * gm_;
@@ -654,10 +655,10 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
       ThreadLocalBlocks(BlockMemHandle mem_handle, std::vector<BlockType> blocks)
           : is_pre_allocated_(false), mem_handle_(std::move(mem_handle)), blocks_(std::move(blocks)) {}
 
-      BlockType& block(int grain_index) {
-        eigen_assert(grain_index >= 0);
-        eigen_assert(static_cast<size_t>(grain_index) < size());
-        return is_pre_allocated_ ? thread_local_pre_allocated_base_[grain_index] : blocks_[grain_index];
+      BlockType& block(Index grain_index) {
+        const auto offset = internal::convert_index<std::size_t>(grain_index);
+        eigen_assert(grain_index >= 0 && offset < size());
+        return is_pre_allocated_ ? thread_local_pre_allocated_base_[offset] : blocks_[offset];
       }
 
       void Release(EvalParallelContext& ctx) const {
@@ -727,8 +728,8 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
         }
 
         static void reuse(EvalCtx& ctx, int index, Blocks& blocks) {
-          RhsBlock* ptr = &ctx.rhs_thread_local_pre_allocated_[ctx.gn_ * index];
-          blocks = ThreadLocalBlocks<RhsBlock>(ptr, ctx.gn_);
+          RhsBlock* ptr = &ctx.rhs_thread_local_pre_allocated_[static_cast<std::size_t>(ctx.gn_ * index)];
+          blocks = ThreadLocalBlocks<RhsBlock>(ptr, static_cast<std::size_t>(ctx.gn_));
         }
       };
 
@@ -745,8 +746,8 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
         }
 
         static void reuse(EvalCtx& ctx, int index, Blocks& blocks) {
-          LhsBlock* ptr = &ctx.lhs_thread_local_pre_allocated_[ctx.gm_ * index];
-          blocks = ThreadLocalBlocks<LhsBlock>(ptr, ctx.gm_);
+          LhsBlock* ptr = &ctx.lhs_thread_local_pre_allocated_[static_cast<std::size_t>(ctx.gm_ * index)];
+          blocks = ThreadLocalBlocks<LhsBlock>(ptr, static_cast<std::size_t>(ctx.gm_));
         }
       };
 
@@ -798,11 +799,9 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
         eigen_assert(!shard_by_col_);
         ThreadLocalBlocks<LhsBlock>& blocks = lhs_thread_local_blocks_.local();
 
-        Index grain_index = m1 - m * gm_;
-        return blocks.block(
-            internal::convert_index<int>(grain_index));  // FIXME: Consider making ThreadLocalBlocks use Eigen::Index.
+        return blocks.block(m1 - m * gm_);
       } else {
-        return packed_lhs_[k % (P - 1)][m1];
+        return packed_lhs_[k % (P - 1)][static_cast<std::size_t>(m1)];
       }
     }
 
@@ -811,11 +810,9 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
         eigen_assert(shard_by_col_);
         ThreadLocalBlocks<RhsBlock>& blocks = rhs_thread_local_blocks_.local();
 
-        Index grain_index = n1 - n * gn_;
-        return blocks.block(
-            internal::convert_index<int>(grain_index));  // FIXME: Consider making ThreadLocalBlocks use Eigen::Index.
+        return blocks.block(n1 - n * gn_);
       } else {
-        return packed_rhs_[k % (P - 1)][n1];
+        return packed_rhs_[k % (P - 1)][static_cast<std::size_t>(n1)];
       }
     }
 
@@ -1074,13 +1071,13 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
           n(n_size),
           k(k_size),
           done(std::move(done_callback)),
-          buffer_size_bytes(m * n * sizeof(Scalar)),
+          buffer_size_bytes(internal::allocation_bytes<Scalar>(internal::checked_extent_product<Index>(m, n))),
           block_size(innerDimBlockSize(k, num_threads)),
           num_blocks(numext::div_ceil<Index>(k, block_size)),
           num_pending_blocks(internal::convert_index<int>(num_blocks)),
           l0_ranges(numext::div_ceil<Index>(num_blocks, l0_size)),
-          l0_state(l0_ranges),
-          block_buffers(num_blocks) {
+          l0_state(static_cast<std::size_t>(l0_ranges)),
+          block_buffers(static_cast<std::size_t>(num_blocks)) {
       // Keep count of pending gemm tasks for each l0 range.
       for (int i = 0; i < l0_ranges; ++i) {
         const Index num_pending_tasks = actualRangeSize(l0_ranges, l0_size, i);
@@ -1104,7 +1101,7 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
     Scalar* allocateBlockBuffer() const {
       Scalar* buf = static_cast<Scalar*>(evaluator->m_device.allocate(buffer_size_bytes));
       EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::RequireInitialization) {
-        EIGEN_TRY { internal::default_construct_elements_of_array(buf, m * n); }
+        EIGEN_TRY { internal::default_construct_elements_of_array(buf, bufferElementCount()); }
         EIGEN_CATCH(...) {
           evaluator->m_device.deallocate(buf);
           EIGEN_THROW;
@@ -1116,7 +1113,7 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
     void releaseBlockBuffers() {
       for (size_t i = 1; i < block_buffers.size(); ++i) {
         EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::RequireInitialization) {
-          internal::destruct_elements_of_array(block_buffers[i], m * n);
+          internal::destruct_elements_of_array(block_buffers[i], bufferElementCount());
         }
         evaluator->m_device.deallocate(block_buffers[i]);
       }
@@ -1124,7 +1121,7 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
 
     template <int Alignment>
     void run() {
-      Barrier barrier(internal::convert_index<int>(num_blocks));
+      Barrier barrier(internal::convert_index<unsigned int>(num_blocks));
       evalBlocks<Alignment>(barrier);
 
       // Aggregate partial sums from l0 ranges.
@@ -1167,7 +1164,9 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
     // Algorithm parameters.
 
     // We will compute partial results into the buffers of this size.
-    Index buffer_size_bytes;
+    std::size_t buffer_size_bytes;
+
+    EIGEN_STRONG_INLINE std::size_t bufferElementCount() const { return buffer_size_bytes / sizeof(Scalar); }
 
     Index block_size;
     Index num_blocks;
@@ -1202,7 +1201,7 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
 
     template <int Alignment>
     void processBlock(Index block_idx, Index begin, Index end) {
-      Scalar* buf = block_buffers[block_idx];
+      Scalar* buf = block_buffers[static_cast<std::size_t>(block_idx)];
 
       dispatchContraction(
           [&](auto lhs_c, auto rhs_c, auto rhs_r) {
@@ -1213,17 +1212,17 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
 
       // Check if it was the last task in l0 range.
       const Index l0_index = block_idx / l0_size;
-      const int v = l0_state[l0_index].fetch_sub(1);
+      const int v = l0_state[static_cast<std::size_t>(l0_index)].fetch_sub(1);
       eigen_assert(v >= 1);
 
       // If we processed the last block of the range, we can aggregate all
       // partial results into the first block of the range.
       if (v == 1) {
         const Index rng_size = actualRangeSize(l0_ranges, l0_size, l0_index);
-        const Index dst_block_idx = l0_index * l0_size;
+        const auto dst_block_idx = static_cast<std::size_t>(l0_index * l0_size);
 
         if (rng_size == l0_size) {
-          addAllToBuffer<Alignment>(m * n,
+          addAllToBuffer<Alignment>(bufferElementCount(),
                                     /*src_buf0=*/block_buffers[dst_block_idx + 1],
                                     /*src_buf1=*/block_buffers[dst_block_idx + 2],
                                     /*src_buf2=*/block_buffers[dst_block_idx + 3],
@@ -1231,8 +1230,8 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
         } else {
           // Aggregate blocks of potentially incomplete last range.
           for (int i = 1; i < rng_size; ++i) {
-            addToBuffer<Alignment>(m * n,
-                                   /*src_buf=*/block_buffers[dst_block_idx + i],
+            addToBuffer<Alignment>(bufferElementCount(),
+                                   /*src_buf=*/block_buffers[dst_block_idx + static_cast<std::size_t>(i)],
                                    /*tgt_buf=*/block_buffers[dst_block_idx]);
           }
         }
@@ -1245,15 +1244,16 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
       Index l0_index = 1;
 
       for (; l0_index + 2 < l0_ranges; l0_index += 3) {
-        addAllToBuffer<Alignment>(m * n,
-                                  /*src_buf0=*/block_buffers[(l0_index + 0) * l0_size],
-                                  /*src_buf1=*/block_buffers[(l0_index + 1) * l0_size],
-                                  /*src_buf2=*/block_buffers[(l0_index + 2) * l0_size],
+        addAllToBuffer<Alignment>(bufferElementCount(),
+                                  /*src_buf0=*/block_buffers[static_cast<std::size_t>((l0_index + 0) * l0_size)],
+                                  /*src_buf1=*/block_buffers[static_cast<std::size_t>((l0_index + 1) * l0_size)],
+                                  /*src_buf2=*/block_buffers[static_cast<std::size_t>((l0_index + 2) * l0_size)],
                                   /*dst_buf= */ block_buffers[0]);
       }
 
       for (; l0_index < l0_ranges; ++l0_index) {
-        addToBuffer<Alignment>(m * n, block_buffers[l0_index * l0_size], block_buffers[0]);
+        addToBuffer<Alignment>(bufferElementCount(), block_buffers[static_cast<std::size_t>(l0_index * l0_size)],
+                               block_buffers[0]);
       }
     }
 
@@ -1456,7 +1456,8 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
   int checkGrain(Index m, Index n, Index bm, Index bn, Index bk, Index gm, Index gn, Index oldgm, Index oldgn,
                  int num_threads, bool shard_by_col) const {
     const TensorOpCost cost = contractionCost(bm * gm, bn * gn, bm, bn, bk, shard_by_col, true);
-    double taskSize = TensorCostModel<ThreadPoolDevice>::taskSize(static_cast<double>(bm) * gm * bn * gn, cost);
+    double taskSize = TensorCostModel<ThreadPoolDevice>::taskSize(
+        static_cast<double>(bm) * static_cast<double>(gm) * static_cast<double>(bn) * static_cast<double>(gn), cost);
     // If the task is too small, then we agree on it regardless of anything
     // else. Otherwise synchronization overheads will dominate.
     if (taskSize < 1) return 1;
@@ -1471,11 +1472,11 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
     Index nm0 = numext::div_ceil(m, bm);
     Index nn0 = numext::div_ceil(n, bn);
     Index new_tasks = numext::div_ceil(nm0, gm) * numext::div_ceil(nn0, gn);
-    double new_parallelism =
-        static_cast<double>(new_tasks) / (numext::div_ceil<Index>(new_tasks, num_threads) * num_threads);
+    double new_parallelism = static_cast<double>(new_tasks) /
+                             static_cast<double>(numext::div_ceil<Index>(new_tasks, num_threads) * num_threads);
     Index old_tasks = numext::div_ceil(nm0, oldgm) * numext::div_ceil(nn0, oldgn);
-    double old_parallelism =
-        static_cast<double>(old_tasks) / (numext::div_ceil<Index>(old_tasks, num_threads) * num_threads);
+    double old_parallelism = static_cast<double>(old_tasks) /
+                             static_cast<double>(numext::div_ceil<Index>(old_tasks, num_threads) * num_threads);
     if (new_parallelism > old_parallelism || new_parallelism == 1) return 1;
     return 0;
   }
@@ -1497,8 +1498,8 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
       return cost;
     }
     // Lhs/rhs loads + computations.
-    TensorOpCost lhsCost = this->m_leftImpl.costPerCoeff(true) * (kd / n);
-    TensorOpCost rhsCost = this->m_rightImpl.costPerCoeff(true) * (kd / m);
+    TensorOpCost lhsCost = this->m_leftImpl.costPerCoeff(true) * (kd / static_cast<double>(n));
+    TensorOpCost rhsCost = this->m_rightImpl.costPerCoeff(true) * (kd / static_cast<double>(m));
     // Lhs packing memory cost does not contribute considerably to overall
     // execution time because lhs is prefetched early and accessed sequentially.
     if (shard_by_col)
@@ -1511,12 +1512,12 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
   // Decide whether we want to shard m x k x n contraction over the inner
   // (contraction) dimension (k).
   static bool shardByInnerDim(Index m, Index n, Index k, int num_threads, int num_threads_by_k) {
-    std::ptrdiff_t bufsize = m * n * sizeof(Scalar);
+    const std::size_t bufsize = internal::allocation_bytes<Scalar>(internal::checked_extent_product<Index>(m, n));
     bool shard_by_k = false;
-    if (n == 1 ||                                      // If mat*vec or...
-        num_threads_by_k < 2 ||                        // running single threaded or...
-        num_threads_by_k < num_threads ||              // sharding by k gives less parallelism or...
-        bufsize > l3CacheSize() / num_threads_by_k ||  // need more buffer space
+    if (n == 1 ||                          // If mat*vec or...
+        num_threads_by_k < 2 ||            // running single threaded or...
+        num_threads_by_k < num_threads ||  // sharding by k gives less parallelism or...
+        bufsize > static_cast<std::size_t>(l3CacheSize() / num_threads_by_k) ||  // need more buffer space
         // than L3 cache or...
         k / num_threads_by_k < 2 * Traits::nr) {  // k per thread is tiny.
       shard_by_k = false;
@@ -1557,10 +1558,12 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
     // computeBandwidth() compares a kernel block with the register block (mr x nr). Here m and n are whole
     // dimensions, and the kernel loses its peak rate only when a lhs column is shorter than a packet.
     const double bandwidth = (m < output_packet_size) ? shortBlockComputeBandwidth() : peakComputeBandwidth();
-    const TensorOpCost kernel_cost(0, 0, (bandwidth * m) * n, true, output_packet_size);
+    const TensorOpCost kernel_cost(0, 0, (bandwidth * static_cast<double>(m)) * static_cast<double>(n), true,
+                                   output_packet_size);
     // Packing loads and stores every coefficient once. The kernel amortizes a packed lhs column over only n
     // columns, so when n is small, packing costs as much as the kernel does.
-    TensorOpCost pack_cost = this->m_leftImpl.costPerCoeff(true) * m + this->m_rightImpl.costPerCoeff(true) * n;
+    TensorOpCost pack_cost = this->m_leftImpl.costPerCoeff(true) * static_cast<double>(m) +
+                             this->m_rightImpl.costPerCoeff(true) * static_cast<double>(n);
     pack_cost +=
         TensorOpCost(0, static_cast<double>(m) * sizeof(LhsScalar) + static_cast<double>(n) * sizeof(RhsScalar), 0);
     // Packing and the kernel run one after the other, so their times add.
@@ -1572,10 +1575,11 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
   int numThreadsInnerDim(Index m, Index n, Index k) const {
     using CostModel = TensorCostModel<ThreadPoolDevice>;
     const int output_packet_size = internal::unpacket_traits<PacketReturnType>::size;
-    const double total_parallel_cost = k * contractionCostPerInnerDim(m, n);
+    const double total_parallel_cost = static_cast<double>(k) * contractionCostPerInnerDim(m, n);
     // Cost of reduction step accumulating the m*n per-thread buffers into the
     // result.
-    const double reduction_cost = CostModel::totalCost(m * n, TensorOpCost(2, 1, 1, true, output_packet_size));
+    const double reduction_cost =
+        CostModel::totalCost(static_cast<double>(m * n), TensorOpCost(2, 1, 1, true, output_packet_size));
     // As in TensorCostModel::numThreads(), each thread needs at least kPerThreadCycles of work. It also needs more
     // than 8 * nr steps, or shardByInnerDim() rejects the sharding instead of using fewer threads.
     const double max_threads_by_work = total_parallel_cost / CostModel::kPerThreadCycles;

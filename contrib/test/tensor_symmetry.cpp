@@ -49,8 +49,8 @@ struct checkIdx {
   static inline int doCheck_(const ArrType& e, int flags, int dummy, std::set<uint64_t>& found,
                              std::map<uint64_t, int> const& expected) {
     // use decimal representation of value
-    uint64_t value = e[0];
-    for (std::size_t i = 1; i < e.size(); i++) value = value * 10 + e[i];
+    uint64_t value = static_cast<uint64_t>(e[0]);
+    for (std::size_t i = 1; i < e.size(); i++) value = value * 10 + static_cast<uint64_t>(e[i]);
 
     // we want to make sure that we find each element
     auto it = expected.find(value);

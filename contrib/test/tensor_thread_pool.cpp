@@ -983,10 +983,10 @@ void test_memcpy() {
     const int size = internal::random<int>(13, 7632);
     Tensor<float, 1> t1(size);
     t1.setRandom();
-    std::vector<float> result(size);
-    pool.device.memcpy(&result[0], t1.data(), size * sizeof(float));
+    std::vector<float> result(static_cast<std::size_t>(size));
+    pool.device.memcpy(&result[0], t1.data(), static_cast<std::size_t>(size) * sizeof(float));
     for (int j = 0; j < size; j++) {
-      VERIFY_IS_EQUAL(t1(j), result[j]);
+      VERIFY_IS_EQUAL(t1(j), result[static_cast<std::size_t>(j)]);
     }
   }
 
@@ -1003,10 +1003,12 @@ void test_memcpy() {
 template <bool Async>
 void test_multithread_forced_eval_non_pod() {
   PoolDevice pool(4);
-  Tensor<std::string, 1> in(64), out(64);
+  Tensor<std::string, 1, ColMajor, int> in(64);
+  Tensor<std::string, 2, ColMajor, int> out(8, 8);
   for (int i = 0; i < 64; ++i) in(i) = std::string(40, static_cast<char>('a' + i % 26));
-  pool.assign<Async>(out, in.eval());
-  for (int i = 0; i < 64; ++i) VERIFY_IS_EQUAL(out(i), in(i));
+  const array<std::int64_t, 2> shape{{8, 8}};
+  pool.assign<Async>(out, in.reshape(shape).eval());
+  for (int i = 0; i < 64; ++i) VERIFY_IS_EQUAL(out(i % 8, i / 8), in(i));
 }
 
 // A scalar that requires initialization: its constructors set a magic value that operator= checks, and it counts
@@ -1134,7 +1136,8 @@ static void test_multithread_contraction_require_initialization(Index m, Index k
     check(1);
     VERIFY(TrackedScalar::pool_assignments.load() > 0);
     const int allocations = test_allocator.alloc_count() - allocations_before;
-    const size_t full_sharded_slice_bytes = static_cast<size_t>(k) * numext::maxi(m, n) * sizeof(TrackedScalar);
+    const size_t full_sharded_slice_bytes =
+        static_cast<size_t>(k) * static_cast<std::size_t>(numext::maxi(m, n)) * sizeof(TrackedScalar);
     switch (path) {
       case ContractionPath::ParallelPack:
         VERIFY_IS_EQUAL(allocations, 1);

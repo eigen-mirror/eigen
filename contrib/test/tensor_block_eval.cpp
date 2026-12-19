@@ -45,14 +45,14 @@ static TensorBlockParams<NumDims> RandomBlock(DSizes<Index, NumDims> dims, Index
   DSizes<Index, NumDims> sizes(randomTensorDims<NumDims>(min, max));
 
   // Make sure that offset + size do not overflow dims.
-  for (int i = 0; i < NumDims; ++i) {
+  for (std::size_t i = 0; i < NumDims; ++i) {
     offsets[i] = numext::mini(dims[i] - 1, offsets[i]);
     sizes[i] = numext::mini(sizes[i], dims[i] - offsets[i]);
   }
 
   Index offset = 0;
   DSizes<Index, NumDims> strides = Eigen::internal::strides<Layout>(dims);
-  for (int i = 0; i < NumDims; ++i) {
+  for (std::size_t i = 0; i < NumDims; ++i) {
     offset += strides[i] * offsets[i];
   }
 
@@ -92,13 +92,14 @@ static TensorBlockParams<NumDims> SkewedInnerBlock(DSizes<Index, NumDims> dims) 
   // Compute offsets for the first block coefficient.
   Index index = block.offset();
   EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-    for (int i = NumDims - 1; i > 0; --i) {
+    for (std::size_t i = NumDims; i > 1;) {
+      --i;
       const Index idx = index / strides[i];
       index -= idx * strides[i];
       offsets[i] = idx;
     }
   } else {
-    for (int i = 0; i < NumDims - 1; ++i) {
+    for (std::size_t i = 0; i + 1 < NumDims; ++i) {
       const Index idx = index / strides[i];
       index -= idx * strides[i];
       offsets[i] = idx;
@@ -112,7 +113,7 @@ static TensorBlockParams<NumDims> SkewedInnerBlock(DSizes<Index, NumDims> dims) 
 template <int NumDims>
 static TensorBlockParams<NumDims> FixedSizeBlock(DSizes<Index, NumDims> dims) {
   DSizes<Index, NumDims> offsets;
-  for (int i = 0; i < NumDims; ++i) offsets[i] = 0;
+  for (std::size_t i = 0; i < NumDims; ++i) offsets[i] = 0;
 
   return {offsets, dims, TensorBlockDescriptor<NumDims, Index>(0, dims)};
 }
@@ -158,7 +159,7 @@ static void VerifyBlockEvaluator(const Expression& expr, GenBlockParams gen_bloc
   } else {
     for (int i = 0; i < NumDims; ++i) {
       Index extent = internal::random<Index>(0, 5);
-      dst_dims[i] = block_params.desc.dimension(i) + extent;
+      dst_dims[static_cast<std::size_t>(i)] = block_params.desc.dimension(i) + extent;
     }
   }
 
@@ -178,7 +179,7 @@ static void VerifyBlockEvaluator(const Expression& expr, GenBlockParams gen_bloc
       block = dst;
     } else {
       DSizes<Index, NumDims> offsets;
-      for (int i = 0; i < NumDims; ++i) offsets[i] = 0;
+      for (std::size_t i = 0; i < NumDims; ++i) offsets[i] = 0;
       block = dst.slice(offsets, block.dimensions());
     }
 
@@ -266,7 +267,7 @@ static void test_eval_tensor_broadcast() {
   DSizes<Index, NumDims> bcast = randomTensorDims<NumDims>(1, 5);
 
   DSizes<Index, NumDims> bcasted_dims;
-  for (int i = 0; i < NumDims; ++i) bcasted_dims[i] = dims[i] * bcast[i];
+  for (std::size_t i = 0; i < NumDims; ++i) bcasted_dims[i] = dims[i] * bcast[i];
 
   VerifyBlockEvaluator<T, NumDims, Layout>(input.broadcast(bcast),
                                            [&bcasted_dims]() { return SkewedInnerBlock<Layout>(bcasted_dims); });
@@ -339,7 +340,7 @@ static void VerifyStridedDestinationAtRoot(Expression expr, const DSizes<Index, 
   // than the block, so that the destination strides are dense in no dimension
   // but the innermost.
   DSizes<Index, NumDims> offsets, sizes, dst_dims;
-  for (int i = 0; i < NumDims; ++i) {
+  for (std::size_t i = 0; i < NumDims; ++i) {
     offsets[i] = 1;
     sizes[i] = expr_dims[i] - 2;
     dst_dims[i] = sizes[i] + 2;
@@ -347,7 +348,7 @@ static void VerifyStridedDestinationAtRoot(Expression expr, const DSizes<Index, 
 
   Index offset = 0;
   const DSizes<Index, NumDims> expr_strides = internal::strides<Layout>(expr_dims);
-  for (int i = 0; i < NumDims; ++i) offset += expr_strides[i] * offsets[i];
+  for (std::size_t i = 0; i < NumDims; ++i) offset += expr_strides[i] * offsets[i];
 
   Desc desc(offset, sizes);
   Tensor<T, NumDims, Layout> dst(dst_dims);
@@ -360,7 +361,7 @@ static void VerifyStridedDestinationAtRoot(Expression expr, const DSizes<Index, 
   tensor_block.cleanup();
 
   DSizes<Index, NumDims> zeros;
-  for (int i = 0; i < NumDims; ++i) zeros[i] = 0;
+  for (std::size_t i = 0; i < NumDims; ++i) zeros[i] = 0;
   Tensor<T, NumDims, Layout> block = dst.slice(zeros, sizes);
 
   // Reference: the same slice evaluated coefficient-wise.
@@ -389,7 +390,7 @@ static void test_eval_tensor_layout_swap() {
 
   DSizes<Index, NumDims> swapped_dims;
   for (int i = 0; i < NumDims; ++i) {
-    swapped_dims[i] = input_dims[NumDims - 1 - i];
+    swapped_dims[static_cast<std::size_t>(i)] = input_dims[static_cast<std::size_t>(NumDims - 1 - i)];
   }
 
   VerifyBlockEvaluator<T, NumDims, Layout>(input.swap_layout(),
@@ -403,7 +404,7 @@ static void test_eval_tensor_layout_swap() {
   // (re-wrapped without a copy), while a cwise expression on top of it serves
   // lazy blocks (materialized by the layout swap itself).
   DSizes<Index, NumDims> reversing_shuffle;
-  for (int i = 0; i < NumDims; ++i) reversing_shuffle[i] = NumDims - 1 - i;
+  for (int i = 0; i < NumDims; ++i) reversing_shuffle[static_cast<std::size_t>(i)] = NumDims - 1 - i;
 
   VerifyBlockEvaluator<T, NumDims, Layout>(input.shuffle(reversing_shuffle).swap_layout(),
                                            [&input_dims]() { return RandomBlock<Layout>(input_dims, 1, 10); });
@@ -436,7 +437,7 @@ static void test_eval_composed_block_ops() {
   DSizes<Index, NumDims> dims = randomTensorDims<NumDims>(4, 8);
   array<std::pair<Index, Index>, NumDims> paddings;
   DSizes<Index, NumDims> padded_dims;
-  for (int i = 0; i < NumDims; ++i) {
+  for (std::size_t i = 0; i < NumDims; ++i) {
     paddings[i] = std::make_pair(1, 2);
     padded_dims[i] = dims[i] + 3;
   }
@@ -457,7 +458,7 @@ static void test_eval_composed_block_ops() {
   swap_input.setRandom();
   DSizes<Index, NumDims> swap_padded_dims;
   for (int i = 0; i < NumDims; ++i) {
-    swap_padded_dims[i] = dims[NumDims - 1 - i] + 3;
+    swap_padded_dims[static_cast<std::size_t>(i)] = dims[static_cast<std::size_t>(NumDims - 1 - i)] + 3;
   }
   VerifyBlockEvaluator<T, NumDims, Layout>(swap_input.swap_layout().pad(paddings), [&swap_padded_dims]() {
     return RandomBlock<Layout>(swap_padded_dims, 1, 5);
@@ -610,7 +611,7 @@ static void test_eval_tensor_padding() {
   DSizes<Index, NumDims> pad_before = randomTensorDims<NumDims>(0, 4);
   DSizes<Index, NumDims> pad_after = randomTensorDims<NumDims>(0, 4);
   array<std::pair<Index, Index>, NumDims> paddings;
-  for (int i = 0; i < NumDims; ++i) {
+  for (std::size_t i = 0; i < NumDims; ++i) {
     paddings[i] = std::make_pair(pad_before[i], pad_after[i]);
   }
 
@@ -622,7 +623,7 @@ static void test_eval_tensor_padding() {
   }
 
   DSizes<Index, NumDims> padded_dims;
-  for (int i = 0; i < NumDims; ++i) {
+  for (std::size_t i = 0; i < NumDims; ++i) {
     padded_dims[i] = dims[i] + pad_before[i] + pad_after[i];
   }
 
@@ -643,14 +644,14 @@ static void test_eval_tensor_chipping() {
   input.setRandom();
 
   Index chip_dim = internal::random<int>(0, NumDims - 1);
-  Index chip_offset = internal::random<Index>(0, dims[chip_dim] - 2);
+  Index chip_offset = internal::random<Index>(0, dims[static_cast<std::size_t>(chip_dim)] - 2);
 
   DSizes<Index, NumDims - 1> chipped_dims;
   for (Index i = 0; i < chip_dim; ++i) {
-    chipped_dims[i] = dims[i];
+    chipped_dims[static_cast<std::size_t>(i)] = dims[static_cast<std::size_t>(i)];
   }
   for (Index i = chip_dim + 1; i < NumDims; ++i) {
-    chipped_dims[i - 1] = dims[i];
+    chipped_dims[static_cast<std::size_t>(i - 1)] = dims[static_cast<std::size_t>(i)];
   }
 
   // Block buffer forwarding.
@@ -674,7 +675,7 @@ static void test_eval_tensor_concatenation() {
   DSizes<Index, NumDims> rhs_dims = lhs_dims;
 
   const Index axis = internal::random<int>(0, NumDims - 1);
-  rhs_dims[axis] = internal::random<Index>(1, 10);
+  rhs_dims[static_cast<std::size_t>(axis)] = internal::random<Index>(1, 10);
 
   Tensor<T, NumDims, Layout> lhs(lhs_dims);
   Tensor<T, NumDims, Layout> rhs(rhs_dims);
@@ -682,7 +683,8 @@ static void test_eval_tensor_concatenation() {
   rhs.setRandom();
 
   DSizes<Index, NumDims> out_dims = lhs_dims;
-  out_dims[axis] = lhs_dims[axis] + rhs_dims[axis];
+  out_dims[static_cast<std::size_t>(axis)] =
+      lhs_dims[static_cast<std::size_t>(axis)] + rhs_dims[static_cast<std::size_t>(axis)];
 
   VerifyBlockEvaluator<T, NumDims, Layout>(lhs.concatenate(rhs, axis),
                                            [&out_dims]() { return FixedSizeBlock(out_dims); });
@@ -699,7 +701,7 @@ struct SimpleTensorGenerator {
   T operator()(const array<Index, NumDims>& coords) const {
     T result = static_cast<T>(0);
     for (int i = 0; i < NumDims; ++i) {
-      result += static_cast<T>((i + 1) * coords[i]);
+      result += static_cast<T>((i + 1) * coords[static_cast<std::size_t>(i)]);
     }
     return result;
   }
@@ -710,7 +712,7 @@ template <int NumDims>
 struct SimpleTensorGenerator<bool, NumDims> {
   bool operator()(const array<Index, NumDims>& coords) const {
     bool result = false;
-    for (int i = 0; i < NumDims; ++i) {
+    for (std::size_t i = 0; i < NumDims; ++i) {
       result = result != (coords[i] != 0);
     }
     return result;
@@ -739,7 +741,7 @@ static void test_eval_tensor_reverse() {
 
   // Randomly reverse dimensions.
   Eigen::DSizes<bool, NumDims> reverse;
-  for (int i = 0; i < NumDims; ++i) reverse[i] = internal::random<bool>();
+  for (std::size_t i = 0; i < NumDims; ++i) reverse[i] = internal::random<bool>();
 
   VerifyBlockEvaluator<T, NumDims, Layout>(input.reverse(reverse), [&dims]() { return FixedSizeBlock(dims); });
 
@@ -758,7 +760,7 @@ static void test_eval_tensor_slice() {
   DSizes<Index, NumDims> slice_size = randomTensorDims<NumDims>(5, 10);
 
   // Make sure that slice start + size do not overflow tensor dims.
-  for (int i = 0; i < NumDims; ++i) {
+  for (std::size_t i = 0; i < NumDims; ++i) {
     slice_start[i] = numext::mini(dims[i] - 1, slice_start[i]);
     slice_size[i] = numext::mini(slice_size[i], dims[i] - slice_start[i]);
   }
@@ -780,7 +782,7 @@ static void test_eval_tensor_slice_bool_composite() {
   const Index boundary_sizes[] = {15, 16, 17, 31, 32, 33, 47, 48, 49};
   for (Index sz : boundary_sizes) {
     DSizes<Index, NumDims> dims;
-    for (int i = 0; i < NumDims; ++i) dims[i] = sz;
+    for (std::size_t i = 0; i < NumDims; ++i) dims[i] = sz;
 
     Tensor<bool, NumDims, Layout> lhs(dims);
     Tensor<bool, NumDims, Layout> rhs(dims);
@@ -791,7 +793,7 @@ static void test_eval_tensor_slice_bool_composite() {
     // boundaries of the underlying tensor.
     DSizes<Index, NumDims> slice_start;
     DSizes<Index, NumDims> slice_size;
-    for (int i = 0; i < NumDims; ++i) {
+    for (std::size_t i = 0; i < NumDims; ++i) {
       slice_start[i] = sz >= 2 ? 1 : 0;
       slice_size[i] = sz - slice_start[i];
     }
@@ -811,11 +813,11 @@ static void test_eval_tensor_shuffle() {
   input.setRandom();
 
   DSizes<Index, NumDims> shuffle;
-  for (int i = 0; i < NumDims; ++i) shuffle[i] = i;
+  for (int i = 0; i < NumDims; ++i) shuffle[static_cast<std::size_t>(i)] = i;
 
   do {
     DSizes<Index, NumDims> shuffled_dims;
-    for (int i = 0; i < NumDims; ++i) shuffled_dims[i] = dims[shuffle[i]];
+    for (std::size_t i = 0; i < NumDims; ++i) shuffled_dims[i] = dims[static_cast<std::size_t>(shuffle[i])];
 
     VerifyBlockEvaluator<T, NumDims, Layout>(input.shuffle(shuffle),
                                              [&shuffled_dims]() { return FixedSizeBlock(shuffled_dims); });
@@ -837,7 +839,7 @@ static void test_eval_tensor_inflation() {
 
   DSizes<Index, NumDims> strides = randomTensorDims<NumDims>(1, 3);
   DSizes<Index, NumDims> inflated_dims;
-  for (int i = 0; i < NumDims; ++i) {
+  for (std::size_t i = 0; i < NumDims; ++i) {
     inflated_dims[i] = (dims[i] - 1) * strides[i] + 1;
   }
 
@@ -862,7 +864,7 @@ static void test_eval_tensor_strided_slice() {
   const Index stride_choices[] = {1, 2, 3, -1, -2};
   for (const Index s : stride_choices) {
     DSizes<Index, NumDims> start, stop, strides, out_dims;
-    for (int i = 0; i < NumDims; ++i) {
+    for (std::size_t i = 0; i < NumDims; ++i) {
       strides[i] = s;
       if (s > 0) {
         start[i] = 1;
@@ -883,7 +885,7 @@ static void test_eval_tensor_strided_slice() {
 
   // The identity strided slice serves blocks straight from the input buffer.
   DSizes<Index, NumDims> zeros, ones;
-  for (int i = 0; i < NumDims; ++i) {
+  for (std::size_t i = 0; i < NumDims; ++i) {
     zeros[i] = 0;
     ones[i] = 1;
   }
@@ -966,7 +968,7 @@ static void test_eval_tensor_patch() {
 
   DSizes<Index, 3> patch_dims;
   Index num_patches = 1;
-  for (int i = 0; i < 3; ++i) {
+  for (std::size_t i = 0; i < 3; ++i) {
     patch_dims[i] = internal::random<Index>(1, dims[i]);
     num_patches *= (dims[i] - patch_dims[i] + 1);
   }
@@ -1000,7 +1002,7 @@ static void test_eval_tensor_patch() {
     DSizes<Index, 3> strided_dims;
     DSizes<Index, 3> strided_patch_dims;
     Index strided_num_patches = 1;
-    for (int i = 0; i < 3; ++i) {
+    for (std::size_t i = 0; i < 3; ++i) {
       strided_dims[i] = (dims[i] - 1) / 2 + 1;
       strided_patch_dims[i] = internal::random<Index>(1, strided_dims[i]);
       strided_num_patches *= (strided_dims[i] - strided_patch_dims[i] + 1);
@@ -1275,14 +1277,14 @@ static void test_assign_to_tensor_chipping() {
   Tensor<T, NumDims, Layout> tensor(dims);
 
   Index chip_dim = internal::random<int>(0, NumDims - 1);
-  Index chip_offset = internal::random<Index>(0, dims[chip_dim] - 2);
+  Index chip_offset = internal::random<Index>(0, dims[static_cast<std::size_t>(chip_dim)] - 2);
 
   DSizes<Index, NumDims - 1> chipped_dims;
   for (Index i = 0; i < chip_dim; ++i) {
-    chipped_dims[i] = dims[i];
+    chipped_dims[static_cast<std::size_t>(i)] = dims[static_cast<std::size_t>(i)];
   }
   for (Index i = chip_dim + 1; i < NumDims; ++i) {
-    chipped_dims[i - 1] = dims[i];
+    chipped_dims[static_cast<std::size_t>(i - 1)] = dims[static_cast<std::size_t>(i)];
   }
 
   TensorMap<Tensor<T, NumDims, Layout>> map(tensor.data(), dims);
@@ -1307,7 +1309,7 @@ static void test_assign_to_tensor_slice() {
   DSizes<Index, NumDims> slice_size = randomTensorDims<NumDims>(5, 10);
 
   // Make sure that slice start + size do not overflow tensor dims.
-  for (int i = 0; i < NumDims; ++i) {
+  for (std::size_t i = 0; i < NumDims; ++i) {
     slice_start[i] = numext::mini(dims[i] - 1, slice_start[i]);
     slice_size[i] = numext::mini(slice_size[i], dims[i] - slice_start[i]);
   }
@@ -1330,13 +1332,13 @@ static void test_assign_to_tensor_shuffle() {
   Tensor<T, NumDims, Layout> tensor(dims);
 
   DSizes<Index, NumDims> shuffle;
-  for (int i = 0; i < NumDims; ++i) shuffle[i] = i;
+  for (int i = 0; i < NumDims; ++i) shuffle[static_cast<std::size_t>(i)] = i;
 
   TensorMap<Tensor<T, NumDims, Layout>> map(tensor.data(), dims);
 
   do {
     DSizes<Index, NumDims> shuffled_dims;
-    for (int i = 0; i < NumDims; ++i) shuffled_dims[i] = dims[shuffle[i]];
+    for (std::size_t i = 0; i < NumDims; ++i) shuffled_dims[i] = dims[static_cast<std::size_t>(shuffle[i])];
 
     VerifyBlockAssignment<T, NumDims, Layout>(tensor, map.shuffle(shuffle),
                                               [&shuffled_dims]() { return FixedSizeBlock(shuffled_dims); });
@@ -1357,7 +1359,8 @@ static void test_assign_to_tensor_layout_swap() {
   Tensor<T, NumDims, Layout> tensor(dims);
 
   DSizes<Index, NumDims> swapped_dims;
-  for (int i = 0; i < NumDims; ++i) swapped_dims[i] = dims[NumDims - 1 - i];
+  for (int i = 0; i < NumDims; ++i)
+    swapped_dims[static_cast<std::size_t>(i)] = dims[static_cast<std::size_t>(NumDims - 1 - i)];
 
   TensorMap<Tensor<T, NumDims, Layout>> map(tensor.data(), dims);
 
@@ -1380,7 +1383,7 @@ static void test_assign_to_tensor_strided_slice() {
   const Index stride_choices[] = {1, 2, -1, -2};
   for (const Index s : stride_choices) {
     DSizes<Index, NumDims> start, stop, strides, out_dims;
-    for (int i = 0; i < NumDims; ++i) {
+    for (std::size_t i = 0; i < NumDims; ++i) {
       strides[i] = s;
       if (s > 0) {
         start[i] = 1;
@@ -1415,7 +1418,7 @@ static void test_assign_expr_to_tensor_strided_slice() {
   const Index stride_choices[] = {1, 2, -1, -2};
   for (const Index s : stride_choices) {
     DSizes<Index, NumDims> start, stop, strides, out_dims;
-    for (int i = 0; i < NumDims; ++i) {
+    for (std::size_t i = 0; i < NumDims; ++i) {
       strides[i] = s;
       if (s > 0) {
         start[i] = 1;
@@ -1458,16 +1461,16 @@ static void test_assign_to_tensor_reverse() {
   TensorMap<Tensor<T, NumDims, Layout>> map(tensor.data(), dims);
 
   array<bool, NumDims> reverse;
-  for (int i = 0; i < NumDims; ++i) reverse[i] = false;
+  for (std::size_t i = 0; i < NumDims; ++i) reverse[i] = false;
   VerifyBlockAssignment<T, NumDims, Layout>(tensor, map.reverse(reverse),
                                             [&dims]() { return RandomBlock<Layout>(dims, 1, 10); });
 
-  for (int i = 0; i < NumDims; ++i) reverse[i] = true;
+  for (std::size_t i = 0; i < NumDims; ++i) reverse[i] = true;
   VerifyBlockAssignment<T, NumDims, Layout>(tensor, map.reverse(reverse),
                                             [&dims]() { return RandomBlock<Layout>(dims, 1, 10); });
   VerifyBlockAssignment<T, NumDims, Layout>(tensor, map.reverse(reverse), [&dims]() { return FixedSizeBlock(dims); });
 
-  for (int i = 0; i < NumDims; ++i) reverse[i] = internal::random<bool>();
+  for (std::size_t i = 0; i < NumDims; ++i) reverse[i] = internal::random<bool>();
   VerifyBlockAssignment<T, NumDims, Layout>(tensor, map.reverse(reverse),
                                             [&dims]() { return RandomBlock<Layout>(dims, 1, 10); });
 }
@@ -1480,12 +1483,12 @@ static void test_assign_to_tensor_roll() {
   TensorMap<Tensor<T, NumDims, Layout>> map(tensor.data(), dims);
 
   array<Index, NumDims> rolls;
-  for (int i = 0; i < NumDims; ++i) rolls[i] = 0;
+  for (std::size_t i = 0; i < NumDims; ++i) rolls[i] = 0;
   VerifyBlockAssignment<T, NumDims, Layout>(tensor, map.roll(rolls),
                                             [&dims]() { return RandomBlock<Layout>(dims, 1, 10); });
 
   // Shifts beyond the dimension size and negative shifts must wrap.
-  for (int i = 0; i < NumDims; ++i) rolls[i] = internal::random<Index>(-2 * dims[i], 2 * dims[i]);
+  for (std::size_t i = 0; i < NumDims; ++i) rolls[i] = internal::random<Index>(-2 * dims[i], 2 * dims[i]);
   VerifyBlockAssignment<T, NumDims, Layout>(tensor, map.roll(rolls),
                                             [&dims]() { return RandomBlock<Layout>(dims, 1, 10); });
   VerifyBlockAssignment<T, NumDims, Layout>(tensor, map.roll(rolls), [&dims]() { return FixedSizeBlock(dims); });
@@ -1500,12 +1503,12 @@ static void test_assign_to_tensor_concatenation() {
   // a slice-assignment reference would not compile.
   DSizes<Index, NumDims> dims = randomTensorDims<NumDims>(5, 15);
   const int axis = internal::random<int>(0, NumDims - 1);
-  const Index left_axis_size = internal::random<Index>(1, dims[axis] - 1);
+  const Index left_axis_size = internal::random<Index>(1, dims[static_cast<std::size_t>(axis)] - 1);
 
   DSizes<Index, NumDims> left_dims = dims;
-  left_dims[axis] = left_axis_size;
+  left_dims[static_cast<std::size_t>(axis)] = left_axis_size;
   DSizes<Index, NumDims> right_dims = dims;
-  right_dims[axis] = dims[axis] - left_axis_size;
+  right_dims[static_cast<std::size_t>(axis)] = dims[static_cast<std::size_t>(axis)] - left_axis_size;
 
   Tensor<T, NumDims, Layout> left(left_dims);
   Tensor<T, NumDims, Layout> right(right_dims);
@@ -1539,19 +1542,19 @@ static void test_assign_to_tensor_concatenation() {
     expected_right.setZero();
 
     DSizes<Index, NumDims> it;
-    for (int i = 0; i < NumDims; ++i) it[i] = 0;
+    for (std::size_t i = 0; i < NumDims; ++i) it[i] = 0;
     for (Index count = 0; count < block.size(); ++count) {
       array<Index, NumDims> dst;
-      for (int i = 0; i < NumDims; ++i) dst[i] = params.offsets[i] + it[i];
-      if (dst[axis] < left_axis_size) {
+      for (std::size_t i = 0; i < NumDims; ++i) dst[i] = params.offsets[i] + it[i];
+      if (dst[static_cast<std::size_t>(axis)] < left_axis_size) {
         expected_left(dst) = block(it);
       } else {
-        dst[axis] -= left_axis_size;
+        dst[static_cast<std::size_t>(axis)] -= left_axis_size;
         expected_right(dst) = block(it);
       }
       for (int i = 0; i < NumDims; ++i) {
-        if (++it[i] < params.desc.dimension(i)) break;
-        it[i] = 0;
+        if (++it[static_cast<std::size_t>(i)] < params.desc.dimension(i)) break;
+        it[static_cast<std::size_t>(i)] = 0;
       }
     }
 
@@ -1562,7 +1565,7 @@ static void test_assign_to_tensor_concatenation() {
   // Builds the descriptor for an explicit offset/extent box.
   auto make_params = [&](DSizes<Index, NumDims> offsets, DSizes<Index, NumDims> sizes) {
     Index offset = 0;
-    for (int i = 0; i < NumDims; ++i) offset += strides[i] * offsets[i];
+    for (std::size_t i = 0; i < NumDims; ++i) offset += strides[i] * offsets[i];
     return TensorBlockParams<NumDims>{offsets, sizes, TensorBlockDescriptor<NumDims, Index>(offset, sizes)};
   };
 
@@ -1572,12 +1575,13 @@ static void test_assign_to_tensor_concatenation() {
   {
     DSizes<Index, NumDims> offsets;
     DSizes<Index, NumDims> sizes;
-    for (int i = 0; i < NumDims; ++i) {
+    for (std::size_t i = 0; i < NumDims; ++i) {
       offsets[i] = 0;
       sizes[i] = numext::mini(dims[i], Index(3));
     }
-    offsets[axis] = left_axis_size - 1;
-    sizes[axis] = numext::mini(Index(2), dims[axis] - offsets[axis]);
+    offsets[static_cast<std::size_t>(axis)] = left_axis_size - 1;
+    sizes[static_cast<std::size_t>(axis)] =
+        numext::mini(Index(2), dims[static_cast<std::size_t>(axis)] - offsets[static_cast<std::size_t>(axis)]);
     verify(make_params(offsets, sizes));
   }
 
@@ -1585,12 +1589,13 @@ static void test_assign_to_tensor_concatenation() {
   {
     DSizes<Index, NumDims> offsets;
     DSizes<Index, NumDims> sizes;
-    for (int i = 0; i < NumDims; ++i) {
+    for (std::size_t i = 0; i < NumDims; ++i) {
       offsets[i] = 0;
       sizes[i] = numext::mini(dims[i], Index(3));
     }
-    offsets[axis] = left_axis_size;
-    sizes[axis] = numext::mini(Index(2), dims[axis] - offsets[axis]);
+    offsets[static_cast<std::size_t>(axis)] = left_axis_size;
+    sizes[static_cast<std::size_t>(axis)] =
+        numext::mini(Index(2), dims[static_cast<std::size_t>(axis)] - offsets[static_cast<std::size_t>(axis)]);
     verify(make_params(offsets, sizes));
   }
 }

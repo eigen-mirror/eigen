@@ -96,7 +96,7 @@ static void UpdateCoeffSet(const DSizes<Index, NumDims>& tensor_strides,
                            int dim_index, std::set<Index>* visited_coeffs) {
   const DSizes<Index, NumDims>& block_sizes = block.dimensions();
 
-  for (int i = 0; i < block_sizes[dim_index]; ++i) {
+  for (int i = 0; i < block_sizes[static_cast<std::size_t>(dim_index)]; ++i) {
     if (dim_index == choose(Layout, 0, NumDims - 1)) {
       using ReturnType = std::pair<std::set<Index>::iterator, bool>;
       ReturnType inserted = visited_coeffs->insert(first_coeff_index + i);
@@ -104,7 +104,7 @@ static void UpdateCoeffSet(const DSizes<Index, NumDims>& tensor_strides,
     } else {
       int next_dim_index = dim_index + choose(Layout, -1, 1);
       UpdateCoeffSet<NumDims, Layout>(tensor_strides, block, first_coeff_index, next_dim_index, visited_coeffs);
-      first_coeff_index += tensor_strides[dim_index];
+      first_coeff_index += tensor_strides[static_cast<std::size_t>(dim_index)];
     }
   }
 }
@@ -175,7 +175,7 @@ static void test_uniform_block_shape() {
     const Index max_coeff_count = 5 * 5 * 5 * 5 * 5;
     TensorBlockMapper block_mapper(dims, {TensorBlockShapeType::kUniformAllDims, max_coeff_count, zeroCost()});
     TensorBlock block = block_mapper.blockDescriptor(0);
-    for (int i = 0; i < 5; ++i) {
+    for (std::size_t i = 0; i < 5; ++i) {
       VERIFY_IS_EQUAL(5, block.dimensions()[i]);
     }
     VERIFY(block.dimensions().TotalSize() <= max_coeff_count);
@@ -189,7 +189,7 @@ static void test_uniform_block_shape() {
     TensorBlockMapper block_mapper(dims, {TensorBlockShapeType::kUniformAllDims, max_coeff_count, zeroCost()});
     TensorBlock block = block_mapper.blockDescriptor(0);
     VERIFY_IS_EQUAL(7, block.dimensions()[0]);
-    for (int i = 1; i < 5; ++i) {
+    for (std::size_t i = 1; i < 5; ++i) {
       VERIFY_IS_EQUAL(5, block.dimensions()[i]);
     }
     VERIFY(block.dimensions().TotalSize() <= max_coeff_count);
@@ -200,7 +200,7 @@ static void test_uniform_block_shape() {
     TensorBlock block = block_mapper.blockDescriptor(0);
     VERIFY_IS_EQUAL(6, block.dimensions()[4]);
     for (int i = 3; i >= 0; --i) {
-      VERIFY_IS_EQUAL(5, block.dimensions()[i]);
+      VERIFY_IS_EQUAL(5, block.dimensions()[static_cast<std::size_t>(i)]);
     }
     VERIFY(block.dimensions().TotalSize() <= max_coeff_count);
   }
@@ -213,7 +213,7 @@ static void test_uniform_block_shape() {
     TensorBlockMapper block_mapper(dims, {TensorBlockShapeType::kUniformAllDims, max_coeff_count, zeroCost()});
     TensorBlock block = block_mapper.blockDescriptor(0);
     VERIFY_IS_EQUAL(11, block.dimensions()[0]);
-    for (int i = 1; i < 5; ++i) {
+    for (std::size_t i = 1; i < 5; ++i) {
       VERIFY_IS_EQUAL(5, block.dimensions()[i]);
     }
     VERIFY(block.dimensions().TotalSize() <= max_coeff_count);
@@ -224,7 +224,7 @@ static void test_uniform_block_shape() {
     TensorBlock block = block_mapper.blockDescriptor(0);
     VERIFY_IS_EQUAL(7, block.dimensions()[4]);
     for (int i = 3; i >= 0; --i) {
-      VERIFY_IS_EQUAL(5, block.dimensions()[i]);
+      VERIFY_IS_EQUAL(5, block.dimensions()[static_cast<std::size_t>(i)]);
     }
     VERIFY(block.dimensions().TotalSize() <= max_coeff_count);
   }
@@ -293,7 +293,7 @@ static void test_skewed_inner_dim_block_shape() {
     TensorBlockMapper block_mapper(dims, {TensorBlockShapeType::kSkewedInnerDims, max_coeff_count, zeroCost()});
     TensorBlock block = block_mapper.blockDescriptor(0);
     VERIFY_IS_EQUAL(10, block.dimensions()[0]);
-    for (int i = 1; i < 5; ++i) {
+    for (std::size_t i = 1; i < 5; ++i) {
       VERIFY_IS_EQUAL(1, block.dimensions()[i]);
     }
     VERIFY(block.dimensions().TotalSize() <= max_coeff_count);
@@ -304,7 +304,7 @@ static void test_skewed_inner_dim_block_shape() {
     TensorBlock block = block_mapper.blockDescriptor(0);
     VERIFY_IS_EQUAL(6, block.dimensions()[4]);
     for (int i = 3; i >= 0; --i) {
-      VERIFY_IS_EQUAL(1, block.dimensions()[i]);
+      VERIFY_IS_EQUAL(1, block.dimensions()[static_cast<std::size_t>(i)]);
     }
     VERIFY(block.dimensions().TotalSize() <= max_coeff_count);
   }
@@ -316,7 +316,7 @@ static void test_skewed_inner_dim_block_shape() {
     TensorBlockMapper block_mapper(dims, {TensorBlockShapeType::kSkewedInnerDims, max_coeff_count, zeroCost()});
     TensorBlock block = block_mapper.blockDescriptor(0);
     VERIFY_IS_EQUAL(11, block.dimensions()[0]);
-    for (int i = 1; i < 5; ++i) {
+    for (std::size_t i = 1; i < 5; ++i) {
       VERIFY_IS_EQUAL(1, block.dimensions()[i]);
     }
     VERIFY(block.dimensions().TotalSize() <= max_coeff_count);
@@ -327,7 +327,7 @@ static void test_skewed_inner_dim_block_shape() {
     TensorBlock block = block_mapper.blockDescriptor(0);
     VERIFY_IS_EQUAL(7, block.dimensions()[4]);
     for (int i = 3; i >= 0; --i) {
-      VERIFY_IS_EQUAL(1, block.dimensions()[i]);
+      VERIFY_IS_EQUAL(1, block.dimensions()[static_cast<std::size_t>(i)]);
     }
     VERIFY(block.dimensions().TotalSize() <= max_coeff_count);
   }
@@ -341,7 +341,7 @@ static void test_skewed_inner_dim_block_shape() {
     TensorBlock block = block_mapper.blockDescriptor(0);
     VERIFY_IS_EQUAL(11, block.dimensions()[0]);
     VERIFY_IS_EQUAL(3, block.dimensions()[1]);
-    for (int i = 2; i < 5; ++i) {
+    for (std::size_t i = 2; i < 5; ++i) {
       VERIFY_IS_EQUAL(1, block.dimensions()[i]);
     }
     VERIFY(block.dimensions().TotalSize() <= max_coeff_count);
@@ -353,7 +353,7 @@ static void test_skewed_inner_dim_block_shape() {
     VERIFY_IS_EQUAL(7, block.dimensions()[4]);
     VERIFY_IS_EQUAL(15, block.dimensions()[3]);
     for (int i = 2; i >= 0; --i) {
-      VERIFY_IS_EQUAL(1, block.dimensions()[i]);
+      VERIFY_IS_EQUAL(1, block.dimensions()[static_cast<std::size_t>(i)]);
     }
     VERIFY(block.dimensions().TotalSize() <= max_coeff_count);
   }
@@ -369,7 +369,7 @@ static void test_skewed_inner_dim_block_shape() {
     VERIFY_IS_EQUAL(5, block.dimensions()[1]);
     VERIFY_IS_EQUAL(5, block.dimensions()[2]);
     for (int i = 3; i < 5; ++i) {
-      VERIFY_IS_EQUAL(1, block.dimensions()[i]);
+      VERIFY_IS_EQUAL(1, block.dimensions()[static_cast<std::size_t>(i)]);
     }
     VERIFY(block.dimensions().TotalSize() <= max_coeff_count);
   } else {
@@ -381,7 +381,7 @@ static void test_skewed_inner_dim_block_shape() {
     VERIFY_IS_EQUAL(17, block.dimensions()[3]);
     VERIFY_IS_EQUAL(5, block.dimensions()[2]);
     for (int i = 1; i >= 0; --i) {
-      VERIFY_IS_EQUAL(1, block.dimensions()[i]);
+      VERIFY_IS_EQUAL(1, block.dimensions()[static_cast<std::size_t>(i)]);
     }
     VERIFY(block.dimensions().TotalSize() <= max_coeff_count);
   }

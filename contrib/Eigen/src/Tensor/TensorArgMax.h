@@ -207,14 +207,14 @@ struct TensorEvaluator<const TensorPairReducerOp<ReduceOp, Dims, ArgType>, Devic
     gen_strides(m_orig_impl.dimensions(), m_strides);
     EIGEN_IF_CONSTEXPR (Layout == static_cast<int>(ColMajor)) {
       const Index total_size = internal::array_prod(m_orig_impl.dimensions());
-      m_stride_mod = (m_return_dim < NumDims - 1) ? m_strides[m_return_dim + 1] : total_size;
+      m_stride_mod = (m_return_dim < NumDims - 1) ? m_strides[static_cast<std::size_t>(m_return_dim + 1)] : total_size;
     } else {
       const Index total_size = internal::array_prod(m_orig_impl.dimensions());
-      m_stride_mod = (m_return_dim > 0) ? m_strides[m_return_dim - 1] : total_size;
+      m_stride_mod = (m_return_dim > 0) ? m_strides[static_cast<std::size_t>(m_return_dim - 1)] : total_size;
     }
     // If m_return_dim is not a valid index, returns 1 or this can crash on Windows.
     m_stride_div =
-        ((m_return_dim >= 0) && (m_return_dim < static_cast<Index>(m_strides.size()))) ? m_strides[m_return_dim] : 1;
+        (m_return_dim >= 0 && m_return_dim < NumDims) ? m_strides[static_cast<std::size_t>(m_return_dim)] : 1;
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_impl.dimensions(); }
@@ -256,13 +256,14 @@ struct TensorEvaluator<const TensorPairReducerOp<ReduceOp, Dims, ArgType>, Devic
     // calculate the value of an index w.r.t. the m_return_dim.
     EIGEN_IF_CONSTEXPR (Layout == static_cast<int>(ColMajor)) {
       strides[0] = 1;
-      for (int i = 1; i < NumDims; ++i) {
+      for (std::size_t i = 1; i < NumDims; ++i) {
         strides[i] = strides[i - 1] * dims[i - 1];
       }
     } else {
       strides[NumDims - 1] = 1;
-      for (int i = NumDims - 2; i >= 0; --i) {
-        strides[i] = strides[i + 1] * dims[i + 1];
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
+        strides[i - 1] = strides[i] * dims[i];
       }
     }
   }

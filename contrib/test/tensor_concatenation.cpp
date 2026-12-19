@@ -163,11 +163,12 @@ static void test_concatenation_as_lvalue() {
 template <int DataLayout>
 static void test_concatenation_write_blocks() {
   for (int axis = 0; axis < 3; ++axis) {
+    const auto axis_idx = static_cast<std::size_t>(axis);
     Eigen::DSizes<Eigen::Index, 3> left_dims(7, 5, 11);
     Eigen::DSizes<Eigen::Index, 3> right_dims(left_dims);
-    right_dims[axis] = 4;
+    right_dims[axis_idx] = 4;
     Eigen::DSizes<Eigen::Index, 3> dims(left_dims);
-    dims[axis] = left_dims[axis] + right_dims[axis];
+    dims[axis_idx] = left_dims[axis_idx] + right_dims[axis_idx];
 
     Tensor<float, 3, DataLayout> left(left_dims);
     Tensor<float, 3, DataLayout> right(right_dims);
@@ -190,11 +191,11 @@ static void test_concatenation_write_blocks() {
       for (Eigen::Index j = 0; j < dims[1]; ++j) {
         for (Eigen::Index k = 0; k < dims[2]; ++k) {
           Eigen::array<Eigen::Index, 3> coords = {{i, j, k}};
-          if (coords[axis] < left_dims[axis]) {
+          if (coords[axis_idx] < left_dims[axis_idx]) {
             VERIFY_IS_EQUAL(left(coords), src(i, j, k));
             VERIFY_IS_EQUAL(left2(coords), 2.0f * src(i, j, k));
           } else {
-            coords[axis] -= left_dims[axis];
+            coords[axis_idx] -= left_dims[axis_idx];
             VERIFY_IS_EQUAL(right(coords), src(i, j, k));
             VERIFY_IS_EQUAL(right2(coords), 2.0f * src(i, j, k));
           }

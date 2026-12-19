@@ -104,10 +104,10 @@ void test_powers_32bit() {
 
 void test_powers_64bit() {
   for (int expon = 0; expon < 63; expon++) {
-    int64_t div = (1ull << expon);
+    int64_t div = (int64_t(1) << expon);
     for (int num_expon = 0; num_expon < 63; num_expon++) {
-      int64_t start_num = (1ull << num_expon) - 10;
-      int64_t end_num = (1ull << num_expon) + 10;
+      int64_t start_num = (int64_t(1) << num_expon) - 10;
+      int64_t end_num = (int64_t(1) << num_expon) + 10;
       if (start_num < 0) start_num = 0;
       for (int64_t num = start_num; num < end_num; num++) {
         Eigen::internal::TensorIntDivisor<int64_t> divider(div);

@@ -68,7 +68,7 @@ namespace internal {
 template <typename Device, typename CoeffReturnType>
 struct non_integral_type_placement_new {
   template <typename StorageType>
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool operator()(Index numValues, StorageType m_buffer) const {
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool operator()(std::size_t numValues, StorageType m_buffer) const {
     EIGEN_IF_CONSTEXPR (NumTraits<CoeffReturnType>::RequireInitialization) {
       default_construct_elements_of_array(m_buffer, numValues);
       return true;
@@ -83,7 +83,7 @@ struct non_integral_type_placement_new {
 template <typename CoeffReturnType>
 struct non_integral_type_placement_new<Eigen::SyclDevice, CoeffReturnType> {
   template <typename StorageType>
-  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool operator()(Index, StorageType) const {
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool operator()(std::size_t, StorageType) const {
     return false;
   }
 };
@@ -102,6 +102,7 @@ class DeviceTempPointerHolder {
   }
 
   void* ptr() { return ptr_; }
+  std::size_t sizeBytes() const { return size_; }
 
  private:
   Device device_;
@@ -154,11 +155,7 @@ struct TensorEvaluator<const TensorForcedEvalOp<ArgType_>, Device> {
   EIGEN_DEVICE_FUNC const Dimensions& dimensions() const { return m_impl.dimensions(); }
 
   EIGEN_STRONG_INLINE bool evalSubExprsIfNeeded(EvaluatorPointerType) {
-    const Index numValues = internal::array_prod(m_impl.dimensions());
-    m_buffer_holder = std::make_shared<DeviceTempPointerHolder<Device>>(m_device, numValues * sizeof(CoeffReturnType));
-    m_buffer = static_cast<EvaluatorPointerType>(m_buffer_holder->ptr());
-
-    m_placement_constructed = internal::non_integral_type_placement_new<Device, CoeffReturnType>()(numValues, m_buffer);
+    allocateBuffer();
 
     using EvalTo = TensorEvalToOp<const std::remove_const_t<ArgType>>;
     EvalTo evalToTmp(m_device.get(m_buffer), m_op);
@@ -173,11 +170,7 @@ struct TensorEvaluator<const TensorForcedEvalOp<ArgType_>, Device> {
 #ifdef EIGEN_USE_THREADS
   template <typename EvalSubExprsCallback>
   EIGEN_STRONG_INLINE void evalSubExprsIfNeededAsync(EvaluatorPointerType, EvalSubExprsCallback done) {
-    const Index numValues = internal::array_prod(m_impl.dimensions());
-    m_buffer_holder = std::make_shared<DeviceTempPointerHolder<Device>>(m_device, numValues * sizeof(CoeffReturnType));
-    m_buffer = static_cast<EvaluatorPointerType>(m_buffer_holder->ptr());
-
-    m_placement_constructed = internal::non_integral_type_placement_new<Device, CoeffReturnType>()(numValues, m_buffer);
+    allocateBuffer();
 
     using EvalTo = TensorEvalToOp<const std::remove_const_t<ArgType>>;
     EvalTo evalToTmp(m_device.get(m_buffer), m_op);
@@ -194,7 +187,7 @@ struct TensorEvaluator<const TensorForcedEvalOp<ArgType_>, Device> {
   EIGEN_STRONG_INLINE void cleanup() {
     // Executors copy evaluators per task; only the last owner of the shared buffer destroys its elements.
     if (m_placement_constructed && m_buffer_holder.use_count() == 1) {
-      internal::destruct_elements_of_array(m_buffer, internal::array_prod(m_impl.dimensions()));
+      internal::destruct_elements_of_array(m_buffer, bufferElementCount());
       m_placement_constructed = false;
     }
     m_buffer_holder = nullptr;
@@ -225,6 +218,20 @@ struct TensorEvaluator<const TensorForcedEvalOp<ArgType_>, Device> {
   EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE EvaluatorPointerType data() const { return m_buffer; }
 
  private:
+  EIGEN_STRONG_INLINE std::size_t bufferElementCount() const {
+    return m_buffer_holder->sizeBytes() / sizeof(CoeffReturnType);
+  }
+
+  EIGEN_STRONG_INLINE void allocateBuffer() {
+    const Index numValues = internal::checked_array_prod_as<Index>(m_impl.dimensions());
+    m_buffer_holder = std::make_shared<DeviceTempPointerHolder<Device>>(
+        m_device, internal::allocation_bytes<CoeffReturnType>(numValues));
+    m_buffer = static_cast<EvaluatorPointerType>(m_buffer_holder->ptr());
+
+    m_placement_constructed =
+        internal::non_integral_type_placement_new<Device, CoeffReturnType>()(bufferElementCount(), m_buffer);
+  }
+
   TensorEvaluator<ArgType, Device> m_impl;
   const ArgType m_op;
   const Device EIGEN_DEVICE_REF m_device;

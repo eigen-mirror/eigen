@@ -105,20 +105,20 @@ struct TensorEvaluator<const TensorTraceOp<Dims, ArgType>, Device> {
     EIGEN_STATIC_ASSERT((NumReducedDims >= 2) || ((NumReducedDims == 0) && (NumInputDims == 0)),
                         YOU_MADE_A_PROGRAMMING_MISTAKE);
 
-    for (int i = 0; i < NumInputDims; ++i) {
+    for (std::size_t i = 0; i < NumInputDims; ++i) {
       m_reduced[i] = false;
     }
 
     const Dims& op_dims = op.dims();
-    for (int i = 0; i < NumReducedDims; ++i) {
-      eigen_assert(op_dims[i] >= 0);
-      eigen_assert(op_dims[i] < NumInputDims);
-      m_reduced[op_dims[i]] = true;
+    for (std::size_t i = 0; i < NumReducedDims; ++i) {
+      const auto axis = internal::dimension_at(op_dims, i);
+      eigen_assert(axis >= 0 && axis < NumInputDims);
+      m_reduced[static_cast<std::size_t>(axis)] = true;
     }
 
     // All the dimensions should be distinct to compute the trace
     int num_distinct_reduce_dims = 0;
-    for (int i = 0; i < NumInputDims; ++i) {
+    for (std::size_t i = 0; i < NumInputDims; ++i) {
       if (m_reduced[i]) {
         ++num_distinct_reduce_dims;
       }
@@ -132,16 +132,16 @@ struct TensorEvaluator<const TensorTraceOp<Dims, ArgType>, Device> {
 
     int output_index = 0;
     int reduced_index = 0;
-    for (int i = 0; i < NumInputDims; ++i) {
+    for (std::size_t i = 0; i < NumInputDims; ++i) {
       if (m_reduced[i]) {
-        m_reducedDims[reduced_index] = input_dims[i];
+        m_reducedDims[static_cast<std::size_t>(reduced_index)] = input_dims[i];
         if (reduced_index > 0) {
           // All the trace dimensions must have the same size
-          eigen_assert(m_reducedDims[0] == m_reducedDims[reduced_index]);
+          eigen_assert(m_reducedDims[0] == m_reducedDims[static_cast<std::size_t>(reduced_index)]);
         }
         ++reduced_index;
       } else {
-        m_dimensions[output_index] = input_dims[i];
+        m_dimensions[static_cast<std::size_t>(output_index)] = input_dims[i];
         ++output_index;
       }
     }
@@ -154,13 +154,14 @@ struct TensorEvaluator<const TensorTraceOp<Dims, ArgType>, Device> {
     EIGEN_IF_CONSTEXPR (NumOutputDims > 0) {
       EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
         m_outputStrides[0] = 1;
-        for (int i = 1; i < NumOutputDims; ++i) {
+        for (std::size_t i = 1; i < NumOutputDims; ++i) {
           m_outputStrides[i] = m_outputStrides[i - 1] * m_dimensions[i - 1];
         }
       } else {
         m_outputStrides.back() = 1;
-        for (int i = NumOutputDims - 2; i >= 0; --i) {
-          m_outputStrides[i] = m_outputStrides[i + 1] * m_dimensions[i + 1];
+        for (std::size_t i = NumOutputDims; i > 1;) {
+          --i;
+          m_outputStrides[i - 1] = m_outputStrides[i] * m_dimensions[i];
         }
       }
     }
@@ -170,24 +171,25 @@ struct TensorEvaluator<const TensorTraceOp<Dims, ArgType>, Device> {
       array<Index, NumInputDims> input_strides;
       EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
         input_strides[0] = 1;
-        for (int i = 1; i < NumInputDims; ++i) {
+        for (std::size_t i = 1; i < NumInputDims; ++i) {
           input_strides[i] = input_strides[i - 1] * input_dims[i - 1];
         }
       } else {
         input_strides.back() = 1;
-        for (int i = NumInputDims - 2; i >= 0; --i) {
-          input_strides[i] = input_strides[i + 1] * input_dims[i + 1];
+        for (std::size_t i = NumInputDims; i > 1;) {
+          --i;
+          input_strides[i - 1] = input_strides[i] * input_dims[i];
         }
       }
 
       output_index = 0;
       reduced_index = 0;
-      for (int i = 0; i < NumInputDims; ++i) {
+      for (std::size_t i = 0; i < NumInputDims; ++i) {
         if (m_reduced[i]) {
-          m_reducedStrides[reduced_index] = input_strides[i];
+          m_reducedStrides[static_cast<std::size_t>(reduced_index)] = input_strides[i];
           ++reduced_index;
         } else {
-          m_preservedStrides[output_index] = input_strides[i];
+          m_preservedStrides[static_cast<std::size_t>(output_index)] = input_strides[i];
           ++output_index;
         }
       }
@@ -215,17 +217,18 @@ struct TensorEvaluator<const TensorTraceOp<Dims, ArgType>, Device> {
   // Both coeff() and packet() read the argument one coefficient at a time: m_traceDim reads per output coefficient,
   // after one div/mul/add per preserved dimension to locate the first one.
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE TensorOpCost costPerCoeff(bool /*vectorized*/) const {
-    const double compute_cost = NumOutputDims * (TensorOpCost::DivCost<Index>() + TensorOpCost::MulCost<Index>() +
-                                                 TensorOpCost::AddCost<Index>()) +
-                                m_traceDim * (TensorOpCost::AddCost<Scalar>() + TensorOpCost::AddCost<Index>());
-    return m_impl.costPerCoeff(false) * m_traceDim + TensorOpCost(0, 0, compute_cost);
+    const double compute_cost =
+        NumOutputDims *
+            (TensorOpCost::DivCost<Index>() + TensorOpCost::MulCost<Index>() + TensorOpCost::AddCost<Index>()) +
+        static_cast<double>(m_traceDim) * (TensorOpCost::AddCost<Scalar>() + TensorOpCost::AddCost<Index>());
+    return m_impl.costPerCoeff(false) * static_cast<double>(m_traceDim) + TensorOpCost(0, 0, compute_cost);
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE CoeffReturnType coeff(Index index) const {
     // Initialize the result
     CoeffReturnType result = internal::cast<int, CoeffReturnType>(0);
     Index index_stride = 0;
-    for (int i = 0; i < NumReducedDims; ++i) {
+    for (std::size_t i = 0; i < NumReducedDims; ++i) {
       index_stride += m_reducedStrides[i];
     }
 
@@ -267,14 +270,15 @@ struct TensorEvaluator<const TensorTraceOp<Dims, ArgType>, Device> {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE std::enable_if_t<(ND > 0), Index> firstInputImpl(Index index) const {
     Index startInput = 0;
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      for (int i = ND - 1; i > 0; --i) {
+      for (std::size_t i = ND; i > 1;) {
+        --i;
         const Index idx = index / m_outputStrides[i];
         startInput += idx * m_preservedStrides[i];
         index -= idx * m_outputStrides[i];
       }
       startInput += index * m_preservedStrides[0];
     } else {
-      for (int i = 0; i < ND - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < ND; ++i) {
         const Index idx = index / m_outputStrides[i];
         startInput += idx * m_preservedStrides[i];
         index -= idx * m_outputStrides[i];

@@ -108,12 +108,12 @@ struct TensorEvaluator<const TensorInflationOp<Strides, ArgType>, Device> {
       : m_impl(op.expression(), device), m_strides(op.strides()), m_device(device) {
     m_dimensions = m_impl.dimensions();
     // Expand each dimension to the inflated dimension.
-    for (int i = 0; i < NumDims; ++i) {
+    for (std::size_t i = 0; i < NumDims; ++i) {
       m_dimensions[i] = m_dimensions[i] > 0 ? (m_dimensions[i] - 1) * op.strides()[i] + 1 : 0;
     }
 
     // Remember the strides for fast division.
-    for (int i = 0; i < NumDims; ++i) {
+    for (std::size_t i = 0; i < NumDims; ++i) {
       m_fastStrides[i] = internal::TensorIntDivisor<Index>(m_strides[i]);
     }
 
@@ -121,16 +121,17 @@ struct TensorEvaluator<const TensorInflationOp<Strides, ArgType>, Device> {
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       m_outputStrides[0] = 1;
       m_inputStrides[0] = 1;
-      for (int i = 1; i < NumDims; ++i) {
+      for (std::size_t i = 1; i < NumDims; ++i) {
         m_outputStrides[i] = m_outputStrides[i - 1] * m_dimensions[i - 1];
         m_inputStrides[i] = m_inputStrides[i - 1] * input_dims[i - 1];
       }
     } else {  // RowMajor
       m_outputStrides[NumDims - 1] = 1;
       m_inputStrides[NumDims - 1] = 1;
-      for (int i = NumDims - 2; i >= 0; --i) {
-        m_outputStrides[i] = m_outputStrides[i + 1] * m_dimensions[i + 1];
-        m_inputStrides[i] = m_inputStrides[i + 1] * input_dims[i + 1];
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
+        m_outputStrides[i - 1] = m_outputStrides[i] * m_dimensions[i];
+        m_inputStrides[i - 1] = m_inputStrides[i] * input_dims[i];
       }
     }
   }
@@ -157,7 +158,8 @@ struct TensorEvaluator<const TensorInflationOp<Strides, ArgType>, Device> {
     *inputIndex = 0;
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       EIGEN_UNROLL_LOOP
-      for (int i = NumDims - 1; i > 0; --i) {
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
         const Index idx = index / m_outputStrides[i];
         if (idx != idx / m_fastStrides[i] * m_strides[i]) {
           return false;
@@ -172,7 +174,7 @@ struct TensorEvaluator<const TensorInflationOp<Strides, ArgType>, Device> {
       return true;
     } else {
       EIGEN_UNROLL_LOOP
-      for (int i = 0; i < NumDims - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
         const Index idx = index / m_outputStrides[i];
         if (idx != idx / m_fastStrides[i] * m_strides[i]) {
           return false;
@@ -253,11 +255,11 @@ struct TensorEvaluator<const TensorInflationOp<Strides, ArgType>, Device> {
     array<Index, NumDims> lattice_count;
     Index dst_offset = 0;
     Index src_offset = 0;
-    for (int i = 0; i < NumDims; ++i) {
+    for (std::size_t i = 0; i < NumDims; ++i) {
       const Index stride = m_strides[i];
       const Index first_input = numext::div_ceil(coords[i], stride);
       const Index first = first_input * stride;         // output coordinate
-      const Index end = coords[i] + desc.dimension(i);  // exclusive
+      const Index end = coords[i] + desc.dimensions()[i];  // exclusive
       if (first >= end) {
         // No lattice point along this dimension: the block is all holes.
         Map<ArrayX<CoeffReturnType>>(block_buffer, desc.size()).setZero();
@@ -271,13 +273,13 @@ struct TensorEvaluator<const TensorInflationOp<Strides, ArgType>, Device> {
     // The fill is pure waste when the lattice covers every coefficient, which
     // is the whole block for identity striding.
     bool dense = true;
-    for (int i = 0; i < NumDims; ++i) dense = dense && (lattice_count[i] == desc.dimension(i));
+    for (std::size_t i = 0; i < NumDims; ++i) dense = dense && (lattice_count[i] == desc.dimensions()[i]);
     if (!dense) Map<ArrayX<CoeffReturnType>>(block_buffer, desc.size()).setZero();
 
     // Iterate the lattice (dimensions ordered inner-most to outer-most).
     array<BlockIteratorState, NumDims> it;
-    for (int i = 0; i < NumDims; ++i) {
-      const int dim = is_col_major ? i : NumDims - 1 - i;
+    for (std::size_t i = 0; i < NumDims; ++i) {
+      const auto dim = is_col_major ? i : NumDims - 1 - i;
       const Index size = lattice_count[dim];
       const Index dst_stride = block_strides[dim] * m_strides[dim];
       const Index src_stride = m_inputStrides[dim];
@@ -303,13 +305,13 @@ struct TensorEvaluator<const TensorInflationOp<Strides, ArgType>, Device> {
 
       EIGEN_IF_CONSTEXPR (NumDims == 1) break;
 
-      for (int i = 1; i < NumDims; ++i) {
+      for (std::size_t i = 1; i < NumDims; ++i) {
         if (++it[i].count < it[i].size) {
           dst += it[i].dst_stride;
           src += it[i].src_stride;
           break;
         }
-        if (i != NumDims - 1) it[i].count = 0;
+        if (i + 1 != NumDims) it[i].count = 0;
         dst -= it[i].dst_span;
         src -= it[i].src_span;
       }
@@ -338,14 +340,15 @@ struct TensorEvaluator<const TensorInflationOp<Strides, ArgType>, Device> {
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void extract_coordinates(Index index, array<Index, NumDims>& coords) const {
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      for (int i = NumDims - 1; i > 0; --i) {
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
         const Index idx = index / m_outputStrides[i];
         index -= idx * m_outputStrides[i];
         coords[i] = idx;
       }
       coords[0] = index;
     } else {
-      for (int i = 0; i < NumDims - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
         const Index idx = index / m_outputStrides[i];
         index -= idx * m_outputStrides[i];
         coords[i] = idx;

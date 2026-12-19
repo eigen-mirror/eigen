@@ -415,7 +415,7 @@ class GaussianGenerator {
     T tmp = T(0);
     EIGEN_UNROLL_LOOP
     for (size_t i = 0; i < NumDims; ++i) {
-      T offset = coordinates[i] - m_means[i];
+      T offset = static_cast<T>(coordinates[i]) - m_means[i];
       tmp += offset * offset / m_two_sigmas[i];
     }
     return numext::exp(-tmp);

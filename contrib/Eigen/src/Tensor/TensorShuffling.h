@@ -104,20 +104,19 @@ struct TensorEvaluator<const TensorShufflingOp<Shuffle, ArgType>, Device> {
     const typename TensorEvaluator<ArgType, Device>::Dimensions& input_dims = m_impl.dimensions();
     const Shuffle& shuffle = op.shufflePermutation();
     m_is_identity = true;
-    for (int i = 0; i < NumDims; ++i) {
-      m_shuffle[i] = static_cast<int>(shuffle[i]);
-      m_dimensions[i] = input_dims[shuffle[i]];
-      m_inverseShuffle[shuffle[i]] = i;
-      if (m_is_identity && shuffle[i] != i) {
-        m_is_identity = false;
-      }
+    for (std::size_t i = 0; i < NumDims; ++i) {
+      const auto axis = static_cast<std::size_t>(shuffle[i]);
+      m_shuffle[i] = static_cast<int>(axis);
+      m_dimensions[i] = input_dims[axis];
+      m_inverseShuffle[axis] = static_cast<int>(i);
+      m_is_identity &= axis == i;
     }
 
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       m_unshuffledInputStrides[0] = 1;
       m_outputStrides[0] = 1;
 
-      for (int i = 1; i < NumDims; ++i) {
+      for (std::size_t i = 1; i < NumDims; ++i) {
         m_unshuffledInputStrides[i] = m_unshuffledInputStrides[i - 1] * input_dims[i - 1];
         m_outputStrides[i] = m_outputStrides[i - 1] * m_dimensions[i - 1];
         m_fastOutputStrides[i] =
@@ -126,16 +125,17 @@ struct TensorEvaluator<const TensorShufflingOp<Shuffle, ArgType>, Device> {
     } else {
       m_unshuffledInputStrides[NumDims - 1] = 1;
       m_outputStrides[NumDims - 1] = 1;
-      for (int i = NumDims - 2; i >= 0; --i) {
-        m_unshuffledInputStrides[i] = m_unshuffledInputStrides[i + 1] * input_dims[i + 1];
-        m_outputStrides[i] = m_outputStrides[i + 1] * m_dimensions[i + 1];
-        m_fastOutputStrides[i] =
-            internal::TensorIntDivisor<Index>(m_outputStrides[i] > 0 ? m_outputStrides[i] : Index(1));
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
+        m_unshuffledInputStrides[i - 1] = m_unshuffledInputStrides[i] * input_dims[i];
+        m_outputStrides[i - 1] = m_outputStrides[i] * m_dimensions[i];
+        m_fastOutputStrides[i - 1] =
+            internal::TensorIntDivisor<Index>(m_outputStrides[i - 1] > 0 ? m_outputStrides[i - 1] : Index(1));
       }
     }
 
-    for (int i = 0; i < NumDims; ++i) {
-      m_inputStrides[i] = m_unshuffledInputStrides[shuffle[i]];
+    for (std::size_t i = 0; i < NumDims; ++i) {
+      m_inputStrides[i] = m_unshuffledInputStrides[static_cast<std::size_t>(m_shuffle[i])];
     }
   }
 
@@ -285,8 +285,7 @@ struct TensorEvaluator<const TensorShufflingOp<Shuffle, ArgType>, Device> {
 
     TensorBlockIODst dst(block_storage.dimensions(), block_storage.strides(), block_storage.data());
 
-    typename TensorBlockIO::DimensionsMap dst_to_src_dim_map(m_shuffle);
-    TensorBlockIO::Copy(dst, src, dst_to_src_dim_map);
+    TensorBlockIO::Copy(dst, src, m_shuffle);
 
     return block_storage.AsTensorMaterializedBlock();
   }
@@ -309,7 +308,8 @@ struct TensorEvaluator<const TensorShufflingOp<Shuffle, ArgType>, Device> {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Index srcCoeffInner(Index index, Index& inner_pos) const {
     Index inputIndex = 0;
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      for (int i = NumDims - 1; i > 0; --i) {
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
         const Index idx = index / m_fastOutputStrides[i];
         inputIndex += idx * m_inputStrides[i];
         index -= idx * m_outputStrides[i];
@@ -317,7 +317,7 @@ struct TensorEvaluator<const TensorShufflingOp<Shuffle, ArgType>, Device> {
       inner_pos = index;
       return inputIndex + index * m_inputStrides[0];
     } else {
-      for (int i = 0; i < NumDims - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
         const Index idx = index / m_fastOutputStrides[i];
         inputIndex += idx * m_inputStrides[i];
         index -= idx * m_outputStrides[i];
@@ -334,8 +334,8 @@ struct TensorEvaluator<const TensorShufflingOp<Shuffle, ArgType>, Device> {
 
   Dimensions m_dimensions;
   bool m_is_identity;
-  array<int, NumDims> m_shuffle;
-  array<Index, NumDims> m_inverseShuffle;  // TODO(ezhulenev): Make it int type.
+  DSizes<int, NumDims> m_shuffle;
+  DSizes<int, NumDims> m_inverseShuffle;
   array<Index, NumDims> m_outputStrides;
   array<internal::TensorIntDivisor<Index>, NumDims> m_fastOutputStrides;
   array<Index, NumDims> m_inputStrides;
@@ -447,7 +447,7 @@ struct TensorEvaluator<TensorShufflingOp<Shuffle, ArgType>, Device>
     // expression with coefficient and packet access as `src`.
     void* mem = nullptr;
     if (block_buffer == nullptr) {
-      mem = this->m_device.allocate(desc.size() * sizeof(Scalar));
+      mem = this->m_device.allocate(internal::allocation_bytes<Scalar>(desc.size()));
       ScalarNoConst* buf = static_cast<ScalarNoConst*>(mem);
 
       using TensorBlockAssignment =
@@ -466,17 +466,13 @@ struct TensorEvaluator<TensorShufflingOp<Shuffle, ArgType>, Device>
     // Write to the output buffer.
     typename TensorBlockIO::Dimensions output_strides(this->m_unshuffledInputStrides);
     typename TensorBlockIO::Dimensions output_dimensions;
-    for (int i = 0; i < NumDims; ++i) {
-      output_dimensions[this->m_shuffle[i]] = desc.dimension(i);
+    for (std::size_t i = 0; i < NumDims; ++i) {
+      output_dimensions[static_cast<std::size_t>(this->m_shuffle[i])] = desc.dimensions()[i];
     }
     TensorBlockIODst dst(output_dimensions, output_strides, this->m_impl.data(), this->srcCoeff(desc.offset()));
 
     // Reorder dimensions according to the shuffle.
-    typename TensorBlockIO::DimensionsMap dst_to_src_dim_map;
-    for (int i = 0; i < NumDims; ++i) {
-      dst_to_src_dim_map[i] = static_cast<int>(this->m_inverseShuffle[i]);
-    }
-    TensorBlockIO::Copy(dst, src, dst_to_src_dim_map);
+    TensorBlockIO::Copy(dst, src, this->m_inverseShuffle);
 
     // Deallocate temporary buffer used for the block materialization.
     if (mem != nullptr) this->m_device.deallocate(mem);

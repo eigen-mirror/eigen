@@ -102,7 +102,7 @@ struct TensorEvaluator<const TensorStridingOp<Strides, ArgType>, Device> {
   EIGEN_STRONG_INLINE TensorEvaluator(const XprType& op, const Device& device) : m_impl(op.expression(), device) {
     m_dimensions = m_impl.dimensions();
     m_is_identity = true;
-    for (int i = 0; i < NumDims; ++i) {
+    for (std::size_t i = 0; i < NumDims; ++i) {
       eigen_assert(op.strides()[i] > 0);
       m_dimensions[i] = numext::div_ceil<Index>(m_dimensions[i], op.strides()[i]);
       if (op.strides()[i] != 1) m_is_identity = false;
@@ -112,7 +112,7 @@ struct TensorEvaluator<const TensorStridingOp<Strides, ArgType>, Device> {
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       m_outputStrides[0] = 1;
       m_inputStrides[0] = 1;
-      for (int i = 1; i < NumDims; ++i) {
+      for (std::size_t i = 1; i < NumDims; ++i) {
         m_outputStrides[i] = m_outputStrides[i - 1] * m_dimensions[i - 1];
         m_inputStrides[i] = m_inputStrides[i - 1] * input_dims[i - 1];
         m_inputStrides[i - 1] *= op.strides()[i - 1];
@@ -121,10 +121,11 @@ struct TensorEvaluator<const TensorStridingOp<Strides, ArgType>, Device> {
     } else {  // RowMajor
       m_outputStrides[NumDims - 1] = 1;
       m_inputStrides[NumDims - 1] = 1;
-      for (int i = NumDims - 2; i >= 0; --i) {
-        m_outputStrides[i] = m_outputStrides[i + 1] * m_dimensions[i + 1];
-        m_inputStrides[i] = m_inputStrides[i + 1] * input_dims[i + 1];
-        m_inputStrides[i + 1] *= op.strides()[i + 1];
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
+        m_outputStrides[i - 1] = m_outputStrides[i] * m_dimensions[i];
+        m_inputStrides[i - 1] = m_inputStrides[i] * input_dims[i];
+        m_inputStrides[i] *= op.strides()[i];
       }
       m_inputStrides[0] *= op.strides()[0];
     }
@@ -228,7 +229,8 @@ struct TensorEvaluator<const TensorStridingOp<Strides, ArgType>, Device> {
     Index inputIndex = 0;
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       EIGEN_UNROLL_LOOP
-      for (int i = NumDims - 1; i > 0; --i) {
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
         const Index idx = index / m_outputStrides[i];
         inputIndex += idx * m_inputStrides[i];
         index -= idx * m_outputStrides[i];
@@ -237,7 +239,7 @@ struct TensorEvaluator<const TensorStridingOp<Strides, ArgType>, Device> {
       inputIndex += index * m_inputStrides[0];
     } else {  // RowMajor
       EIGEN_UNROLL_LOOP
-      for (int i = 0; i < NumDims - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
         const Index idx = index / m_outputStrides[i];
         inputIndex += idx * m_inputStrides[i];
         index -= idx * m_outputStrides[i];

@@ -135,12 +135,12 @@ struct TensorEvaluator<const TensorConcatenationOp<Axis, LeftArgType, RightArgTy
     EIGEN_STATIC_ASSERT((NumDims > 0), YOU_MADE_A_PROGRAMMING_MISTAKE);
 
     eigen_assert(0 <= m_axis && m_axis < NumDims);
-    m_leftAxisSize = m_leftImpl.dimensions()[m_axis];
+    m_leftAxisSize = m_leftImpl.dimensions()[static_cast<std::size_t>(m_axis)];
     const Dimensions& lhs_dims = m_leftImpl.dimensions();
     const Dimensions& rhs_dims = m_rightImpl.dimensions();
     {
-      int i = 0;
-      for (; i < m_axis; ++i) {
+      std::size_t i = 0;
+      for (; i < static_cast<std::size_t>(m_axis); ++i) {
         eigen_assert(lhs_dims[i] >= 0);
         eigen_assert(lhs_dims[i] == rhs_dims[i]);
         m_dimensions[i] = lhs_dims[i];
@@ -160,7 +160,7 @@ struct TensorEvaluator<const TensorConcatenationOp<Axis, LeftArgType, RightArgTy
       m_rightStrides[0] = 1;
       m_outputStrides[0] = 1;
 
-      for (int j = 1; j < NumDims; ++j) {
+      for (std::size_t j = 1; j < NumDims; ++j) {
         m_leftStrides[j] = m_leftStrides[j - 1] * lhs_dims[j - 1];
         m_rightStrides[j] = m_rightStrides[j - 1] * rhs_dims[j - 1];
         m_outputStrides[j] = m_outputStrides[j - 1] * m_dimensions[j - 1];
@@ -170,10 +170,11 @@ struct TensorEvaluator<const TensorConcatenationOp<Axis, LeftArgType, RightArgTy
       m_rightStrides[NumDims - 1] = 1;
       m_outputStrides[NumDims - 1] = 1;
 
-      for (int j = NumDims - 2; j >= 0; --j) {
-        m_leftStrides[j] = m_leftStrides[j + 1] * lhs_dims[j + 1];
-        m_rightStrides[j] = m_rightStrides[j + 1] * rhs_dims[j + 1];
-        m_outputStrides[j] = m_outputStrides[j + 1] * m_dimensions[j + 1];
+      for (std::size_t j = NumDims; j > 1;) {
+        --j;
+        m_leftStrides[j - 1] = m_leftStrides[j] * lhs_dims[j];
+        m_rightStrides[j - 1] = m_rightStrides[j] * rhs_dims[j];
+        m_outputStrides[j - 1] = m_outputStrides[j] * m_dimensions[j];
       }
     }
   }
@@ -227,15 +228,15 @@ struct TensorEvaluator<const TensorConcatenationOp<Axis, LeftArgType, RightArgTy
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool isContiguousOperandSlab(const Dimensions& operand_dims,
                                                                      const Dimensions& block_dims) const {
     static constexpr bool IsColMajor = Layout == static_cast<int>(ColMajor);
-    int matching_inner_dims = 0;
-    for (int i = 0; i < NumDims; ++i) {
-      const int dim = IsColMajor ? i : NumDims - i - 1;
+    std::size_t matching_inner_dims = 0;
+    for (std::size_t i = 0; i < NumDims; ++i) {
+      const auto dim = IsColMajor ? i : NumDims - i - 1;
       if (operand_dims[dim] != block_dims[dim]) break;
       ++matching_inner_dims;
     }
     // Every dimension above the single partial dimension must be of size 1.
-    for (int i = matching_inner_dims + 1; i < NumDims; ++i) {
-      const int dim = IsColMajor ? i : NumDims - i - 1;
+    for (std::size_t i = matching_inner_dims + 1; i < NumDims; ++i) {
+      const auto dim = IsColMajor ? i : NumDims - i - 1;
       if (block_dims[dim] != 1) return false;
     }
     return true;
@@ -255,21 +256,23 @@ struct TensorEvaluator<const TensorConcatenationOp<Axis, LeftArgType, RightArgTy
     Index remaining = desc.offset();
     DSizes<Index, NumDims> out_coords;
     EIGEN_IF_CONSTEXPR (IsColMajor) {
-      for (int i = NumDims - 1; i > 0; --i) {
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
         out_coords[i] = remaining / m_outputStrides[i];
         remaining -= out_coords[i] * m_outputStrides[i];
       }
       out_coords[0] = remaining;
     } else {
-      for (int i = 0; i < NumDims - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
         out_coords[i] = remaining / m_outputStrides[i];
         remaining -= out_coords[i] * m_outputStrides[i];
       }
       out_coords[NumDims - 1] = remaining;
     }
 
-    const Index axis_start = out_coords[m_axis];
-    const Index axis_size = desc.dimension(static_cast<int>(m_axis));
+    const auto axis = static_cast<std::size_t>(m_axis);
+    const Index axis_start = out_coords[axis];
+    const Index axis_size = desc.dimensions()[axis];
     const Index axis_end = axis_start + axis_size;
 
     // Fast path: a block that lies entirely within one operand and forms a
@@ -284,17 +287,17 @@ struct TensorEvaluator<const TensorConcatenationOp<Axis, LeftArgType, RightArgTy
     if (axis_end <= m_leftAxisSize) {
       if (isContiguousOperandSlab(m_leftImpl.dimensions(), desc.dimensions())) {
         Index left_src_offset = 0;
-        for (int i = 0; i < NumDims; ++i) {
+        for (std::size_t i = 0; i < NumDims; ++i) {
           left_src_offset += out_coords[i] * m_leftStrides[i];
         }
         return TensorBlock(internal::TensorBlockKind::kView, m_leftImpl.data() + left_src_offset, desc.dimensions());
       }
     } else if (axis_start >= m_leftAxisSize) {
       if (isContiguousOperandSlab(m_rightImpl.dimensions(), desc.dimensions())) {
-        Index right_src_offset = (axis_start - m_leftAxisSize) * m_rightStrides[m_axis];
+        Index right_src_offset = (axis_start - m_leftAxisSize) * m_rightStrides[axis];
         for (int i = 0; i < NumDims; ++i) {
           if (i != m_axis) {
-            right_src_offset += out_coords[i] * m_rightStrides[i];
+            right_src_offset += out_coords[static_cast<std::size_t>(i)] * m_rightStrides[static_cast<std::size_t>(i)];
           }
         }
         return TensorBlock(internal::TensorBlockKind::kView, m_rightImpl.data() + right_src_offset, desc.dimensions());
@@ -314,10 +317,10 @@ struct TensorEvaluator<const TensorConcatenationOp<Axis, LeftArgType, RightArgTy
     if (axis_start < m_leftAxisSize) {
       const Index left_rows_in_block = numext::mini(m_leftAxisSize, axis_end) - axis_start;
       DSizes<Index, NumDims> left_sub_dims = desc.dimensions();
-      left_sub_dims[m_axis] = left_rows_in_block;
+      left_sub_dims[axis] = left_rows_in_block;
 
       Index left_src_offset = 0;
-      for (int i = 0; i < NumDims; ++i) {
+      for (std::size_t i = 0; i < NumDims; ++i) {
         left_src_offset += out_coords[i] * m_leftStrides[i];
       }
 
@@ -331,21 +334,21 @@ struct TensorEvaluator<const TensorConcatenationOp<Axis, LeftArgType, RightArgTy
     if (axis_end > m_leftAxisSize) {
       const Index right_rows_in_block = axis_end - numext::maxi(m_leftAxisSize, axis_start);
       DSizes<Index, NumDims> right_sub_dims = desc.dimensions();
-      right_sub_dims[m_axis] = right_rows_in_block;
+      right_sub_dims[axis] = right_rows_in_block;
 
       // Right operand has the same per-dim coords as out_coords except along
       // the concat axis, where it starts at max(0, axis_start - left_size).
       const Index right_axis_start = numext::maxi(Index(0), axis_start - m_leftAxisSize);
-      Index right_src_offset = right_axis_start * m_rightStrides[m_axis];
+      Index right_src_offset = right_axis_start * m_rightStrides[axis];
       for (int i = 0; i < NumDims; ++i) {
         if (i != m_axis) {
-          right_src_offset += out_coords[i] * m_rightStrides[i];
+          right_src_offset += out_coords[static_cast<std::size_t>(i)] * m_rightStrides[static_cast<std::size_t>(i)];
         }
       }
 
       // Offset within the materialized buffer where the right-side slab starts.
       const Index dst_axis_offset = numext::maxi(Index(0), m_leftAxisSize - axis_start);
-      const Index dst_offset = dst_axis_offset * block_storage.strides()[m_axis];
+      const Index dst_offset = dst_axis_offset * block_storage.strides()[axis];
 
       typename TensorBlockIO::Dimensions right_strides(m_rightStrides);
       TensorBlockIOSrc src(right_strides, m_rightImpl.data(), right_src_offset);
@@ -365,13 +368,14 @@ struct TensorEvaluator<const TensorConcatenationOp<Axis, LeftArgType, RightArgTy
     // Collect dimension-wise indices (subs).
     array<Index, NumDims> subs;
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      for (int i = NumDims - 1; i > 0; --i) {
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
         subs[i] = index / m_outputStrides[i];
         index -= subs[i] * m_outputStrides[i];
       }
       subs[0] = index;
     } else {
-      for (int i = 0; i < NumDims - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
         subs[i] = index / m_outputStrides[i];
         index -= subs[i] * m_outputStrides[i];
       }
@@ -379,37 +383,40 @@ struct TensorEvaluator<const TensorConcatenationOp<Axis, LeftArgType, RightArgTy
     }
 
     const Dimensions& left_dims = m_leftImpl.dimensions();
-    if (subs[m_axis] < left_dims[m_axis]) {
+    const auto axis = static_cast<std::size_t>(m_axis);
+    if (subs[axis] < left_dims[axis]) {
       Index left_index;
       EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
         left_index = subs[0];
         EIGEN_UNROLL_LOOP
-        for (int i = 1; i < NumDims; ++i) {
+        for (std::size_t i = 1; i < NumDims; ++i) {
           left_index += (subs[i] % left_dims[i]) * m_leftStrides[i];
         }
       } else {
         left_index = subs[NumDims - 1];
         EIGEN_UNROLL_LOOP
-        for (int i = NumDims - 2; i >= 0; --i) {
-          left_index += (subs[i] % left_dims[i]) * m_leftStrides[i];
+        for (std::size_t i = NumDims; i > 1;) {
+          --i;
+          left_index += (subs[i - 1] % left_dims[i - 1]) * m_leftStrides[i - 1];
         }
       }
       return m_leftImpl.coeff(left_index);
     } else {
-      subs[m_axis] -= left_dims[m_axis];
+      subs[axis] -= left_dims[axis];
       const Dimensions& right_dims = m_rightImpl.dimensions();
       Index right_index;
       EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
         right_index = subs[0];
         EIGEN_UNROLL_LOOP
-        for (int i = 1; i < NumDims; ++i) {
+        for (std::size_t i = 1; i < NumDims; ++i) {
           right_index += (subs[i] % right_dims[i]) * m_rightStrides[i];
         }
       } else {
         right_index = subs[NumDims - 1];
         EIGEN_UNROLL_LOOP
-        for (int i = NumDims - 2; i >= 0; --i) {
-          right_index += (subs[i] % right_dims[i]) * m_rightStrides[i];
+        for (std::size_t i = NumDims; i > 1;) {
+          --i;
+          right_index += (subs[i - 1] % right_dims[i - 1]) * m_rightStrides[i - 1];
         }
       }
       return m_rightImpl.coeff(right_index);
@@ -437,7 +444,8 @@ struct TensorEvaluator<const TensorConcatenationOp<Axis, LeftArgType, RightArgTy
     Index remaining = index;
     Index remaining_end = index + packetSize - 1;
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      for (int i = NumDims - 1; i > 0; --i) {
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
         subs[i] = remaining / m_outputStrides[i];
         remaining -= subs[i] * m_outputStrides[i];
         subs_end[i] = remaining_end / m_outputStrides[i];
@@ -446,7 +454,7 @@ struct TensorEvaluator<const TensorConcatenationOp<Axis, LeftArgType, RightArgTy
       subs[0] = remaining;
       subs_end[0] = remaining_end;
     } else {
-      for (int i = 0; i < NumDims - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
         subs[i] = remaining / m_outputStrides[i];
         remaining -= subs[i] * m_outputStrides[i];
         subs_end[i] = remaining_end / m_outputStrides[i];
@@ -457,53 +465,53 @@ struct TensorEvaluator<const TensorConcatenationOp<Axis, LeftArgType, RightArgTy
     }
 
     const Dimensions& left_dims = m_leftImpl.dimensions();
-    const Index left_axis_size = left_dims[m_axis];
+    const auto axis = static_cast<std::size_t>(m_axis);
+    const Index left_axis_size = left_dims[axis];
 
     constexpr int innermost = (static_cast<int>(Layout) == static_cast<int>(ColMajor)) ? 0 : NumDims - 1;
     bool packet_in_single_inner_row = true;
     EIGEN_UNROLL_LOOP
     for (int i = 0; i < NumDims; ++i) {
-      if (i != innermost && subs[i] != subs_end[i]) {
+      if (i != innermost && subs[static_cast<std::size_t>(i)] != subs_end[static_cast<std::size_t>(i)]) {
         packet_in_single_inner_row = false;
       }
     }
 
-    const bool on_left =
-        packet_in_single_inner_row && subs[m_axis] < left_axis_size && subs_end[m_axis] < left_axis_size;
+    const bool on_left = packet_in_single_inner_row && subs[axis] < left_axis_size && subs_end[axis] < left_axis_size;
     const bool on_right =
-        packet_in_single_inner_row && subs[m_axis] >= left_axis_size && subs_end[m_axis] >= left_axis_size;
+        packet_in_single_inner_row && subs[axis] >= left_axis_size && subs_end[axis] >= left_axis_size;
 
     if (on_left) {
       Index left_index;
       EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
         left_index = subs[0];
         EIGEN_UNROLL_LOOP
-        for (int i = 1; i < NumDims; ++i) {
+        for (std::size_t i = 1; i < NumDims; ++i) {
           left_index += subs[i] * m_leftStrides[i];
         }
       } else {
         left_index = subs[NumDims - 1];
         EIGEN_UNROLL_LOOP
         for (int i = NumDims - 2; i >= 0; --i) {
-          left_index += subs[i] * m_leftStrides[i];
+          left_index += subs[static_cast<std::size_t>(i)] * m_leftStrides[static_cast<std::size_t>(i)];
         }
       }
       return m_leftImpl.template packet<LoadMode>(left_index);
     }
     if (on_right) {
-      subs[m_axis] -= left_axis_size;
+      subs[axis] -= left_axis_size;
       Index right_index;
       EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
         right_index = subs[0];
         EIGEN_UNROLL_LOOP
-        for (int i = 1; i < NumDims; ++i) {
+        for (std::size_t i = 1; i < NumDims; ++i) {
           right_index += subs[i] * m_rightStrides[i];
         }
       } else {
         right_index = subs[NumDims - 1];
         EIGEN_UNROLL_LOOP
         for (int i = NumDims - 2; i >= 0; --i) {
-          right_index += subs[i] * m_rightStrides[i];
+          right_index += subs[static_cast<std::size_t>(i)] * m_rightStrides[static_cast<std::size_t>(i)];
         }
       }
       return m_rightImpl.template packet<LoadMode>(right_index);
@@ -523,8 +531,8 @@ struct TensorEvaluator<const TensorConcatenationOp<Axis, LeftArgType, RightArgTy
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE TensorOpCost costPerCoeff(bool vectorized) const {
     const double compute_cost = NumDims * (2 * TensorOpCost::AddCost<Index>() + 2 * TensorOpCost::MulCost<Index>() +
                                            TensorOpCost::DivCost<Index>() + TensorOpCost::ModCost<Index>());
-    const double lhs_size = m_leftImpl.dimensions().TotalSize();
-    const double rhs_size = m_rightImpl.dimensions().TotalSize();
+    const double lhs_size = static_cast<double>(m_leftImpl.dimensions().TotalSize());
+    const double rhs_size = static_cast<double>(m_rightImpl.dimensions().TotalSize());
     // With both operands empty there is no coefficient to weight, and 0 / 0
     // would make the cost NaN.
     if (lhs_size + rhs_size == 0) return TensorOpCost(0, 0, compute_cost);
@@ -643,7 +651,7 @@ struct TensorEvaluator<TensorConcatenationOp<Axis, LeftArgType, RightArgType>, D
     const ScalarNoConst* block_buffer = block.data();
     void* mem = nullptr;
     if (block_buffer == nullptr) {
-      mem = this->m_device.allocate(desc.size() * sizeof(Scalar));
+      mem = this->m_device.allocate(internal::allocation_bytes<Scalar>(desc.size()));
       ScalarNoConst* buf = static_cast<ScalarNoConst*>(mem);
 
       using TensorBlockAssignment =
@@ -657,21 +665,23 @@ struct TensorEvaluator<TensorConcatenationOp<Axis, LeftArgType, RightArgType>, D
     Index remaining = desc.offset();
     DSizes<Index, NumDims> out_coords;
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      for (int i = NumDims - 1; i > 0; --i) {
+      for (std::size_t i = NumDims; i > 1;) {
+        --i;
         out_coords[i] = remaining / this->m_outputStrides[i];
         remaining -= out_coords[i] * this->m_outputStrides[i];
       }
       out_coords[0] = remaining;
     } else {
-      for (int i = 0; i < NumDims - 1; ++i) {
+      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
         out_coords[i] = remaining / this->m_outputStrides[i];
         remaining -= out_coords[i] * this->m_outputStrides[i];
       }
       out_coords[NumDims - 1] = remaining;
     }
 
-    const Index axis_start = out_coords[this->m_axis];
-    const Index axis_size = desc.dimension(static_cast<int>(this->m_axis));
+    const auto axis = static_cast<std::size_t>(this->m_axis);
+    const Index axis_start = out_coords[axis];
+    const Index axis_size = desc.dimensions()[axis];
     const Index axis_end = axis_start + axis_size;
     const Index left_axis_size = this->m_leftAxisSize;
 
@@ -681,10 +691,10 @@ struct TensorEvaluator<TensorConcatenationOp<Axis, LeftArgType, RightArgType>, D
 
     if (axis_start < left_axis_size) {
       DSizes<Index, NumDims> left_sub_dims = desc.dimensions();
-      left_sub_dims[this->m_axis] = numext::mini(left_axis_size, axis_end) - axis_start;
+      left_sub_dims[axis] = numext::mini(left_axis_size, axis_end) - axis_start;
 
       Index left_dst_offset = 0;
-      for (int i = 0; i < NumDims; ++i) {
+      for (std::size_t i = 0; i < NumDims; ++i) {
         left_dst_offset += out_coords[i] * this->m_leftStrides[i];
       }
 
@@ -696,18 +706,19 @@ struct TensorEvaluator<TensorConcatenationOp<Axis, LeftArgType, RightArgType>, D
 
     if (axis_end > left_axis_size) {
       DSizes<Index, NumDims> right_sub_dims = desc.dimensions();
-      right_sub_dims[this->m_axis] = axis_end - numext::maxi(left_axis_size, axis_start);
+      right_sub_dims[axis] = axis_end - numext::maxi(left_axis_size, axis_start);
 
       const Index right_axis_start = numext::maxi(Index(0), axis_start - left_axis_size);
-      Index right_dst_offset = right_axis_start * this->m_rightStrides[this->m_axis];
+      Index right_dst_offset = right_axis_start * this->m_rightStrides[axis];
       for (int i = 0; i < NumDims; ++i) {
         if (i != this->m_axis) {
-          right_dst_offset += out_coords[i] * this->m_rightStrides[i];
+          right_dst_offset +=
+              out_coords[static_cast<std::size_t>(i)] * this->m_rightStrides[static_cast<std::size_t>(i)];
         }
       }
 
       // Offset within the block buffer where the right-side piece starts.
-      const Index src_offset = numext::maxi(Index(0), left_axis_size - axis_start) * block_strides[this->m_axis];
+      const Index src_offset = numext::maxi(Index(0), left_axis_size - axis_start) * block_strides[axis];
 
       TensorBlockIOSrc src(block_strides, block_buffer, src_offset);
       TensorBlockIODst dst(right_sub_dims, typename TensorBlockIO::Dimensions(this->m_rightStrides),

@@ -31,6 +31,11 @@ struct DimensionList {
 
 namespace internal {
 
+template <typename Index, std::size_t Rank, typename Position>
+constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Index dimension_at(const DimensionList<Index, Rank>& dims, Position i) {
+  return dims[static_cast<Index>(i)];
+}
+
 template <typename Index, std::size_t Rank>
 struct array_size<DimensionList<Index, Rank> > {
   static constexpr size_t value = Rank;

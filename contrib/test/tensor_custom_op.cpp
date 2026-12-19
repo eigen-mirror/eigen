@@ -54,7 +54,7 @@ static void test_custom_unary_op() {
   }
   for (int i = 1; i < 6; i += 2) {
     for (int j = 1; j < 10; j += 2) {
-      VERIFY_IS_EQUAL(result(i, j), 0);
+      VERIFY_IS_EQUAL(result(i, j), 0.0f);
     }
   }
 }

@@ -51,7 +51,7 @@ static void test_argmax_pair_reducer() {
   VERIFY_IS_EQUAL(maxi(), reduced(0).second);
 
   array<DenseIndex, 3> reduce_dims;
-  for (int d = 0; d < 3; ++d) reduce_dims[d] = d;
+  for (int d = 0; d < 3; ++d) reduce_dims[static_cast<std::size_t>(d)] = d;
   Tensor<Pair<DenseIndex, float>, 1, DataLayout> reduced_by_dims(7);
   reduced_by_dims = index_pairs.reduce(reduce_dims, internal::ArgMaxPairReducer<Pair<DenseIndex, float> >());
 
@@ -80,7 +80,7 @@ static void test_argmin_pair_reducer() {
   VERIFY_IS_EQUAL(mini(), reduced(0).second);
 
   array<DenseIndex, 3> reduce_dims;
-  for (int d = 0; d < 3; ++d) reduce_dims[d] = d;
+  for (int d = 0; d < 3; ++d) reduce_dims[static_cast<std::size_t>(d)] = d;
   Tensor<Pair<DenseIndex, float>, 1, DataLayout> reduced_by_dims(7);
   reduced_by_dims = index_pairs.reduce(reduce_dims, internal::ArgMinPairReducer<Pair<DenseIndex, float> >());
 
@@ -150,7 +150,7 @@ static void test_argmax_dim() {
             ix[1] = j;
             ix[2] = k;
             ix[3] = l;
-            if (ix[dim] != 0) continue;
+            if (ix[static_cast<std::size_t>(dim)] != 0) continue;
             // suppose dim == 1, then for all i, k, l, set tensor(i, 0, k, l) = 10.0
             tensor(ix) = 10.0;
           }
@@ -174,7 +174,7 @@ static void test_argmax_dim() {
             ix[1] = j;
             ix[2] = k;
             ix[3] = l;
-            if (ix[dim] != tensor.dimension(dim) - 1) continue;
+            if (ix[static_cast<std::size_t>(dim)] != tensor.dimension(dim) - 1) continue;
             // suppose dim == 1, then for all i, k, l, set tensor(i, 2, k, l) = 20.0
             tensor(ix) = 20.0;
           }
@@ -211,7 +211,7 @@ static void test_argmin_dim() {
             ix[1] = j;
             ix[2] = k;
             ix[3] = l;
-            if (ix[dim] != 0) continue;
+            if (ix[static_cast<std::size_t>(dim)] != 0) continue;
             // suppose dim == 1, then for all i, k, l, set tensor(i, 0, k, l) = -10.0
             tensor(ix) = -10.0;
           }
@@ -235,7 +235,7 @@ static void test_argmin_dim() {
             ix[1] = j;
             ix[2] = k;
             ix[3] = l;
-            if (ix[dim] != tensor.dimension(dim) - 1) continue;
+            if (ix[static_cast<std::size_t>(dim)] != tensor.dimension(dim) - 1) continue;
             // suppose dim == 1, then for all i, k, l, set tensor(i, 2, k, l) = -20.0
             tensor(ix) = -20.0;
           }

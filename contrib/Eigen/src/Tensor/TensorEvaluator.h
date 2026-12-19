@@ -87,7 +87,8 @@ struct TensorEvaluator {
   EIGEN_STRONG_INLINE bool evalSubExprsIfNeeded(EvaluatorPointerType dest) {
     EIGEN_IF_CONSTEXPR (!NumTraits<std::remove_const_t<Scalar>>::RequireInitialization) {
       if (dest) {
-        m_device.memcpy((void*)(m_device.get(dest)), m_device.get(m_data), m_dims.TotalSize() * sizeof(Scalar));
+        m_device.memcpy((void*)(m_device.get(dest)), m_device.get(m_data),
+                        static_cast<std::size_t>(m_dims.TotalSize()) * sizeof(Scalar));
         return false;
       }
     }
@@ -256,7 +257,8 @@ struct TensorEvaluator<const Derived, Device> {
   EIGEN_STRONG_INLINE bool evalSubExprsIfNeeded(EvaluatorPointerType data) {
     EIGEN_IF_CONSTEXPR (!NumTraits<std::remove_const_t<Scalar>>::RequireInitialization) {
       if (data) {
-        m_device.memcpy((void*)(m_device.get(data)), m_device.get(m_data), m_dims.TotalSize() * sizeof(Scalar));
+        m_device.memcpy((void*)(m_device.get(data)), m_device.get(m_data),
+                        static_cast<std::size_t>(m_dims.TotalSize()) * sizeof(Scalar));
         return false;
       }
     }
@@ -508,10 +510,12 @@ struct TensorEvaluator<const TensorCwiseNullaryOp<NullaryOp, ArgType>, Device> {
       array<Index, NumDims> tensor_strides;
       EIGEN_IF_CONSTEXPR (is_col_major) {
         tensor_strides[0] = 1;
-        for (int i = 1; i < NumDims; ++i) tensor_strides[i] = tensor_strides[i - 1] * dims[i - 1];
+        for (std::size_t i = 1; i < NumDims; ++i) tensor_strides[i] = tensor_strides[i - 1] * dims[i - 1];
       } else {
         tensor_strides[NumDims - 1] = 1;
-        for (int i = NumDims - 2; i >= 0; --i) tensor_strides[i] = tensor_strides[i + 1] * dims[i + 1];
+        for (int i = NumDims - 2; i >= 0; --i)
+          tensor_strides[static_cast<std::size_t>(i)] =
+              tensor_strides[static_cast<std::size_t>(i + 1)] * dims[static_cast<std::size_t>(i + 1)];
       }
 
       // Block iteration state, inner-most dimension first.
@@ -522,11 +526,12 @@ struct TensorEvaluator<const TensorCwiseNullaryOp<NullaryOp, ArgType>, Device> {
         Index tensor_span;
       };
       array<BlockIteratorState, NumDims> it;
-      for (int i = 0; i < NumDims; ++i) {
-        const int dim = is_col_major ? i : NumDims - 1 - i;
-        const Index size = desc.dimension(dim);
+      for (std::size_t i = 0; i < NumDims; ++i) {
+        const std::size_t dim = is_col_major ? i : NumDims - 1 - i;
+        const Index size = desc.dimensions()[dim];
         const Index stride = tensor_strides[dim];
-        it[i] = {/*size=*/size, /*count=*/0, /*tensor_stride=*/stride, /*tensor_span=*/stride * (size - 1)};
+        it[i] = {/*size=*/size, /*count=*/0, /*tensor_stride=*/stride,
+                 /*tensor_span=*/stride * (size - 1)};
       }
       eigen_assert(it[0].tensor_stride == 1);
 
@@ -541,7 +546,7 @@ struct TensorEvaluator<const TensorCwiseNullaryOp<NullaryOp, ArgType>, Device> {
         offset += inner_size;
 
         // Advance the odometer over the outer dimensions.
-        int i = 1;
+        std::size_t i = 1;
         for (; i < NumDims; ++i) {
           if (++it[i].count < it[i].size) {
             tensor_index += it[i].tensor_stride;

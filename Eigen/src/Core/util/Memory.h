@@ -506,6 +506,20 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void check_size_for_overflow(std::size_t s
   if (size > max_elements) throw_std_bad_alloc();
 }
 
+template <typename Size>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE std::size_t allocation_count(Size count) {
+  const auto size = static_cast<std::size_t>(count);
+  if (sizeof(Size) > sizeof(std::size_t) && static_cast<Size>(size) != count) throw_std_bad_alloc();
+  return size;
+}
+
+template <typename T, typename Size>
+EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE std::size_t allocation_bytes(Size count) {
+  const std::size_t size = allocation_count(count);
+  check_size_for_overflow<T>(size);
+  return size * sizeof(T);
+}
+
 /** \internal Allocates \a size objects of type T. The returned pointer is guaranteed to have 16 bytes alignment.
  * On allocation error, the returned pointer is undefined, but a std::bad_alloc is thrown.
  * The default constructor of T is called.

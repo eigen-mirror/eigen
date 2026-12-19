@@ -10,8 +10,71 @@
 #error This test requires EIGEN_NO_DEBUG.
 #endif
 
+#ifdef EIGEN_EXCEPTIONS
+template <typename Expression>
+static void check_workspace_overflow(const Expression& expression) {
+  DefaultDevice device;
+  TensorEvaluator<const Expression, DefaultDevice> evaluator(expression, device);
+  VERIFY(throws_bad_alloc([&] { evaluator.evalSubExprsIfNeeded(nullptr); }));
+}
+
+static void check_tensor_workspace_sizes() {
+  const auto limit = static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)());
+  const auto too_many = static_cast<std::ptrdiff_t>(limit / sizeof(float) + 1);
+  TensorMap<Tensor<float, 1, ColMajor, std::ptrdiff_t>> large(nullptr, too_many);
+  check_workspace_overflow(large.eval());
+
+  // A reshape can describe more coefficients than the evaluator's index type.
+  Tensor<float, 1, ColMajor, int> small(1);
+  const array<long long, 2> shape{{65536, 65536}};
+  check_workspace_overflow(small.reshape(shape).eval());
+
+  const array<int, 1> axis{{0}};
+  // The real input fits, but its complex workspace does not.
+  TensorMap<Tensor<float, 1, ColMajor, std::ptrdiff_t>> real(
+      nullptr, static_cast<std::ptrdiff_t>(limit / sizeof(std::complex<float>) + 1));
+  check_workspace_overflow(real.fft<BothParts, FFT_FORWARD>(axis));
+  // The complex input fits, but the padded Bluestein workspace does not.
+  const auto length = static_cast<std::ptrdiff_t>(limit / (2 * sizeof(std::complex<float>)) + 2);
+  TensorMap<Tensor<float, 1, ColMajor, std::ptrdiff_t>> padded(nullptr, length);
+  check_workspace_overflow(padded.fft<BothParts, FFT_FORWARD>(axis));
+  // The next power of two covering 2*n-1 does not fit in the FFT index.
+  TensorMap<Tensor<float, 1, ColMajor, int>> odd(nullptr, NumTraits<int>::highest() / 4 + 3);
+  check_workspace_overflow(odd.fft<BothParts, FFT_FORWARD>(axis));
+
+  using Allocator = internal::TensorContractionBlockMemAllocator<float, float>;
+  // Check that the size guard fires before either the reduction/FFT or block allocator reaches the device.
+  struct NoAllocationDevice : DefaultDevice {
+    void* allocate_temp(std::size_t) const {
+      VERIFY(false);
+      return nullptr;
+    }
+    void* allocate(std::size_t) const {
+      VERIFY(false);
+      return nullptr;
+    }
+  } device;
+  VERIFY(throws_bad_alloc([&] { internal::allocate_tensor_result<float>(device, too_many); }));
+#if EIGEN_HAS_BUILTIN_INT128
+  const __uint128_t wide_count = __uint128_t((std::numeric_limits<std::size_t>::max)()) + 1;
+  VERIFY(throws_bad_alloc([&] { internal::allocate_tensor_result<float>(device, wide_count); }));
+#endif
+  float *lhs = nullptr, *rhs = nullptr;
+  const Index maxIndex = NumTraits<Index>::highest();
+  VERIFY(throws_bad_alloc([&] { Allocator::allocate(device, maxIndex, 2, 1, &lhs, &rhs); }));
+  // Each panel fits separately but the pair exceeds the pointer difference limit.
+  if (sizeof(Index) >= sizeof(std::ptrdiff_t)) {
+    const Index panel = static_cast<Index>(limit / (2 * sizeof(float)) + 1);
+    VERIFY(throws_bad_alloc([&] { Allocator::allocate(device, panel, 1, panel, &lhs, &rhs); }));
+  }
+  std::vector<float*> left, right;
+  VERIFY(throws_bad_alloc([&] { Allocator::allocateSlices(device, 2, 2, 2, maxIndex, 1, maxIndex, &left, &right); }));
+}
+#endif
+
 EIGEN_DECLARE_TEST(tensor_size_overflow_no_debug) {
 #ifdef EIGEN_EXCEPTIONS
+  CALL_SUBTEST(check_tensor_workspace_sizes());
   using TensorType = Tensor<float, 2, ColMajor, unsigned>;
   // Unchecked unsigned multiplication would wrap to two coefficients.
   const unsigned extent = (std::numeric_limits<unsigned>::max)() / 2 + 2;

@@ -190,7 +190,7 @@ class TensorRefBase : public TensorBase<Derived> {
   }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Index dimension(Index n) const {
     eigen_assert(0 <= n && n < NumIndices);
-    return m_evaluator->dimensions()[n];
+    return m_evaluator->dimensions()[static_cast<std::size_t>(n)];
   }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_evaluator->dimensions(); }
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Index size() const { return m_evaluator->dimensions().TotalSize(); }
@@ -218,7 +218,7 @@ class TensorRefBase : public TensorBase<Derived> {
     } else {
       index += indices[NumIndices - 1];
       for (int i = NumIndices - 2; i >= 0; --i) {
-        index = index * dims[i] + indices[i];
+        index = index * dims[static_cast<std::size_t>(i)] + indices[static_cast<std::size_t>(i)];
       }
     }
     return m_evaluator->coeff(index);
@@ -311,7 +311,7 @@ class TensorRef : public internal::TensorRefBase<TensorRef<PlainObjectType>> {
     } else {
       index += indices[NumIndices - 1];
       for (int i = NumIndices - 2; i >= 0; --i) {
-        index = index * dims[i] + indices[i];
+        index = index * dims[static_cast<std::size_t>(i)] + indices[static_cast<std::size_t>(i)];
       }
     }
     return Base::evaluator()->coeffRef(index);

@@ -120,12 +120,14 @@ struct TensorEvaluator<const TensorCustomUnaryOp<CustomUnaryFunc, XprType>, Devi
       evalTo(data);
       return false;
     } else {
-      m_result = static_cast<EvaluatorPointerType>(
-          m_device.get((CoeffReturnType*)m_device.allocate_temp(dimensions().TotalSize() * sizeof(CoeffReturnType))));
+      m_result = static_cast<EvaluatorPointerType>(m_device.get((CoeffReturnType*)m_device.allocate_temp(
+          internal::allocation_bytes<CoeffReturnType>(internal::checked_array_prod(dimensions())))));
       // The functor writes the temporary by assignment, so scalars that require initialization must be constructed
       // first. cleanup() destructs them.
       EIGEN_IF_CONSTEXPR (internal::temporaries_need_construction<CoeffReturnType, Device>::value) {
-        EIGEN_TRY { internal::default_construct_elements_of_array(m_result, dimensions().TotalSize()); }
+        EIGEN_TRY {
+          internal::default_construct_elements_of_array(m_result, static_cast<std::size_t>(dimensions().TotalSize()));
+        }
         EIGEN_CATCH(...) {
           m_device.deallocate_temp(m_result);
           m_result = nullptr;
@@ -145,7 +147,7 @@ struct TensorEvaluator<const TensorCustomUnaryOp<CustomUnaryFunc, XprType>, Devi
   EIGEN_STRONG_INLINE void cleanup() {
     if (m_result) {
       EIGEN_IF_CONSTEXPR (internal::temporaries_need_construction<CoeffReturnType, Device>::value) {
-        internal::destruct_elements_of_array(m_result, dimensions().TotalSize());
+        internal::destruct_elements_of_array(m_result, static_cast<std::size_t>(dimensions().TotalSize()));
       }
       m_device.deallocate_temp(m_result);
       m_result = nullptr;
@@ -312,12 +314,14 @@ struct TensorEvaluator<const TensorCustomBinaryOp<CustomBinaryFunc, LhsXprType, 
       evalTo(data);
       return false;
     } else {
-      m_result = static_cast<EvaluatorPointerType>(
-          m_device.get((CoeffReturnType*)m_device.allocate_temp(dimensions().TotalSize() * sizeof(CoeffReturnType))));
+      m_result = static_cast<EvaluatorPointerType>(m_device.get((CoeffReturnType*)m_device.allocate_temp(
+          internal::allocation_bytes<CoeffReturnType>(internal::checked_array_prod(dimensions())))));
       // The functor writes the temporary by assignment, so scalars that require initialization must be constructed
       // first. cleanup() destructs them.
       EIGEN_IF_CONSTEXPR (internal::temporaries_need_construction<CoeffReturnType, Device>::value) {
-        EIGEN_TRY { internal::default_construct_elements_of_array(m_result, dimensions().TotalSize()); }
+        EIGEN_TRY {
+          internal::default_construct_elements_of_array(m_result, static_cast<std::size_t>(dimensions().TotalSize()));
+        }
         EIGEN_CATCH(...) {
           m_device.deallocate_temp(m_result);
           m_result = nullptr;
@@ -337,7 +341,7 @@ struct TensorEvaluator<const TensorCustomBinaryOp<CustomBinaryFunc, LhsXprType, 
   EIGEN_STRONG_INLINE void cleanup() {
     if (m_result != nullptr) {
       EIGEN_IF_CONSTEXPR (internal::temporaries_need_construction<CoeffReturnType, Device>::value) {
-        internal::destruct_elements_of_array(m_result, dimensions().TotalSize());
+        internal::destruct_elements_of_array(m_result, static_cast<std::size_t>(dimensions().TotalSize()));
       }
       m_device.deallocate_temp(m_result);
       m_result = nullptr;

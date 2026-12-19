@@ -15,7 +15,7 @@
 struct Generator1D {
   Generator1D() {}
 
-  float operator()(const array<Eigen::DenseIndex, 1>& coordinates) const { return coordinates[0]; }
+  float operator()(const array<Eigen::DenseIndex, 1>& coordinates) const { return static_cast<float>(coordinates[0]); }
 };
 
 template <int DataLayout>
@@ -24,7 +24,7 @@ static void test_1D() {
   Tensor<float, 1, DataLayout> result = vec.generate(Generator1D());
 
   for (int i = 0; i < 6; ++i) {
-    VERIFY_IS_EQUAL(result(i), i);
+    VERIFY_IS_EQUAL(result(i), static_cast<float>(i));
   }
 }
 
@@ -43,7 +43,7 @@ struct Generator2D {
   Generator2D() {}
 
   float operator()(const array<Eigen::DenseIndex, 2>& coordinates) const {
-    return 3 * coordinates[0] + 11 * coordinates[1];
+    return static_cast<float>(3 * coordinates[0] + 11 * coordinates[1]);
   }
 };
 
@@ -54,7 +54,7 @@ static void test_2D() {
 
   for (int i = 0; i < 512; ++i) {
     for (int j = 0; j < 512; ++j) {
-      VERIFY_IS_EQUAL(result(i, j), 3 * i + 11 * j);
+      VERIFY_IS_EQUAL(result(i, j), static_cast<float>(3 * i + 11 * j));
     }
   }
 }
@@ -64,8 +64,8 @@ static void test_gaussian() {
   int rows = 32;
   int cols = 48;
   array<float, 2> means;
-  means[0] = rows / 2.0f;
-  means[1] = cols / 2.0f;
+  means[0] = static_cast<float>(rows) / 2.0f;
+  means[1] = static_cast<float>(cols) / 2.0f;
   array<float, 2> std_devs;
   std_devs[0] = 3.14f;
   std_devs[1] = 2.7f;
@@ -76,8 +76,8 @@ static void test_gaussian() {
 
   for (int i = 0; i < rows; ++i) {
     for (int j = 0; j < cols; ++j) {
-      float g_rows = powf(rows / 2.0f - i, 2) / (3.14f * 3.14f) * 0.5f;
-      float g_cols = powf(cols / 2.0f - j, 2) / (2.7f * 2.7f) * 0.5f;
+      float g_rows = powf(static_cast<float>(rows) / 2.0f - static_cast<float>(i), 2) / (3.14f * 3.14f) * 0.5f;
+      float g_cols = powf(static_cast<float>(cols) / 2.0f - static_cast<float>(j), 2) / (2.7f * 2.7f) * 0.5f;
       float gaussian = expf(-g_rows - g_cols);
       VERIFY_IS_EQUAL(result(i, j), gaussian);
     }
