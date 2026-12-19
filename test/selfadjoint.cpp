@@ -115,6 +115,82 @@ void selfadjoint_imaginary_diagonal() {
   VERIFY_IS_EQUAL(smallScale.l1Norm(), NumTraits<double>::highest() / 2);
 }
 
+template <typename Derived>
+bool is_dense_expression(const MatrixBase<Derived>&) {
+  return true;
+}
+template <typename Derived>
+bool is_dense_expression(const TriangularBase<Derived>&) {
+  return false;
+}
+
+// A view with a folded complex factor s is s * H(m). The entries are small integers, so the references are exact.
+template <int Mode>
+void selfadjoint_folded_factor() {
+  using Scalar = std::complex<double>;
+  const double inf = NumTraits<double>::infinity();
+  const double highest = NumTraits<double>::highest();
+  Matrix2cd m, m2;
+  m << Scalar(-3, 4), Scalar(1, -2), Scalar(1, 2), Scalar(2, 5);
+  m2 << Scalar(2, 1), Scalar(5, -1), Scalar(5, 1), Scalar(4, -6);
+  Matrix2cd expected = m, expected2 = m2;
+  expected.diagonal() << Scalar(-3), Scalar(2);
+  expected2.diagonal() << Scalar(2), Scalar(4);
+  const Scalar s(0, 2);
+  const auto view = m.selfadjointView<Mode>();
+  const auto view2 = m2.selfadjointView<Mode>();
+  const auto scaled = s * view;
+
+  // s * H(m) + H(m2) is not the view of s * m + m2, so the sum of the two views is dense.
+  VERIFY(is_dense_expression(scaled + view2));
+  VERIFY(!is_dense_expression(view + view2));
+  VERIFY_IS_EQUAL(Matrix2cd(scaled + view2), s * expected + expected2);
+  VERIFY_IS_EQUAL(Matrix2cd(view2 - scaled), expected2 - s * expected);
+  VERIFY_IS_EQUAL(Matrix2cd(scaled - view * s), Matrix2cd::Zero());
+  VERIFY_IS_EQUAL((view + view2).toDenseMatrix(), expected + expected2);
+  const Vector2cd x(1, 2);
+  VERIFY_IS_EQUAL(Vector2cd((scaled + view2) * x), (s * expected + expected2) * x);
+  // H(m^*) = H(m), read through a transposed and conjugated operand, and a real view next to a complex one.
+  VERIFY_IS_EQUAL(Matrix2cd((s * m.adjoint()).selfadjointView<Mode>() + view2), s * expected + expected2);
+  Matrix2d real;
+  real << 1, 2, 2, 3;
+  VERIFY_IS_EQUAL(Matrix2cd(real.selfadjointView<Mode>() + scaled), real + s * expected);
+
+  // The evaluator of an IndexedView refers to its expression, which the evaluator of the dense view must keep alive.
+  const std::vector<int> swapped = {1, 0};
+  const Matrix2cd expectedSwapped = expected(swapped, swapped);
+  const Matrix2cd offset = Matrix2cd::Constant(Scalar(1, 2));
+  const Vector2d d(1, 2);
+  VERIFY_IS_EQUAL(Matrix2cd((s * m(swapped, swapped)).selfadjointView<Mode>() + offset), s * expectedSwapped + offset);
+  VERIFY_IS_EQUAL(Matrix2cd((-m(swapped, swapped)).selfadjointView<Mode>() + d.asDiagonal()),
+                  d.asDiagonal().toDenseMatrix() - expectedSwapped);
+
+  // A real factor scales the real and imaginary parts separately: -A is an exact negation, and an infinite part
+  // does not meet the zero imaginary part of the factor.
+  Matrix2cd special;
+  special << Scalar(inf, 7), Scalar(inf, 1), Scalar(inf, -1), Scalar(0, 7);
+  const Matrix2cd negated = (-special).selfadjointView<Mode>();
+  VERIFY_IS_EQUAL(negated(0, 0), Scalar(-inf, 0));
+  VERIFY((std::signbit)(negated(0, 0).imag()));
+  VERIFY_IS_EQUAL(negated(0, 1), Scalar(-inf, -1));
+  VERIFY_IS_EQUAL(negated(1, 0), Scalar(-inf, 1));
+  VERIFY_IS_EQUAL(negated(1, 1), Scalar(0, 0));
+  VERIFY((std::signbit)(negated(1, 1).real()));
+  const Matrix2cd doubled = Scalar(2, 0) * special.selfadjointView<Mode>();
+  VERIFY_IS_EQUAL(doubled(0, 1), Scalar(inf, 2));
+  VERIFY_IS_EQUAL(doubled(1, 0), Scalar(inf, -2));
+  // The norm scales the matrix by the real |s|, which keeps an infinite entry infinite.
+  VERIFY((numext::isinf)((s * special.selfadjointView<Mode>()).l1Norm()));
+
+  // |s| overflows and s * H(m) does not. The norm is 2 * (|s / 2| / 4), and the scalings by powers of two are
+  // exact, which leaves the rounding of the two absolute values.
+  const Matrix2cd quarter = Matrix2cd::Identity() / 4;
+  const Scalar big(0.75 * highest, 0.75 * highest);
+  const double bigNorm = (big * quarter.selfadjointView<Mode>()).l1Norm();
+  const double bigReference = numext::abs(Scalar(0.1875 * highest, 0.1875 * highest));
+  VERIFY(numext::abs(bigNorm - bigReference) <= 2 * NumTraits<double>::epsilon() * bigReference);
+}
+
 // l1Norm switches from a per-column to a streaming form at a small size and its column pass has
 // packet tails, so sweep sizes around the switch and across packet boundaries: a mis-sized
 // segment would otherwise hide between the random sizes above.
@@ -397,6 +473,8 @@ EIGEN_DECLARE_TEST(selfadjoint) {
   CALL_SUBTEST_3(selfadjoint_copy_fixed<Matrix4cd>());
   CALL_SUBTEST_3(selfadjoint_imaginary_diagonal<Lower>());
   CALL_SUBTEST_3(selfadjoint_imaginary_diagonal<Upper>());
+  CALL_SUBTEST_3(selfadjoint_folded_factor<Lower>());
+  CALL_SUBTEST_3(selfadjoint_folded_factor<Upper>());
   CALL_SUBTEST_1(selfadjoint_nested_expression<>());
   CALL_SUBTEST_4(selfadjoint_l1norm_sizes<double>());
   CALL_SUBTEST_4(selfadjoint_l1norm_sizes<std::complex<double> >());

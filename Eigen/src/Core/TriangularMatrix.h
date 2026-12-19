@@ -103,12 +103,17 @@ struct triangular_view_read {
     return assign_op<DstScalar, typename View::Scalar>();
   }
   EIGEN_DEVICE_FUNC static decltype(auto) normInput(const View& view) { return view.nestedExpression(); }
+  template <typename Real>
+  EIGEN_DEVICE_FUNC static Real rescaleNorm(const View&, const Real& norm) {
+    return norm;
+  }
 };
 
 template <typename View>
 struct triangular_view_read<View, true> {
   using Traits = blas_traits<typename View::NestedExpression>;
   using Scalar = typename View::Scalar;
+  using RealScalar = typename NumTraits<Scalar>::Real;
   static constexpr bool HasFactor = true;
   EIGEN_DEVICE_FUNC static auto unscaled(const View& view) {
     constexpr unsigned int UpLo = unsigned(int(View::Mode) & int(Upper | Lower));
@@ -118,19 +123,34 @@ struct triangular_view_read<View, true> {
   }
   EIGEN_DEVICE_FUNC explicit triangular_view_read(const View& view)
       : factor(Traits::extractScalarFactor(view.nestedExpression())) {}
-  EIGEN_DEVICE_FUNC Scalar apply(const Scalar& value) const { return factor * value; }
+  // A real factor scales the two parts of a coefficient separately, as the coefficient-wise -A and r * A do: the
+  // complex product would turn an infinite part into NaN through 0 * inf, and -A would not be an exact negation.
+  EIGEN_DEVICE_FUNC Scalar apply(const Scalar& value) const {
+    if (numext::imag(factor) == RealScalar(0)) return numext::real(factor) * value;
+    return factor * value;
+  }
   EIGEN_DEVICE_FUNC void assignCoeff(Scalar& dst, const Scalar& src) const { dst = apply(src); }
   template <typename DstScalar>
   EIGEN_DEVICE_FUNC static auto assignment(const View& view) {
     return triangular_view_read(view);
   }
+  // ||s H||_1 = c * ||(|s| / c) H||_1, with c = 2 when |s| overflows and c = 1 otherwise: |s / 2| is finite for a
+  // finite s. The matrix is scaled before the summation, so that a column sum which s brings into range does not
+  // overflow. The phase and conjugation do not affect magnitudes, and a real scale leaves the two parts of a
+  // coefficient independent.
   EIGEN_DEVICE_FUNC static auto normInput(const View& view) {
-    // Scale before summation to avoid overflowing an unscaled column sum. The phase and
-    // conjugation do not affect magnitudes, and a real scale leaves the diagonal parts independent.
-    return Traits::extract(view.nestedExpression()) * numext::abs(Traits::extractScalarFactor(view.nestedExpression()));
+    const Scalar factor = Traits::extractScalarFactor(view.nestedExpression());
+    return Traits::extract(view.nestedExpression()) * numext::abs(factor / normDivisor(factor));
+  }
+  EIGEN_DEVICE_FUNC static RealScalar rescaleNorm(const View& view, const RealScalar& norm) {
+    return normDivisor(Traits::extractScalarFactor(view.nestedExpression())) * norm;
   }
 
  private:
+  EIGEN_DEVICE_FUNC static RealScalar normDivisor(const Scalar& factor) {
+    return (numext::isinf)(numext::abs(factor)) ? RealScalar(2) : RealScalar(1);
+  }
+
   Scalar factor;
 };
 
@@ -152,6 +172,35 @@ struct triangular_diagonal_sum {
 template <typename View, typename Diagonal>
 struct triangular_diagonal_sum<View, Diagonal, true> {
   EIGEN_DEVICE_FUNC static auto operand(const View& view) { return TriangularDenseView<View>(view); }
+
+  template <typename Sum>
+  EIGEN_DEVICE_FUNC static Sum result(const Sum& sum) {
+    return sum;
+  }
+};
+
+// A view with a folded factor is not the view of its nested expression, so its sum with another view is not the
+// view of the nested sum.
+template <typename Lhs, typename Rhs,
+          bool Dense = triangular_view_read<Lhs>::HasFactor || triangular_view_read<Rhs>::HasFactor>
+struct triangular_view_sum {
+  template <typename View>
+  EIGEN_DEVICE_FUNC static decltype(auto) operand(const View& view) {
+    return view.nestedExpression();
+  }
+
+  template <typename Sum>
+  EIGEN_DEVICE_FUNC static auto result(const Sum& sum) {
+    return make_triangular_base_cwise_view<Lhs::Mode>(sum);
+  }
+};
+
+template <typename Lhs, typename Rhs>
+struct triangular_view_sum<Lhs, Rhs, true> {
+  template <typename View>
+  EIGEN_DEVICE_FUNC static auto operand(const View& view) {
+    return TriangularDenseView<View>(view);
+  }
 
   template <typename Sum>
   EIGEN_DEVICE_FUNC static Sum result(const Sum& sum) {
@@ -330,15 +379,15 @@ class TriangularBase : public EigenBase<Derived> {
   template <typename OtherDerived,
             std::enable_if_t<int(Mode) == int(OtherDerived::Mode) && (int(Mode) & int(UnitDiag)) == 0, int> = 0>
   EIGEN_DEVICE_FUNC inline auto operator+(const TriangularBase<OtherDerived>& other) const {
-    return internal::make_triangular_base_cwise_view<Mode>(derived().nestedExpression() +
-                                                           other.derived().nestedExpression());
+    using Sum = internal::triangular_view_sum<Derived, OtherDerived>;
+    return Sum::result(Sum::operand(derived()) + Sum::operand(other.derived()));
   }
 
   template <typename OtherDerived,
             std::enable_if_t<int(Mode) == int(OtherDerived::Mode) && (int(Mode) & int(UnitDiag)) == 0, int> = 0>
   EIGEN_DEVICE_FUNC inline auto operator-(const TriangularBase<OtherDerived>& other) const {
-    return internal::make_triangular_base_cwise_view<Mode>(derived().nestedExpression() -
-                                                           other.derived().nestedExpression());
+    using Sum = internal::triangular_view_sum<Derived, OtherDerived>;
+    return Sum::result(Sum::operand(derived()) - Sum::operand(other.derived()));
   }
 
   // Sums with a diagonal matrix keep the view's structure when possible.
@@ -1000,7 +1049,9 @@ template <typename ViewType>
 struct evaluator<TriangularDenseView<ViewType>> : evaluator_base<TriangularDenseView<ViewType>>,
                                                   private triangular_view_read<ViewType> {
   using Read = triangular_view_read<ViewType>;
-  using Unscaled = remove_all_t<decltype(Read::unscaled(std::declval<const ViewType&>()))>;
+  // The view itself by reference, or the view of the operand of a folded factor by value.
+  using UnscaledNested = decltype(Read::unscaled(std::declval<const ViewType&>()));
+  using Unscaled = remove_all_t<UnscaledNested>;
   using XprType = TriangularDenseView<ViewType>;
   using NestedExpression = typename Unscaled::NestedExpression;
   using Scalar = typename XprType::Scalar;
@@ -1021,7 +1072,7 @@ struct evaluator<TriangularDenseView<ViewType>> : evaluator_base<TriangularDense
   static constexpr int Alignment = 0;
 
   EIGEN_DEVICE_FUNC explicit evaluator(const XprType& xpr)
-      : Read(xpr.nestedView()), m_nested(Read::unscaled(xpr.nestedView()).nestedExpression()) {
+      : Read(xpr.nestedView()), m_unscaled(Read::unscaled(xpr.nestedView())), m_nested(m_unscaled.nestedExpression()) {
     EIGEN_INTERNAL_CHECK_COST_VALUE(CoeffReadCost);
   }
 
@@ -1039,6 +1090,8 @@ struct evaluator<TriangularDenseView<ViewType>> : evaluator_base<TriangularDense
   }
 
  protected:
+  // Declared before m_nested: an evaluator may keep a reference to its expression (IndexedView does).
+  UnscaledNested m_unscaled;
   NestedEvaluator m_nested;
 };
 

@@ -28,9 +28,19 @@ namespace Eigen {
  * This class is an expression of a selfadjoint matrix from a triangular part of a matrix
  * with given dense storage of the coefficients. The implied selfadjoint matrix ignores the imaginary
  * part of the stored diagonal. The diagonal() accessor returns the stored values directly.
- * A scalar factor folded into this view multiplies the completed matrix, including its real diagonal.
  * It is the return type of MatrixBase::selfadjointView()
  * and most of the time this is the only way that it is used.
+ *
+ * A scalar factor of the view's scalar type at the top level of the nested expression, as in <tt>s * A</tt>,
+ * <tt>A * s</tt> or <tt>-A</tt> and their transposes and conjugates, multiplies the completed matrix, including its
+ * real diagonal. With \f$ H(A) \f$ the selfadjoint matrix that the view of \c A represents,
+ * <tt>(s * A).selfadjointView&lt;Lower&gt;()</tt> is \f$ s H(A) \f$, the same matrix as
+ * <tt>s * A.selfadjointView&lt;Lower&gt;()</tt>. Any other nested expression is viewed as it stands: the evaluated
+ * product <tt>(s * A).eval().selfadjointView&lt;Lower&gt;()</tt>, or a block of the product, gives
+ * \f$ H(sA) \f$. The two differ when \c s is not real, and \f$ s H(A) \f$ is then not selfadjoint, so llt(),
+ * ldlt(), bunchKaufman(), eigenvalues(), operatorNorm() and the triangularView() of the opposite triangle are not
+ * meaningful for such a view. The sum of a complex view that carries a factor with another view, a diagonal or a
+ * dense matrix is a dense expression, whatever the value of the factor.
  *
  * \sa class TriangularBase, MatrixBase::selfadjointView()
  */
@@ -326,7 +336,7 @@ class SelfAdjointView : public TriangularBase<SelfAdjointView<MatrixType_, UpLo>
    */
   EIGEN_DEVICE_FUNC RealScalar l1Norm() const {
     using Read = internal::triangular_view_read<SelfAdjointView>;
-    return internal::selfadjoint_l1_norm<UpLo>(Read::normInput(*this));
+    return Read::rescaleNorm(*this, internal::selfadjoint_l1_norm<UpLo>(Read::normInput(*this)));
   }
 
   /////////// Cholesky module ///////////
@@ -475,6 +485,10 @@ MatrixBase<Derived>::selfadjointView() const {
  * current matrix
  *
  * The parameter \a UpLo can be either \c #Upper or \c #Lower
+ *
+ * The view ignores the imaginary part of the diagonal. A scalar factor at the top level of the current expression,
+ * as in <tt>(s * A).selfadjointView&lt;Lower&gt;()</tt>, multiplies the completed matrix; class SelfAdjointView has
+ * the details.
  *
  * Example: \include MatrixBase_selfadjointView.cpp
  * Output: \verbinclude MatrixBase_selfadjointView.out

@@ -80,18 +80,33 @@ struct selfadjoint_structured_sum_impl<Mode, MatrixType, true> {
   static void run(const Scalar& s, const MatrixType& a, const MatrixType& b, MatrixType& result,
                   MatrixType& reference) {
     if (a.rows() != a.cols()) return;
+    const MatrixType denseA = a.template selfadjointView<Mode>().toDenseMatrix();
+    const MatrixType denseB = b.template selfadjointView<Mode>().toDenseMatrix();
 
     result.setRandom();
+    reference = result;
     result.template selfadjointView<Mode>() =
         s * a.template selfadjointView<Mode>() + b.template selfadjointView<Mode>();
-    reference = (s * a + b).template selfadjointView<Mode>().toDenseMatrix();
+    assign(reference, s * denseA + denseB);
     VERIFY_IS_APPROX(result, reference);
 
     result.setRandom();
+    reference = result;
     result.template selfadjointView<Mode>() =
         a.template selfadjointView<Mode>() - s * b.template selfadjointView<Mode>();
-    reference = (a - s * b).template selfadjointView<Mode>().toDenseMatrix();
+    assign(reference, denseA - s * denseB);
     VERIFY_IS_APPROX(result, reference);
+  }
+
+  // With a complex factor the sum is not self-adjoint. It is then a dense expression, and assigning it to a view
+  // writes the view's triangle only. A view is assigned to both triangles.
+  template <typename Sum>
+  static void assign(MatrixType& reference, const Sum& sum) {
+    EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex) {
+      reference.template triangularView<Mode>() = sum;
+    } else {
+      reference = sum;
+    }
   }
 };
 
