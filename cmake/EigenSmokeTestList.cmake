@@ -14,6 +14,7 @@ set(ei_smoke_test_list
   array_reverse_1
   autodiff_1
   autodiff_scalar_1
+  bad_alloc_no_exceptions
   bandmatrix_1
   bdcsvd_9
   bdcsvd_fastmath

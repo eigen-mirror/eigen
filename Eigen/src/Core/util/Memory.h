@@ -127,6 +127,9 @@ EIGEN_DEVICE_FUNC inline void throw_std_bad_alloc() {
   throw std::bad_alloc();
 #else
   std::size_t huge = static_cast<std::size_t>(-1);
+  // The failing allocation is what ends the program. From -O1 up, GCC 10 to 14 delete a call to ::operator new whose
+  // result is unused and Clang deletes an unused new-expression, and this function then returns; the volatile stores
+  // keep the calls.
 #if defined(EIGEN_HIPCC)
   //
   // calls to "::operator new" are to be treated as opaque function calls (i.e no inlining),
@@ -137,9 +140,10 @@ EIGEN_DEVICE_FUNC inline void throw_std_bad_alloc() {
   // the same on "operator new"
   // Reverting code back to the old version in this #if block for the hipcc compiler
   //
-  new int[huge];
+  int* volatile unused = new int[huge];
+  EIGEN_UNUSED_VARIABLE(unused);
 #else
-  void* unused = ::operator new(huge);
+  void* volatile unused = ::operator new(huge);
   EIGEN_UNUSED_VARIABLE(unused);
 #endif
 #endif
