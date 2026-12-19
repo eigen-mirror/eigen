@@ -336,8 +336,8 @@ void fixedSizeMatrixConstruction() {
     for (int k = 0; k < 2; ++k) VERIFY(a(k) == raw[k]);
     VERIFY_IS_EQUAL(m, (Matrix<Scalar, 2, 1>(raw[0], raw[1])));
     VERIFY((a == Array<Scalar, 2, 1>(raw[0], raw[1])).all());
-    for (int k = 0; k < 2; ++k) VERIFY(m2(k) == DenseIndex(raw[k]));
-    for (int k = 0; k < 2; ++k) VERIFY(a2(k) == DenseIndex(raw[k]));
+    for (int k = 0; k < 2; ++k) VERIFY(m2(k) == Scalar(DenseIndex(raw[k])));
+    for (int k = 0; k < 2; ++k) VERIFY(a2(k) == Scalar(DenseIndex(raw[k])));
   }
   {
     Matrix<Scalar, 1, 2> m(raw), m2((DenseIndex(raw[0])), (DenseIndex(raw[1]))), m3((int(raw[0])), (int(raw[1]))),
@@ -347,9 +347,9 @@ void fixedSizeMatrixConstruction() {
     for (int k = 0; k < 2; ++k) VERIFY(a(k) == raw[k]);
     VERIFY_IS_EQUAL(m, (Matrix<Scalar, 1, 2>(raw[0], raw[1])));
     VERIFY((a == Array<Scalar, 1, 2>(raw[0], raw[1])).all());
-    for (int k = 0; k < 2; ++k) VERIFY(m2(k) == DenseIndex(raw[k]));
-    for (int k = 0; k < 2; ++k) VERIFY(a2(k) == DenseIndex(raw[k]));
-    for (int k = 0; k < 2; ++k) VERIFY(m3(k) == int(raw[k]));
+    for (int k = 0; k < 2; ++k) VERIFY(m2(k) == Scalar(DenseIndex(raw[k])));
+    for (int k = 0; k < 2; ++k) VERIFY(a2(k) == Scalar(DenseIndex(raw[k])));
+    for (int k = 0; k < 2; ++k) VERIFY(m3(k) == Scalar(int(raw[k])));
     for (int k = 0; k < 2; ++k) VERIFY((m4(k)) == Scalar(float(raw[k])));
   }
   {
@@ -359,9 +359,9 @@ void fixedSizeMatrixConstruction() {
     VERIFY(a(0) == raw[0]);
     VERIFY(m1(0) == raw[0]);
     VERIFY(a1(0) == raw[0]);
-    VERIFY(m2(0) == DenseIndex(raw[0]));
-    VERIFY(a2(0) == DenseIndex(raw[0]));
-    VERIFY(m3(0) == int(raw[0]));
+    VERIFY(m2(0) == Scalar(DenseIndex(raw[0])));
+    VERIFY(a2(0) == Scalar(DenseIndex(raw[0])));
+    VERIFY(m3(0) == Scalar(int(raw[0])));
     VERIFY_IS_EQUAL(m, (Matrix<Scalar, 1, 1>(raw[0])));
     VERIFY((a == Array<Scalar, 1, 1>(raw[0])).all());
   }

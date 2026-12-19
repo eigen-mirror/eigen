@@ -38,8 +38,8 @@ bool find_pivot(typename MatrixType::Scalar tol, MatrixType& diffs, Index col = 
       transpositions.push_back(std::pair<Index, Index>(n - (i - col) - 1, best_index));
     }
     // restore
-    for (Index k = transpositions.size() - 1; k >= 0; --k)
-      diffs.row(transpositions[k].first).swap(diffs.row(transpositions[k].second));
+    for (auto it = transpositions.rbegin(); it != transpositions.rend(); ++it)
+      diffs.row(it->first).swap(diffs.row(it->second));
   }
   return false;
 }
@@ -139,7 +139,7 @@ void eigensolver(const MatrixType& m) {
     a.setZero();
     ComplexEigenSolver<MatrixType> ei3(a);
     VERIFY_IS_EQUAL(ei3.info(), Success);
-    RealScalar tol = 2 * a.cols() * NumTraits<RealScalar>::epsilon();
+    RealScalar tol = RealScalar(2 * a.cols()) * NumTraits<RealScalar>::epsilon();
     VERIFY((ei3.eigenvectors().adjoint() * ei3.eigenvectors()).eval().isIdentity(tol));
   }
 }

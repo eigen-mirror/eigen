@@ -217,8 +217,8 @@ void test_unaryview_direct_access_product() {
 
   for (Index j = 0; j < a.cols(); ++j) {
     for (Index i = 0; i < a.rows(); ++i) {
-      a_values(i, j) = 1. + 0.5 * i + 0.25 * j;
-      b_values(i, j) = -0.75 + 0.125 * i - 0.5 * j;
+      a_values(i, j) = 1. + 0.5 * double(i) + 0.25 * double(j);
+      b_values(i, j) = -0.75 + 0.125 * double(i) - 0.5 * double(j);
       a(i, j).value = a_values(i, j);
       b(i, j).value = b_values(i, j);
     }

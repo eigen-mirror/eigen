@@ -30,7 +30,7 @@ int main() {
   for (int i = 0; i < n; ++i) x[i] = std::sin(0.05 * i) + 0.5 * std::cos(0.2 * i);
   std::minstd_rand generator(1);
   VectorXd y = H * x;
-  for (int j = 0; j < k; ++j) y[j] += s * (2.0 * generator() / generator.max() - 1);
+  for (int j = 0; j < k; ++j) y[j] += s * (2.0 * static_cast<double>(generator()) / generator.max() - 1);
 
   const auto information = makeDiagonalPlusLowRank(VectorXd::Constant(n, 1 / (tau * tau)), H.transpose() / (s * s),
                                                    H.transpose());  // P^{-1}

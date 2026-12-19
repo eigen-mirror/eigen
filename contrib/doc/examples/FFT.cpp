@@ -80,14 +80,14 @@ void fwd_inv(size_t nfft) {
 }
 
 template <typename T_scalar>
-void two_demos(int nfft) {
+void two_demos(std::size_t nfft) {
   cout << "     scalar ";
   fwd_inv<T_scalar, std::complex<T_scalar> >(nfft);
   cout << "    complex ";
   fwd_inv<std::complex<T_scalar>, std::complex<T_scalar> >(nfft);
 }
 
-void demo_all_types(int nfft) {
+void demo_all_types(std::size_t nfft) {
   cout << "nfft=" << nfft << endl;
   cout << "   float" << endl;
   two_demos<float>(nfft);

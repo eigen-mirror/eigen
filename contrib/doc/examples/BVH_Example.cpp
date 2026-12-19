@@ -49,9 +49,8 @@ int main() {
   double minDistSq = std::numeric_limits<double>::max();
 
   // brute force to find closest red-blue pair
-  for (int i = 0; i < (int)redPoints.size(); ++i)
-    for (int j = 0; j < (int)bluePoints.size(); ++j)
-      minDistSq = std::min(minDistSq, minimizer.minimumOnObjectObject(redPoints[i], bluePoints[j]));
+  for (const auto &red : redPoints)
+    for (const auto &blue : bluePoints) minDistSq = std::min(minDistSq, minimizer.minimumOnObjectObject(red, blue));
   std::cout << "Brute force distance = " << sqrt(minDistSq) << ", calls = " << minimizer.calls << std::endl;
 
   // using BVH to find closest red-blue pair

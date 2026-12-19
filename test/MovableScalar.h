@@ -51,6 +51,8 @@ struct MovableScalar {
     return *this;
   }
   MovableScalar(const Scalar& scalar) : m_data(new Scalar) { set(scalar); }
+  template <typename T, std::enable_if_t<std::is_arithmetic<T>::value && !std::is_same<T, Scalar>::value, int> = 0>
+  explicit MovableScalar(T value) : MovableScalar(static_cast<Scalar>(value)) {}
 
   operator Scalar() const { return get(); }
 

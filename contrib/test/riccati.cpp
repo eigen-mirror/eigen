@@ -339,7 +339,7 @@ void dare_scipy_real_cases() {
     // Clang builds with and without AVX2 and FMA, it is at most 3.7 with the state scaling matched to the solution, in
     // real and complex arithmetic. The first balanced solve gives 7 to 47 in real and 39 to 2.3e3 in complex
     // arithmetic, the unbalanced pencil 2.3e6 to 1.5e7.
-    check_real_dare_relative<MatrixType>(A, B, Q, R, 30 * A.rows());
+    check_real_dare_relative<MatrixType>(A, B, Q, R, 30.0 * double(A.rows()));
   }
   {  // DAREX 15
     const Index n = 100;
@@ -361,8 +361,8 @@ void dare_scaling_matched_to_solution() {
   B << -2, 2, 0, 1;
   B *= std::ldexp(1.0, isSingle ? -7 : -14);
   const MatrixXd Id = MatrixXd::Identity(2, 2);
-  check_real_dare_relative<MatrixType>(A, B, Id, Id, 30 * A.rows());
-  check_real_dare_relative<MatrixType>(A, B, -Id, -Id, 30 * A.rows());
+  check_real_dare_relative<MatrixType>(A, B, Id, Id, 30.0 * double(A.rows()));
+  check_real_dare_relative<MatrixType>(A, B, -Id, -Id, 30.0 * double(A.rows()));
 }
 
 #if defined(EIGEN_TEST_PART_11) || defined(EIGEN_TEST_PART_ALL)
@@ -757,9 +757,9 @@ void generalized_schur_swap(Index n1, Index n2) {
   const auto newUpper = block_eigenvalues(S, T, j, n2);
   const auto newLower = block_eigenvalues(S, T, j + n2, n1);
   const RealScalar eps = NumTraits<RealScalar>::epsilon();
-  for (Index i = 0; i < n2; ++i)
+  for (std::size_t i = 0; i < newUpper.size(); ++i)
     VERIFY(std::abs(newUpper[i] - lower[i]) <= RealScalar(100) * eps * (RealScalar(1) + std::abs(lower[i])));
-  for (Index i = 0; i < n1; ++i)
+  for (std::size_t i = 0; i < newLower.size(); ++i)
     VERIFY(std::abs(newLower[i] - upper[i]) <= RealScalar(100) * eps * (RealScalar(1) + std::abs(upper[i])));
   // Exact structure: zero block boundary, T upper triangular, S zero below its 2x2 diagonal blocks.
   VERIFY_IS_EQUAL(S.block(j + n2, j, n1, n2), MatrixType::Zero(n1, n2));

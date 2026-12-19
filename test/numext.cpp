@@ -142,6 +142,8 @@ struct Scalar {
   double v = 0.0;
   Scalar() = default;
   Scalar(double x) : v(x) {}
+  template <typename T, std::enable_if_t<std::is_integral<T>::value, int> = 0>
+  Scalar(T x) : v(static_cast<double>(x)) {}
   Scalar operator-() const { return Scalar(-v); }
   friend Scalar operator+(const Scalar& a, const Scalar& b) { return Scalar(a.v + b.v); }
   friend Scalar operator-(const Scalar& a, const Scalar& b) { return Scalar(a.v - b.v); }
@@ -2010,13 +2012,13 @@ void check_partial_numeric_limits() {
 
   Matrix<S, 6, 6> l6 = Matrix<S, 6, 6>::Zero();
   for (Index i = 0; i < 6; ++i) {
-    l6(i, i) = S(2.0 + 0.25 * i);
+    l6(i, i) = S(2.0 + 0.25 * static_cast<double>(i));
     for (Index j = 0; j < i; ++j) l6(i, j) = S(0.125 * ((i + j) % 3 + 1));
   }
   Matrix<S, 6, 2> rhs62;
   for (Index i = 0; i < 6; ++i) {
-    rhs62(i, 0) = S(1.0 + 0.5 * i);
-    rhs62(i, 1) = S(-2.0 + 0.75 * i);
+    rhs62(i, 0) = S(1.0 + 0.5 * static_cast<double>(i));
+    rhs62(i, 1) = S(-2.0 + 0.75 * static_cast<double>(i));
   }
   const Matrix<S, 6, 2> x62 = l6.template triangularView<Lower>().solve(rhs62);
   VERIFY((l6 * x62 - rhs62).cwiseAbs().maxCoeff().v <= tol);

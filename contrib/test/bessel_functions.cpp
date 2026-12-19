@@ -14,12 +14,13 @@
 template <typename X, typename Y>
 void verify_component_wise(const X& x, const Y& y) {
   for (Index i = 0; i < x.size(); ++i) {
-    if ((numext::isfinite)(y(i))) {
-      VERIFY_IS_APPROX(x(i), y(i));
-    } else if ((numext::isnan)(y(i)))
+    const auto expected = static_cast<typename X::Scalar>(y(i));
+    if ((numext::isfinite)(expected)) {
+      VERIFY_IS_APPROX(x(i), expected);
+    } else if ((numext::isnan)(expected))
       VERIFY((numext::isnan)(x(i)));
     else
-      VERIFY_IS_EQUAL(x(i), y(i));
+      VERIFY_IS_EQUAL(x(i), expected);
   }
 }
 
@@ -28,7 +29,7 @@ void array_bessel_functions() {
   // Test Bessel function i0. Reference results obtained with SciPy.
   {
     ArrayType x(21);
-    ArrayType expected(21);
+    ArrayXd expected(21);
     ArrayType res(21);
 
     x << -20.0, -18.0, -16.0, -14.0, -12.0, -10.0, -8.0, -6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0,
@@ -45,7 +46,7 @@ void array_bessel_functions() {
   // Test Bessel function i0e. Reference results obtained with SciPy.
   {
     ArrayType x(21);
-    ArrayType expected(21);
+    ArrayXd expected(21);
     ArrayType res(21);
 
     x << -20.0, -18.0, -16.0, -14.0, -12.0, -10.0, -8.0, -6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0,
@@ -62,7 +63,7 @@ void array_bessel_functions() {
   // Test Bessel function i1. Reference results obtained with SciPy.
   {
     ArrayType x(21);
-    ArrayType expected(21);
+    ArrayXd expected(21);
     ArrayType res(21);
 
     x << -20.0, -18.0, -16.0, -14.0, -12.0, -10.0, -8.0, -6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0,
@@ -79,7 +80,7 @@ void array_bessel_functions() {
   // Test Bessel function i1e. Reference results obtained with SciPy.
   {
     ArrayType x(21);
-    ArrayType expected(21);
+    ArrayXd expected(21);
     ArrayType res(21);
 
     x << -20.0, -18.0, -16.0, -14.0, -12.0, -10.0, -8.0, -6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0,
@@ -96,7 +97,7 @@ void array_bessel_functions() {
   // Test Bessel function j0. Reference results obtained with SciPy.
   {
     ArrayType x(77);
-    ArrayType expected(77);
+    ArrayXd expected(77);
     ArrayType res(77);
 
     x << -38., -37., -36., -35., -34., -33., -32., -31., -30., -29., -28., -27., -26., -25., -24., -23., -22., -21.,
@@ -120,7 +121,7 @@ void array_bessel_functions() {
   // Test Bessel function j1. Reference results obtained with SciPy.
   {
     ArrayType x(81);
-    ArrayType expected(81);
+    ArrayXd expected(81);
     ArrayType res(81);
 
     x << -40., -39., -38., -37., -36., -35., -34., -33., -32., -31., -30., -29., -28., -27., -26., -25., -24., -23.,
@@ -144,7 +145,7 @@ void array_bessel_functions() {
   // Test Bessel function k0e. Reference results obtained with SciPy.
   {
     ArrayType x(42);
-    ArrayType expected(42);
+    ArrayXd expected(42);
     ArrayType res(42);
 
     x << 0.25, 0.5, 1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12., 13., 14., 15., 16., 17., 18., 19., 20., 21., 22.,
@@ -162,7 +163,7 @@ void array_bessel_functions() {
   // Test Bessel function k0. Reference results obtained with SciPy.
   {
     ArrayType x(42);
-    ArrayType expected(42);
+    ArrayXd expected(42);
     ArrayType res(42);
 
     x << 0.25, 0.5, 1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12., 13., 14., 15., 16., 17., 18., 19., 20., 21., 22.,
@@ -181,7 +182,7 @@ void array_bessel_functions() {
   // Test Bessel function k1. Reference results obtained with SciPy.
   {
     ArrayType x(42);
-    ArrayType expected(42);
+    ArrayXd expected(42);
     ArrayType res(42);
 
     x << 0.25, 0.5, 1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12., 13., 14., 15., 16., 17., 18., 19., 20., 21., 22.,
@@ -200,7 +201,7 @@ void array_bessel_functions() {
   // Test Bessel function k1e. Reference results obtained with SciPy.
   {
     ArrayType x(42);
-    ArrayType expected(42);
+    ArrayXd expected(42);
     ArrayType res(42);
 
     x << 0.25, 0.5, 1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12., 13., 14., 15., 16., 17., 18., 19., 20., 21., 22.,
@@ -218,7 +219,7 @@ void array_bessel_functions() {
   // Test Bessel function y0. Reference results obtained with SciPy.
   {
     ArrayType x(42);
-    ArrayType expected(42);
+    ArrayXd expected(42);
     ArrayType res(42);
 
     x << 0.25, 0.5, 1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12., 13., 14., 15., 16., 17., 18., 19., 20., 21., 22.,
@@ -236,7 +237,7 @@ void array_bessel_functions() {
   // Test Bessel function y1. Reference results obtained with SciPy.
   {
     ArrayType x(42);
-    ArrayType expected(42);
+    ArrayXd expected(42);
     ArrayType res(42);
 
     x << 0.25, 0.5, 1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12., 13., 14., 15., 16., 17., 18., 19., 20., 21., 22.,

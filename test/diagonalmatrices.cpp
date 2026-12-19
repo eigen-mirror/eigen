@@ -169,9 +169,9 @@ void diagonalmatrices(const MatrixType& m) {
   // Zero and Identity
   LeftDiagonalMatrix zero = LeftDiagonalMatrix::Zero(rows);
   LeftDiagonalMatrix identity = LeftDiagonalMatrix::Identity(rows);
-  VERIFY_IS_APPROX(identity.diagonal().sum(), Scalar(rows));
+  VERIFY_IS_APPROX(identity.diagonal().sum(), Scalar(RealScalar(rows)));
   VERIFY_IS_APPROX(zero.diagonal().sum(), Scalar(0));
-  VERIFY_IS_APPROX((zero + 2 * LeftDiagonalMatrix::Identity(rows)).diagonal().sum(), Scalar(2 * rows));
+  VERIFY_IS_APPROX((zero + 2 * LeftDiagonalMatrix::Identity(rows)).diagonal().sum(), Scalar(RealScalar(2 * rows)));
 
   // Lazy sums and differences with a dense matrix: the expression is a CwiseBinaryOp over the diagonal itself,
   // so building it and reading one coefficient allocates nothing.
@@ -691,7 +691,7 @@ void diagonal_matrix_move(Index size) {
   DiagonalType source;
   source.resize(size);
   for (Index i = 0; i < size; ++i) {
-    const Scalar value = Scalar(i + 1);
+    const Scalar value = Scalar(typename NumTraits<Scalar>::Real(i + 1));
     source.diagonal()(i) = value;
   }
   const DiagonalType expected(source);

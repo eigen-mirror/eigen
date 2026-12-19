@@ -416,7 +416,7 @@ void scalar_binary_op_overloads() {
 template <int Rows, int Cols>
 void bounded_array_scalar_binary_op_overloads() {
   Array<PrivateMatrixScalar, Rows, Cols> coefficients;
-  for (Index i = 0; i < coefficients.size(); ++i) coefficients(i) = PrivateMatrixScalar(i + 1);
+  for (Index i = 0; i < coefficients.size(); ++i) coefficients(i) = PrivateMatrixScalar(static_cast<double>(i + 1));
   const BoundedArray operand = Array22d::Random();
   const Array<Array22d, Rows, Cols> right = coefficients * operand;
   const Array<Array22d, Rows, Cols> left = operand * coefficients;
@@ -519,7 +519,7 @@ EIGEN_DECLARE_TEST(scalar_binary_op_overloads) {
   VERIFY_IS_EQUAL(AnnoyingScalar::instances, 0);
 
   Matrix<PrivateMatrixScalar, 1, 3> bounded_coefficients;
-  for (Index i = 0; i < 3; ++i) bounded_coefficients(i) = PrivateMatrixScalar(i + 1);
+  for (Index i = 0; i < 3; ++i) bounded_coefficients(i) = PrivateMatrixScalar(static_cast<double>(i + 1));
   const BoundedRows bounded_rows = Matrix2d::Random();
   const BoundedCols bounded_cols = Matrix2d::Random();
   const Matrix<Matrix2d, 1, 3> bounded_right = bounded_coefficients * bounded_rows;

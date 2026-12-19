@@ -133,7 +133,8 @@ void test_realview(const T&) {
   VERIFY_IS_APPROX(B.realView(), A.realView() / alpha);
 
   // force some usual access patterns
-  Index malloc_size = (rows * cols * sizeof(Scalar)) + sizeof(RealScalar);
+  const std::size_t malloc_size =
+      (static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols) * sizeof(Scalar)) + sizeof(RealScalar);
   void* data1 = internal::aligned_malloc(malloc_size);
   void* data2 = internal::aligned_malloc(malloc_size);
   Scalar* ptr1 = static_cast<Scalar*>(static_cast<void*>(static_cast<uint8_t*>(data1) + sizeof(RealScalar)));

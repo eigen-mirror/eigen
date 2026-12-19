@@ -66,7 +66,7 @@ void complex_qz_exceptional_shift() {
         a.diagonal(-1).setConstant(phase);
         a(0, dim - 1) = corner * phase;
         for (Index j = 0; j < dim; ++j) {
-          b(j, j) = Scalar(1 << (j % 3));
+          b(j, j) = RealScalar(1 << (j % 3));
           a.col(j) *= b(j, j);
         }
         const RealScalar tolerance = RealScalar(128 * dim) * NumTraits<RealScalar>::epsilon();

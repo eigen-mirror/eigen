@@ -191,7 +191,7 @@ S test_relative_error(const ParametrizedLine<S, D, O>& a, const ParametrizedLine
 }
 
 template <typename S, int D>
-S test_relative_error(const AlignedBox<S, D>& a, const AlignedBox<S, D>& b) {
+auto test_relative_error(const AlignedBox<S, D>& a, const AlignedBox<S, D>& b) {
   return (std::max)(test_relative_error((a.min)(), (b.min)()), test_relative_error((a.max)(), (b.max)()));
 }
 

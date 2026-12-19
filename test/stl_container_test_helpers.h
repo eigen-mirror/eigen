@@ -84,7 +84,7 @@ void check_stl_container_indexed(Container& values, Container& other, const type
   stl_container_at(other, 6) = stl_container_at(values, 5);
   VERIFY_IS_APPROX(stl_container_at(other, 6), stl_container_at(values, 5));
   values = other;
-  for (int i = 0; i < 20; ++i) VERIFY_IS_APPROX(stl_container_at(other, i), stl_container_at(values, i));
+  for (std::size_t i = 0; i < 20; ++i) VERIFY_IS_APPROX(stl_container_at(other, i), stl_container_at(values, i));
 
   values.resize(21);
   stl_container_at(values, 20) = x;
@@ -96,7 +96,7 @@ void check_stl_container_indexed(Container& values, Container& other, const type
   verify_stl_contiguity(values);
 
   // The old loop compared an address in the unchanged source, so it always appended 300 entries.
-  for (int i = 0; i < 300; ++i) values.push_back(stl_container_at(other, i % other.size()));
+  for (std::size_t i = 0; i < 300; ++i) values.push_back(stl_container_at(other, i % other.size()));
   for (std::size_t i = 23; i < values.size(); ++i) {
     VERIFY(stl_container_coeffs(stl_container_at(values, i)) ==
            stl_container_coeffs(stl_container_at(other, (i - 23) % other.size())));

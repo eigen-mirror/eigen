@@ -78,9 +78,11 @@ template <typename Scalar, typename Divisor>
 Matrix<Scalar, Dynamic, 1> test_numerators(Divisor d, Index count) {
   using Unsigned = std::make_unsigned_t<Scalar>;
   Matrix<Scalar, Dynamic, 1> numerators(count);
-  std::vector<Scalar> special = special_values<Scalar>();
   Index i = 0;
-  for (; i < Index(special.size()) && i < count; ++i) numerators(i) = special[i];
+  for (Scalar value : special_values<Scalar>()) {
+    if (i == count) break;
+    numerators(i++) = value;
+  }
   for (; i < count; ++i) {
     Scalar n = i % 2 == 0 ? boundary_numerator<Scalar>(d) : random_magnitude<Scalar>();
     // -n mod 2^k, since -lowest() overflows.
@@ -152,7 +154,7 @@ void verify_packet_kernel(Divisor d) {
   Scalar result[kSize];
   for (size_t next = 0; next < numerators.size(); next += kSize) {
     internal::pstoreu(result, by.functor().packetOp(internal::ploadu<Packet>(numerators.data() + next)));
-    for (int i = 0; i < kSize; ++i) VERIFY_IS_EQUAL(result[i], reference_quotient(numerators[next + i], d));
+    for (std::size_t i = 0; i < kSize; ++i) VERIFY_IS_EQUAL(result[i], reference_quotient(numerators[next + i], d));
   }
 }
 

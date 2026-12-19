@@ -127,7 +127,7 @@ class HistogramHelper<Scalar, std::enable_if_t<Eigen::NumTraits<Scalar>::IsInteg
     // Avoid overflow in computing the full range.
     // floor( (upper - lower + 1) / nbins) )
     //    = floor( (upper- nbins - lower + 1 + nbins) / nbins) )
-    return RangeType(RangeType(upper - nbins) - RangeType(lower) + 1) / nbins + 1;
+    return RangeType(RangeType(RangeType(upper) - RangeType(nbins)) - RangeType(lower) + 1) / RangeType(nbins) + 1;
   }
 
   Scalar lower_;
@@ -293,7 +293,7 @@ void check_thread_safety() {
   constexpr int samples_per_thread = 10000;
   const uint64_t seeds[num_threads] = {7, 7, 0x100000007ULL, 0xffffffffffffffffULL};
   std::vector<Vector> expected(num_threads), results(num_threads);
-  for (int t = 0; t < num_threads; ++t) {
+  for (std::size_t t = 0; t < num_threads; ++t) {
     Eigen::setRandomSeed(seeds[t]);
     expected[t] = Vector::Random(samples_per_thread);
     results[t].resize(samples_per_thread);
@@ -304,7 +304,7 @@ void check_thread_safety() {
   std::atomic<int> ready{0};
   std::atomic<bool> start{false};
   std::vector<std::thread> threads;
-  for (int t = 0; t < num_threads; ++t) {
+  for (std::size_t t = 0; t < num_threads; ++t) {
     threads.emplace_back([&, t]() {
       Eigen::setRandomSeed(seeds[t]);
       ready.fetch_add(1);
@@ -317,7 +317,7 @@ void check_thread_safety() {
   Eigen::setRandomSeed(123);
   start.store(true);
   for (auto& th : threads) th.join();
-  for (int t = 0; t < num_threads; ++t) {
+  for (std::size_t t = 0; t < num_threads; ++t) {
     VERIFY((results[t].array() == expected[t].array()).all());
   }
   // Worker draws must leave the main thread's stream untouched.

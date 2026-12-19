@@ -109,14 +109,14 @@ struct runall<Scalar, Packet, false, false> {
     samples.push_back(numext::bit_cast<Scalar>(nan_payload));
     Scalar actual[PacketSize], expected[PacketSize];
     for (Index stride : {Index(-7), Index(-2), Index(-1), Index(0), Index(1), Index(2), Index(3), Index(7)}) {
-      const Index span = (PacketSize - 1) * numext::abs(stride) + 1;
-      for (Index offset = 0; offset < PacketSize; ++offset) {
+      const std::size_t span = (PacketSize - 1) * static_cast<std::size_t>(numext::abs(stride)) + 1;
+      for (std::size_t offset = 0; offset < PacketSize; ++offset) {
         // Exact-size new[] lets sanitizers detect reads past the last gathered coefficient.
         std::unique_ptr<Scalar[]> storage(new Scalar[span + offset]);
         Scalar* data = storage.get() + offset;
         const Scalar* from = stride < 0 ? data + span - 1 : data;
-        for (Index rotation = 0; rotation < Index(samples.size()); ++rotation) {
-          for (Index i = 0; i < span; ++i) data[i] = samples[(i + rotation) % samples.size()];
+        for (std::size_t rotation = 0; rotation < samples.size(); ++rotation) {
+          for (std::size_t i = 0; i < span; ++i) data[i] = samples[(i + rotation) % samples.size()];
           for (Index i = 0; i < PacketSize; ++i) expected[i] = from[i * stride];
           volatile Index runtime_stride = stride;
           internal::pstoreu(actual, internal::pgather<Scalar, Packet>(from, runtime_stride));

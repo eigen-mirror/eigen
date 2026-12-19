@@ -317,7 +317,7 @@ void heap_vector_resize() {
       }
       VERIFY_IS_EQUAL(v.rows(), Vector::RowsAtCompileTime == 1 ? 1 : size);
       VERIFY_IS_EQUAL(v.cols(), Vector::RowsAtCompileTime == 1 ? size : 1);
-      for (Index i = 0; i < common_size; ++i) VERIFY_IS_EQUAL(v(i), i + 1);
+      for (Index i = 0; i < common_size; ++i) VERIFY_IS_EQUAL(v(i), typename Vector::Scalar(i + 1));
       for (Index i = common_size; i < size; ++i) v(i) = typename Vector::Scalar(i + 1);
     }
     // A zero fixed dimension used to free the buffer without changing the vector's length.
@@ -329,7 +329,7 @@ void heap_vector_resize() {
       VERIFY_RAISES_ASSERT(v.conservativeResize(NoChange, 0));
     }
     VERIFY_IS_EQUAL(v.size(), 4);
-    for (Index i = 0; i < v.size(); ++i) VERIFY_IS_EQUAL(v(i), i + 1);
+    for (Index i = 0; i < v.size(); ++i) VERIFY_IS_EQUAL(v(i), typename Vector::Scalar(i + 1));
   }
 }
 

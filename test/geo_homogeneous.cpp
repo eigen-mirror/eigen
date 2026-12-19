@@ -183,14 +183,15 @@ void check_empty_homogeneous_extrema(const Expression&, Index, std::false_type) 
 template <typename Expression>
 void check_empty_homogeneous_reductions(const Expression& expression, Index appended_ones) {
   using Scalar = typename Expression::Scalar;
+  using RealScalar = typename NumTraits<Scalar>::Real;
   VERIFY_IS_EQUAL(expression.size(), appended_ones);
-  VERIFY_IS_EQUAL(expression.sum(), Scalar(appended_ones));
+  VERIFY_IS_EQUAL(expression.sum(), Scalar(RealScalar(appended_ones)));
   VERIFY_IS_EQUAL(expression.prod(), Scalar(1));
   check_empty_homogeneous_extrema(expression, appended_ones, internal::bool_constant<!NumTraits<Scalar>::IsComplex>());
   if (appended_ones > 0) {
     // This associative functor has identity -1, not a guessed sum/product identity.
     VERIFY_IS_EQUAL(expression.redux([](Scalar a, Scalar b) { return a + b + Scalar(1); }),
-                    Scalar(2 * appended_ones - 1));
+                    Scalar(RealScalar(2 * appended_ones - 1)));
   }
 }
 

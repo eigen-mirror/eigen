@@ -1161,7 +1161,8 @@ void verify_householder_infinite_tail(const std::vector<std::pair<long double, l
   const Index m = static_cast<Index>(tailValues.size());
   Vector x(m + 1);
   x[0] = householder_make<Scalar>(headReal);
-  for (Index i = 0; i < m; ++i) x[i + 1] = householder_make<Scalar>(tailValues[i].first, tailValues[i].second);
+  Index iTail = 1;
+  for (const auto& tail : tailValues) x[iTail++] = householder_make<Scalar>(tail.first, tail.second);
   Vector essential(m);
   Scalar tau;
   Real beta;
@@ -1318,6 +1319,8 @@ struct Dual {
   double dv = 0.0;
   Dual() = default;
   Dual(double val, double dval = 0.0) : v(val), dv(dval) {}
+  template <typename T, std::enable_if_t<std::is_integral<T>::value, int> = 0>
+  explicit Dual(T val) : Dual(static_cast<double>(val)) {}
   Dual operator+() const { return *this; }
   Dual operator-() const { return Dual(-v, -dv); }
   friend Dual operator+(const Dual& a, const Dual& b) { return Dual(a.v + b.v, a.dv + b.dv); }

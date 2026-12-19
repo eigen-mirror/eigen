@@ -317,11 +317,11 @@ void checkTraversal(const DenseBase<Derived>& mat) {
   STATIC_CHECK((internal::visitor_has_linear_access<Visitor>::value == Linear));
   STATIC_CHECK((VisitImpl::LinearAccess == (Linear && bool(internal::evaluator<Derived>::Flags & LinearAccessBit))));
   Visitor visitor(X);
-  visitor.visited.reserve(X.size());
+  visitor.visited.reserve(static_cast<std::size_t>(X.size()));
   X.visit(visitor);
   VERIFY_IS_EQUAL(visitor.visited.size(), static_cast<std::size_t>(X.size()));
   VERIFY_IS_EQUAL(visitor.initCalls, X.size() == 0 ? 0 : 1);
-  Index count = 0;
+  std::size_t count = 0;
   for (Index j = 0; j < X.outerSize(); ++j) {
     for (Index i = 0; i < X.innerSize(); ++i) {
       Index r = RowMajor ? j : i;
@@ -417,7 +417,7 @@ void checkFuzzyPredicates(VectorType& v, std::true_type) {
 template <typename VectorType>
 void checkPredicatesAtEachPosition(VectorType& v) {
   using Scalar = typename VectorType::Scalar;
-  for (int value = 0; value <= 1; ++value) {
+  for (bool value : {false, true}) {
     for (Index k = -1; k < v.size(); ++k) {
       v.setConstant(Scalar(value));
       if (k >= 0) v(k) = Scalar(!value);
@@ -467,7 +467,7 @@ void checkBooleanVisitorTraversal() {
       0, 1, PacketSize - 1, PacketSize, PacketSize + 1, 2 * PacketSize + 1, 4 * PacketSize, 9 * PacketSize + 3, 131};
   for (Index inner : sizes) {
     MatrixType matrix(Options == RowMajor ? 3 : inner, Options == RowMajor ? inner : 3);
-    for (int value = 0; value <= 1; ++value) {
+    for (bool value : {false, true}) {
       matrix.setConstant(Scalar(value));
       checkBooleanVisitors(matrix);
       for (Index index = 0; index < matrix.size(); ++index) {

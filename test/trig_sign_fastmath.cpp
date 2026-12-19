@@ -17,17 +17,18 @@ struct packet_trig_sign_check<Scalar, Func, true> {
   static Packet eval(const Packet& p, std::integral_constant<int, 2>) { return internal::ptan(p); }
 
   static void run() {
-    constexpr Index kSize = internal::packet_traits<Scalar>::size;
-    const Index n = numext::maxi<Index>(32, kSize);
+    constexpr std::size_t kSize = internal::packet_traits<Scalar>::size;
+    const std::size_t n = numext::maxi<std::size_t>(32, kSize);
     std::vector<Scalar> x(n), y(n);
     // +-(0.3 + 0.7 k) covers all four quadrants with sin, cos and tan bounded away from 0.
-    for (Index i = 0; i < n; ++i) x[i] = Scalar((i / 16) % 2 ? 1 : -1) * (Scalar(0.3) + Scalar(0.7) * Scalar(i % 16));
+    for (std::size_t i = 0; i < n; ++i)
+      x[i] = Scalar((i / 16) % 2 ? 1 : -1) * (Scalar(0.3) + Scalar(0.7) * Scalar(i % 16));
     // The packet kernels are called directly: through the array API they inline and the defect does not appear.
-    for (Index i = 0; i < n; i += kSize) {
+    for (std::size_t i = 0; i < n; i += kSize) {
       const Packet p = internal::ploadu<Packet>(&x[i]);
       internal::pstoreu(&y[i], eval(p, std::integral_constant<int, Func>()));
     }
-    for (Index i = 0; i < n; ++i) {
+    for (std::size_t i = 0; i < n; ++i) {
       const Scalar ref = Func == 0 ? std::sin(x[i]) : Func == 1 ? std::cos(x[i]) : std::tan(x[i]);
       VERIFY_IS_APPROX(y[i], ref);
     }
@@ -46,15 +47,15 @@ struct packet_cexp_sign_check<Scalar, true> {
   static void run() {
     using Complex = std::complex<Scalar>;
     using Packet = typename internal::packet_traits<Complex>::type;
-    constexpr Index kSize = internal::packet_traits<Complex>::size;
-    const Index n = numext::maxi<Index>(32, kSize);
+    constexpr std::size_t kSize = internal::packet_traits<Complex>::size;
+    const std::size_t n = numext::maxi<std::size_t>(32, kSize);
     std::vector<Complex> x(n), y(n);
-    for (Index i = 0; i < n; ++i)
+    for (std::size_t i = 0; i < n; ++i)
       x[i] = Complex(Scalar(0.25), Scalar((i / 16) % 2 ? 1 : -1) * (Scalar(0.3) + Scalar(0.7) * Scalar(i % 16)));
-    for (Index i = 0; i < n; i += kSize) {
+    for (std::size_t i = 0; i < n; i += kSize) {
       internal::pstoreu(&y[i], internal::pexp(internal::ploadu<Packet>(&x[i])));
     }
-    for (Index i = 0; i < n; ++i) VERIFY_IS_APPROX(y[i], std::exp(x[i]));
+    for (std::size_t i = 0; i < n; ++i) VERIFY_IS_APPROX(y[i], std::exp(x[i]));
   }
 };
 

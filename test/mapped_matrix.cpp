@@ -18,10 +18,11 @@ void map_class_vector(const VectorType& m) {
   using Scalar = typename VectorType::Scalar;
 
   Index size = m.size();
+  const auto count = static_cast<std::size_t>(size);
 
-  Scalar* array1 = internal::aligned_new<Scalar>(size);
-  Scalar* array2 = internal::aligned_new<Scalar>(size);
-  Scalar* array3 = new Scalar[size + 1];
+  Scalar* array1 = internal::aligned_new<Scalar>(count);
+  Scalar* array2 = internal::aligned_new<Scalar>(count);
+  Scalar* array3 = new Scalar[count + 1];
   // In case of no alignment, avoid division by zero.
   constexpr int alignment = (std::max<int>)(EIGEN_MAX_ALIGN_BYTES, 1);
   Scalar* array3unaligned = (std::uintptr_t(array3) % alignment) == 0 ? array3 + 1 : array3;
@@ -43,8 +44,8 @@ void map_class_vector(const VectorType& m) {
     VERIFY_RAISES_ASSERT((Map<VectorType, AlignedMax>(array3unaligned, size)))
 #endif
 
-  internal::aligned_delete(array1, size);
-  internal::aligned_delete(array2, size);
+  internal::aligned_delete(array1, count);
+  internal::aligned_delete(array2, count);
   delete[] array3;
 }
 
@@ -53,15 +54,16 @@ void map_class_matrix(const MatrixType& m) {
   using Scalar = typename MatrixType::Scalar;
 
   Index rows = m.rows(), cols = m.cols(), size = rows * cols;
+  const auto count = static_cast<std::size_t>(size);
   Scalar s1 = random_scalar_for_arithmetic<Scalar>();
 
   // array1 and array2 -> aligned heap allocation
-  Scalar* array1 = internal::aligned_new<Scalar>(size);
+  Scalar* array1 = internal::aligned_new<Scalar>(count);
   for (int i = 0; i < size; i++) array1[i] = Scalar(1);
-  Scalar* array2 = internal::aligned_new<Scalar>(size);
+  Scalar* array2 = internal::aligned_new<Scalar>(count);
   for (int i = 0; i < size; i++) array2[i] = Scalar(1);
   // array3unaligned -> unaligned pointer to heap
-  Scalar* array3 = new Scalar[size + 1];
+  Scalar* array3 = new Scalar[count + 1];
   Index sizep1 = size + 1;  // <- without this temporary MSVC 2103 generates bad code
   for (Index i = 0; i < sizep1; i++) array3[i] = Scalar(1);
   // In case of no alignment, avoid division by zero.
@@ -129,8 +131,8 @@ void map_class_matrix(const MatrixType& m) {
     VERIFY_IS_APPROX(s1 * map1, map4);
   }
 
-  internal::aligned_delete(array1, size);
-  internal::aligned_delete(array2, size);
+  internal::aligned_delete(array1, count);
+  internal::aligned_delete(array2, count);
   delete[] array3;
 }
 
@@ -139,10 +141,11 @@ void map_static_methods(const VectorType& m) {
   using Scalar = typename VectorType::Scalar;
 
   Index size = m.size();
+  const auto count = static_cast<std::size_t>(size);
 
-  Scalar* array1 = internal::aligned_new<Scalar>(size);
-  Scalar* array2 = internal::aligned_new<Scalar>(size);
-  Scalar* array3 = new Scalar[size + 1];
+  Scalar* array1 = internal::aligned_new<Scalar>(count);
+  Scalar* array2 = internal::aligned_new<Scalar>(count);
+  Scalar* array3 = new Scalar[count + 1];
   // In case of no alignment, avoid division by zero.
   constexpr int alignment = (std::max<int>)(EIGEN_MAX_ALIGN_BYTES, 1);
   Scalar* array3unaligned = (std::uintptr_t(array3) % alignment) == 0 ? array3 + 1 : array3;
@@ -156,8 +159,8 @@ void map_static_methods(const VectorType& m) {
   VERIFY_IS_EQUAL(ma1, ma2);
   VERIFY_IS_EQUAL(ma1, ma3);
 
-  internal::aligned_delete(array1, size);
-  internal::aligned_delete(array2, size);
+  internal::aligned_delete(array1, count);
+  internal::aligned_delete(array2, count);
   delete[] array3;
 }
 

@@ -13,6 +13,7 @@
 #include <Eigen/LU>
 #include <algorithm>
 #include <limits>
+#include <numeric>
 #include <vector>
 
 template <typename Scalar>
@@ -29,19 +30,20 @@ template <typename MatrixType>
 typename determinant_reference_scalar<typename MatrixType::Scalar>::type brute_force_determinant(const MatrixType& m) {
   using Scalar = typename MatrixType::Scalar;
   using ReferenceScalar = typename determinant_reference_scalar<Scalar>::type;
-  const Index size = m.rows();
+  const auto size = static_cast<std::size_t>(m.rows());
   std::vector<Index> permutation(size);
-  for (Index i = 0; i < size; ++i) permutation[i] = i;
+  std::iota(permutation.begin(), permutation.end(), Index(0));
 
   ReferenceScalar result(0);
   do {
     int inversions = 0;
-    for (Index i = 0; i < size; ++i)
-      for (Index j = i + 1; j < size; ++j)
+    for (std::size_t i = 0; i < size; ++i)
+      for (std::size_t j = i + 1; j < size; ++j)
         if (permutation[i] > permutation[j]) ++inversions;
 
     ReferenceScalar term(1);
-    for (Index i = 0; i < size; ++i) term *= ReferenceScalar(m(i, permutation[i]));
+    Index row = 0;
+    for (Index col : permutation) term *= ReferenceScalar(m(row++, col));
     result += inversions % 2 ? -term : term;
   } while (std::next_permutation(permutation.begin(), permutation.end()));
 

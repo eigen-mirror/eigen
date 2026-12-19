@@ -104,7 +104,7 @@ struct ThreadResult {
 
   void init(int w) {
     hist_width = w;
-    hist.assign(2 * w + 3, 0);
+    hist.assign(2 * static_cast<std::size_t>(w) + 3, 0);
   }
 
   void record(int64_t signed_err, Scalar x, Scalar eigen_val, Scalar ref_val) {
@@ -131,7 +131,7 @@ struct ThreadResult {
     } else {
       bin = static_cast<int>(signed_err) + hist_width + 1;
     }
-    hist[bin]++;
+    hist[static_cast<std::size_t>(bin)]++;
   }
 };
 
@@ -326,7 +326,7 @@ static void worker(const FuncEntry<Scalar>& func, WorkQueue<Scalar>& queue, int 
   using ArrayType = Eigen::Array<Scalar, Eigen::Dynamic, 1>;
   ArrayType input(batch_size);
   ArrayType eigen_out(batch_size);
-  std::vector<Scalar> ref_out(batch_size);
+  ArrayType ref_out(batch_size);
 
 #ifdef EIGEN_HAS_MPFR
   mpfr_t mp_in, mp_out;
@@ -442,7 +442,7 @@ static int run_test(const Options& opts) {
   Scalar lo = std::isnan(opts.lo) ? entry->default_lo : static_cast<Scalar>(opts.lo);
   Scalar hi = std::isnan(opts.hi) ? entry->default_hi : static_cast<Scalar>(opts.hi);
   uint64_t total_scalars = count_scalars_in_range(lo, hi);
-  int num_threads = opts.num_threads;
+  const auto num_threads = static_cast<std::size_t>(std::max(1, opts.num_threads));
 
   // Print test configuration.
   std::printf("Function: %s (%s)\n", opts.func_name.c_str(), kTypeName);
@@ -453,17 +453,15 @@ static int run_test(const Options& opts) {
     std::printf("Representable values in range: %lu\n", static_cast<unsigned long>(total_scalars));
   }
   std::printf("Reference: %s\n", opts.use_mpfr ? "MPFR (128-bit)" : "std C++ math");
-  std::printf("Threads: %d\n", num_threads);
+  std::printf("Threads: %zu\n", num_threads);
   std::printf("Batch size: %d\n", opts.batch_size);
   std::printf("\n");
   std::fflush(stdout);
 
-  if (num_threads < 1) num_threads = 1;
-
   // Heap-allocate each ThreadResult separately to avoid false sharing.
   std::vector<std::unique_ptr<ThreadResult<Scalar>>> results;
   results.reserve(num_threads);
-  for (int t = 0; t < num_threads; t++) {
+  for (std::size_t t = 0; t < num_threads; t++) {
     results.push_back(std::make_unique<ThreadResult<Scalar>>());
     results.back()->init(opts.hist_width);
   }
@@ -472,14 +470,14 @@ static int run_test(const Options& opts) {
   // queue.  This ensures even load balancing regardless of how per-value
   // work varies across the range (e.g. log on negatives is trivial).
   // Choose chunk_size so we get ~16 chunks per thread for good balancing.
-  int64_t chunk_size = std::max(int64_t(1), static_cast<int64_t>(total_scalars / (num_threads * 16)));
+  int64_t chunk_size = std::max(int64_t(1), static_cast<int64_t>(total_scalars / (uint64_t(num_threads) * 16)));
   WorkQueue<Scalar> queue;
   queue.init(lo, hi, chunk_size, opts.step_eps);
 
   std::vector<std::thread> threads;
   auto start_time = std::chrono::steady_clock::now();
 
-  for (int t = 0; t < num_threads; t++) {
+  for (std::size_t t = 0; t < num_threads; t++) {
     threads.emplace_back(worker<Scalar>, std::cref(*entry), std::ref(queue), opts.batch_size, opts.use_mpfr,
                          std::ref(*results[t]));
   }
@@ -491,7 +489,7 @@ static int run_test(const Options& opts) {
   // Reduce per-thread results.
   ThreadResult<Scalar> global;
   global.init(opts.hist_width);
-  for (int t = 0; t < num_threads; t++) {
+  for (std::size_t t = 0; t < num_threads; t++) {
     const auto& r = *results[t];
     if (r.max_abs_ulp > global.max_abs_ulp) {
       global.max_abs_ulp = r.max_abs_ulp;
@@ -506,12 +504,12 @@ static int run_test(const Options& opts) {
     }
   }
 
-  double mean_ulp = global.count > 0 ? global.abs_ulp_sum / global.count : 0.0;
+  double mean_ulp = global.count > 0 ? global.abs_ulp_sum / static_cast<double>(global.count) : 0.0;
 
   // Print results.
   std::printf("Results:\n");
   std::printf("  Values tested: %lu\n", static_cast<unsigned long>(global.count));
-  std::printf("  Time: %.2f seconds (%.1f Mvalues/s)\n", elapsed, global.count / elapsed / 1e6);
+  std::printf("  Time: %.2f seconds (%.1f Mvalues/s)\n", elapsed, static_cast<double>(global.count) / elapsed / 1e6);
   if (global.max_abs_ulp == INT64_MAX) {
     std::printf("  Max |ULP error|: inf\n");
   } else {
@@ -524,16 +522,16 @@ static int run_test(const Options& opts) {
 
   // Print signed error histogram.
   std::printf("Signed ULP error histogram [-%d, +%d]:\n", opts.hist_width, opts.hist_width);
-  int nbins = 2 * opts.hist_width + 3;
-  for (int b = 0; b < nbins; b++) {
+  const std::size_t nbins = global.hist.size();
+  for (std::size_t b = 0; b < nbins; b++) {
     if (global.hist[b] == 0) continue;
-    double pct = 100.0 * global.hist[b] / global.count;
+    double pct = 100.0 * static_cast<double>(global.hist[b]) / static_cast<double>(global.count);
     if (b == 0) {
       std::printf("  <%-4d: %12lu (%7.3f%%)\n", -opts.hist_width, static_cast<unsigned long>(global.hist[b]), pct);
     } else if (b == nbins - 1) {
       std::printf("  >%-4d: %12lu (%7.3f%%)\n", opts.hist_width, static_cast<unsigned long>(global.hist[b]), pct);
     } else {
-      int err = b - opts.hist_width - 1;
+      int err = static_cast<int>(b) - opts.hist_width - 1;
       std::printf("  %-5d: %12lu (%7.3f%%)\n", err, static_cast<unsigned long>(global.hist[b]), pct);
     }
   }
@@ -595,6 +593,10 @@ int main(int argc, char* argv[]) {
       ref_mode = arg.substr(6);
     } else if (arg.substr(0, 13) == "--hist_width=") {
       opts.hist_width = std::stoi(arg.substr(13));
+      if (opts.hist_width < 0 || opts.hist_width > (std::numeric_limits<int>::max() - 3) / 2) {
+        std::fprintf(stderr, "Invalid histogram width\n");
+        return 1;
+      }
     } else if (arg.substr(0, 7) == "--step=") {
       opts.step_eps = std::stod(arg.substr(7));
     } else if (arg == "--double") {

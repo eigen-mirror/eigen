@@ -201,7 +201,8 @@ void inverse_into_aligned_strided_map(const MatrixType&) {
   createRandomPIMatrixOfRank(size, size, size, m);
   const MatrixType m_inv = m.inverse();
   for (Index stride = size; stride <= 3 * size; ++stride) {
-    Scalar* array = internal::aligned_new<Scalar>(size * stride);
+    const auto count = static_cast<std::size_t>(size * stride);
+    Scalar* array = internal::aligned_new<Scalar>(count);
     Map<Matrix<Scalar, Dynamic, 1>>(array, size * stride).setConstant(padding);
     Map<const MatrixType, Unaligned, OuterStride<>> result(array, OuterStride<>(stride));
 
@@ -222,7 +223,7 @@ void inverse_into_aligned_strided_map(const MatrixType&) {
     for (Index outer = 0; outer < size; ++outer)
       for (Index inner = size; inner < stride; ++inner) VERIFY_IS_EQUAL(array[outer * stride + inner], padding);
 
-    internal::aligned_delete(array, size * stride);
+    internal::aligned_delete(array, count);
   }
 }
 
@@ -244,10 +245,10 @@ void inverse_zerosized() {
 // Writes inverse() and computeInverseAndDetWithCheck() through destinations with a non-unit inner stride, an outer
 // stride, or both, and checks that no element outside the destination changes.
 template <typename Dst, typename Scalar, typename Matrix, typename Maker>
-void inverse_check_strided_destination(const Matrix& A, const Matrix& ref, Maker make, Index buffer_size) {
+void inverse_check_strided_destination(const Matrix& A, const Matrix& ref, Maker make, std::size_t buffer_size) {
   for (int variant = 0; variant < 2; ++variant) {
     std::vector<Scalar> buffer(buffer_size);
-    for (Index i = 0; i < buffer_size; ++i) buffer[i] = Scalar(i + 1);
+    for (std::size_t i = 0; i < buffer.size(); ++i) buffer[i] = Scalar(i + 1);
     std::vector<Scalar> expected(buffer);
     Dst dst(make(buffer.data()));
     Dst dst_expected(make(expected.data()));
@@ -266,7 +267,7 @@ void inverse_check_strided_destination(const Matrix& A, const Matrix& ref, Maker
     // destinations, the two buffers must agree bit for bit.
     dst = ref;
     dst_expected = ref;
-    for (Index i = 0; i < buffer_size; ++i) VERIFY_IS_EQUAL(buffer[i], expected[i]);
+    for (std::size_t i = 0; i < buffer.size(); ++i) VERIFY_IS_EQUAL(buffer[i], expected[i]);
   }
 }
 
@@ -277,7 +278,7 @@ void inverse_strided_destination_order() {
   createRandomPIMatrixOfRank(Size, Size, Size, A);
   M ref = A.inverse();
   const Index n = Size;
-  const Index buffer_size = 4 * n * n + 7;
+  constexpr std::size_t buffer_size = 4 * static_cast<std::size_t>(Size) * Size + 7;
 
   inverse_check_strided_destination<Map<M, 0, InnerStride<2>>, Scalar>(
       A, ref, [&](Scalar* p) { return Map<M, 0, InnerStride<2>>(p); }, buffer_size);

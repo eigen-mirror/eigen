@@ -238,7 +238,7 @@ bool areFullBitMasks(const Scalar* data, const bool* zero_mask, int size) {
     if (!(bits(data[i]) == expected).all()) {
       std::cout << "Mask lane " << i << " should be all-" << (zero_mask[i] ? "zero" : "one")
                 << " bits, got bytes:" << std::hex;
-      for (std::size_t k = 0; k < sizeof(Scalar); ++k) std::cout << " 0x" << static_cast<int>(bits(data[i])[k]);
+      for (Index k = 0; k < Index(sizeof(Scalar)); ++k) std::cout << " 0x" << static_cast<int>(bits(data[i])[k]);
       std::cout << std::dec << std::endl;
       return false;
     }

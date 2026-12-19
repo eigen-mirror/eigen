@@ -41,7 +41,7 @@ int main() {
   // 1% noise from a generator whose sequence the C++ standard fixes.
   std::minstd_rand generator(1);
   VectorXd noisy = y;
-  for (int i = 0; i < m; ++i) noisy[i] += 0.01 * (2.0 * generator() / generator.max() - 1);
+  for (int i = 0; i < m; ++i) noisy[i] += 0.01 * (2.0 * static_cast<double>(generator()) / generator.max() - 1);
   const VectorXd fromNoisy = lsmr.solve(noisy);
   std::cout << "LSMR, noisy data:  " << lsmr.iterations() << " iterations, max error "
             << (fromNoisy - s).cwiseAbs().maxCoeff() << "\n";

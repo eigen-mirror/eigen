@@ -570,22 +570,27 @@ void test_betainc_large_b() {
   // vs 83 for float (2.5, 1e9, 2e-9) with clang++ -march=x86-64-v3, 14.4 vs 152 for double (2.5, 1e17, 2e-17); g++ and
   // -ffp-contract=off measure the same or less), i.e. the bound is at least 8 times the error.
   const double eps = static_cast<double>(NumTraits<Scalar>::epsilon());
-  Array<Scalar, Dynamic, 1> a(cases.size()), b(cases.size()), x(cases.size());
-  for (size_t i = 0; i < cases.size(); ++i) {
-    a(i) = Scalar(cases[i].a);
-    b(i) = Scalar(cases[i].b);
-    x(i) = Scalar(cases[i].x);
+  const Index count = internal::convert_index<Index>(cases.size());
+  Array<Scalar, Dynamic, 1> a(count), b(count), x(count);
+  Index i = 0;
+  for (const auto& entry : cases) {
+    a(i) = Scalar(entry.a);
+    b(i) = Scalar(entry.b);
+    x(i) = Scalar(entry.x);
     const Scalar v = numext::betainc(a(i), b(i), x(i));
     VERIFY(!((numext::isnan)(v)));
-    const Scalar ref = Scalar(cases[i].ref);
-    const double tol = eps * (8 + (cases[i].ref == 1 ? 0.0 : 1.5 * cases[i].a * std::abs(std::log(double(x(i))))));
+    const Scalar ref = Scalar(entry.ref);
+    const double tol = eps * (8 + (entry.ref == 1 ? 0.0 : 1.5 * entry.a * std::abs(std::log(double(x(i))))));
     VERIFY(numext::abs(v - ref) <= Scalar(tol) * ref);
+    ++i;
   }
   Array<Scalar, Dynamic, 1> res = betainc(a, b, x);
-  for (size_t i = 0; i < cases.size(); ++i) {
-    const Scalar ref = Scalar(cases[i].ref);
-    const double tol = eps * (8 + (cases[i].ref == 1 ? 0.0 : 1.5 * cases[i].a * std::abs(std::log(double(x(i))))));
+  i = 0;
+  for (const auto& entry : cases) {
+    const Scalar ref = Scalar(entry.ref);
+    const double tol = eps * (8 + (entry.ref == 1 ? 0.0 : 1.5 * entry.a * std::abs(std::log(double(x(i))))));
     VERIFY(numext::abs(res(i) - ref) <= Scalar(tol) * ref);
+    ++i;
   }
 }
 
@@ -611,17 +616,22 @@ void test_polygamma_large_order() {
   // The relative error is that of the exponent lgamma(n + 1) - (n + 1) log x, about |exponent| eps. Largest measured:
   // 40 eps (float), 620 eps (double); the margin is a factor of 10 and 8.
   const Scalar tol = Scalar(sizeof(Scalar) == 4 ? 400 : 5000) * NumTraits<Scalar>::epsilon();
-  Array<Scalar, Dynamic, 1> n(cases.size()), x(cases.size());
-  for (size_t i = 0; i < cases.size(); ++i) {
-    n(i) = Scalar(cases[i].n);
-    x(i) = Scalar(cases[i].x);
+  const Index count = internal::convert_index<Index>(cases.size());
+  Array<Scalar, Dynamic, 1> n(count), x(count);
+  Index i = 0;
+  for (const auto& entry : cases) {
+    n(i) = Scalar(entry.n);
+    x(i) = Scalar(entry.x);
+    ++i;
   }
   const Array<Scalar, Dynamic, 1> res = polygamma(n, x);
-  for (size_t i = 0; i < cases.size(); ++i) {
-    const Scalar ref = Scalar(cases[i].ref);
+  i = 0;
+  for (const auto& entry : cases) {
+    const Scalar ref = Scalar(entry.ref);
     const Scalar v = numext::polygamma(n(i), x(i));
     VERIFY(numext::abs(v - ref) <= tol * numext::abs(ref));
     VERIFY(numext::abs(res(i) - ref) <= tol * numext::abs(ref));
+    ++i;
   }
   // Subnormal x: 1 / x overflows and n! zeta(n + 1, x) is infinite; it was never 0.
   VERIFY_IS_EQUAL(numext::polygamma(Scalar(sizeof(Scalar) == 4 ? 35 : 171), std::numeric_limits<Scalar>::denorm_min()),

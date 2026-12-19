@@ -7,7 +7,7 @@
 int main() {
   Eigen::Array22f m;
   m << 1, 2, 3, 4;
-  Eigen::Array44f a = Eigen::Array44f::Constant(0.6);
+  Eigen::Array44f a = Eigen::Array44f::Constant(0.6f);
   std::cout << "Here is the array a:\n" << a << "\n\n";
   a.block<2, 2>(1, 1) = m;
   std::cout << "Here is now a with m copied into its central 2x2 block:\n" << a << "\n\n";

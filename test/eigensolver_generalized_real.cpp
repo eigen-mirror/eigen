@@ -40,7 +40,7 @@ void generalized_eigensolver_real(const MatrixType& m) {
     GeneralizedSelfAdjointEigenSolver<MatrixType> symmEig(spdA, spdB);
     GeneralizedEigenSolver<MatrixType> eig(spdA, spdB);
 
-    VERIFY_IS_EQUAL(eig.eigenvalues().imag().cwiseAbs().maxCoeff(), 0);
+    VERIFY_IS_EQUAL(eig.eigenvalues().imag().cwiseAbs().maxCoeff(), Scalar(0));
 
     VectorType realEigenvalues = eig.eigenvalues().real();
     std::sort(realEigenvalues.data(), realEigenvalues.data() + realEigenvalues.size());

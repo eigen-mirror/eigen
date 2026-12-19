@@ -109,7 +109,7 @@ void check_fuzzy_boundaries() {
   for (Index size : {Index(1), Index(packetSize - 1), Index(packetSize), Index(packetSize + 1),
                      Index(2 * packetSize + 1), Index(4 * packetSize), Index(9 * packetSize + 3)}) {
     // Unaligned linear access, including a packet crossing a column boundary.
-    std::vector<Scalar> data(3 * size + 1);
+    std::vector<Scalar> data(3 * static_cast<std::size_t>(size) + 1);
     Map<Mat, Unaligned> matrix(data.data() + 1, 3, size);
     for (Index k = 0; k < matrix.size(); ++k) {
       matrix.setZero();

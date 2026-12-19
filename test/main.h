@@ -355,8 +355,7 @@ inline void verify_impl(bool condition, const char* testname, const char* file, 
     std::cerr << "Test " << testname << " failed in " << file << " (" << line << ")" << std::endl
               << "    " << condition_as_string << std::endl;
     std::cerr << "Stack:\n";
-    const int test_stack_size = static_cast<int>(Eigen::g_test_stack.size());
-    for (int i = test_stack_size - 1; i >= 0; --i) std::cerr << "  - " << Eigen::g_test_stack[i] << "\n";
+    for (std::size_t i = Eigen::g_test_stack.size(); i-- > 0;) std::cerr << "  - " << Eigen::g_test_stack[i] << "\n";
     std::cerr << "\n";
     if (Eigen::g_test_level == 0) exit(1);
   }
@@ -406,7 +405,7 @@ inline void set_repeat_from_string(const char* str) {
  */
 inline void set_seed_from_string(const char* str) {
   errno = 0;
-  g_seed = int(strtoul(str, 0, 10));
+  g_seed = static_cast<unsigned int>(strtoul(str, 0, 10));
   if (errno || g_seed == 0) {
     std::cout << "Invalid seed value " << str << std::endl;
     exit(EXIT_FAILURE);

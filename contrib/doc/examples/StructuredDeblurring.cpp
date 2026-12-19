@@ -38,7 +38,7 @@ int main() {
   // Blur and add 1% noise from a generator whose sequence the C++ standard fixes.
   std::minstd_rand generator(1);
   VectorXd b = A * x;
-  for (int i = 0; i < N; ++i) b[i] += 0.01 * (2.0 * generator() / generator.max() - 1);
+  for (int i = 0; i < N; ++i) b[i] += 0.01 * (2.0 * static_cast<double>(generator()) / generator.max() - 1);
 
   const VectorXd s = A.singularValues();  // decreasing
   std::cout << "rank " << A.rank() << " of " << N << ", smallest retained singular value " << s[A.rank() - 1] << "\n";

@@ -1533,8 +1533,8 @@ void packetmath_cbrt_mixed_lanes() {
 
   // One special lane among regular ones, in each position.
   for (const Case& c : special) {
-    for (int lane = 0; lane < PacketSize; ++lane) {
-      for (int i = 0; i < PacketSize; ++i) {
+    for (std::size_t lane = 0; lane < PacketSize; ++lane) {
+      for (std::size_t i = 0; i < PacketSize; ++i) {
         const Case& lane_case = (i == lane) ? c : regular[i];
         data1[i] = lane_case.first;
         ref[i] = lane_case.second;
@@ -1543,9 +1543,9 @@ void packetmath_cbrt_mixed_lanes() {
     }
   }
   // Special lanes only, of every kind that fits.
-  for (size_t shift = 0; shift < special.size(); ++shift) {
-    for (int i = 0; i < PacketSize; ++i) {
-      const Case& lane_case = special[(shift + static_cast<size_t>(i)) % special.size()];
+  for (std::size_t shift = 0; shift < special.size(); ++shift) {
+    for (std::size_t i = 0; i < PacketSize; ++i) {
+      const Case& lane_case = special[(shift + i) % special.size()];
       data1[i] = lane_case.first;
       ref[i] = lane_case.second;
     }
@@ -2186,7 +2186,7 @@ void packetmath_real() {
       const int range = max_exp - min_exp + digits + 20;
       for (int e = -range; e <= range; ++e) {
         for (size_t k = 0; k < bases.size(); k += PacketSize) {
-          for (int i = 0; i < PacketSize; ++i) {
+          for (std::size_t i = 0; i < PacketSize; ++i) {
             const Scalar base = bases[(k + i) % bases.size()];
             data1[i] = (i % 2) ? -base : base;
             data1[i + PacketSize] = Scalar(e);  // rounded for bfloat16 beyond 256, so read it back
@@ -2538,7 +2538,7 @@ struct packetmath_minmax_propagation_test<Scalar, Packet, std::enable_if_t<!NumT
   static void run() {
     constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
     const std::vector<Scalar> values = test::special_values<Scalar>();
-    const int kNumValues = int(values.size());
+    const auto kNumValues = values.size();
 
     EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar lhs[PacketSize];
     EIGEN_ALIGN_TO_BOUNDARY(internal::unpacket_traits<Packet>::alignment) Scalar rhs[PacketSize];
@@ -2555,9 +2555,9 @@ struct packetmath_minmax_propagation_test<Scalar, Packet, std::enable_if_t<!NumT
 
     test::packet_helper<PacketTraits::HasMin, Packet> hmin;
     test::packet_helper<PacketTraits::HasMax, Packet> hmax;
-    for (int i = 0; i < kNumValues; ++i) {
+    for (std::size_t i = 0; i < kNumValues; ++i) {
       const Scalar& a = values[i];
-      for (int j = 0; j < kNumValues; ++j) {
+      for (std::size_t j = 0; j < kNumValues; ++j) {
         const Scalar& b = values[j];
         verify_semantics(a, b, internal::pmin(a, b), internal::pmin<PropagateFast>(a, b),
                          internal::pmin<PropagateNaN>(a, b), internal::pmin<PropagateNumbers>(a, b));
@@ -3039,7 +3039,7 @@ void packetmath_notcomplex() {
     unsigned char* data1_bits = reinterpret_cast<unsigned char*>(data1);
     for (unsigned int i = 0; i < PacketSize * sizeof(Scalar); ++i) data1_bits[i] = 0xff;
     VERIFY(internal::predux_all(internal::pload<Packet>(data1)) && "internal::predux_all(1111)");
-    for (int k = 0; k < PacketSize; ++k) {
+    for (std::size_t k = 0; k < PacketSize; ++k) {
       for (unsigned int i = 0; i < sizeof(Scalar); ++i) data1_bits[k * sizeof(Scalar) + i] = 0x0;
       VERIFY((!internal::predux_all(internal::pload<Packet>(data1))) && "internal::predux_all(0101)");
       for (unsigned int i = 0; i < sizeof(Scalar); ++i) data1_bits[k * sizeof(Scalar) + i] = 0xff;
@@ -3048,16 +3048,16 @@ void packetmath_notcomplex() {
     // predux_any
     for (unsigned int i = 0; i < PacketSize * sizeof(Scalar); ++i) data1_bits[i] = 0x0;
     VERIFY((!internal::predux_any(internal::pload<Packet>(data1))) && "internal::predux_any(0000)");
-    for (int k = 0; k < PacketSize; ++k) {
+    for (std::size_t k = 0; k < PacketSize; ++k) {
       for (unsigned int i = 0; i < sizeof(Scalar); ++i) data1_bits[k * sizeof(Scalar) + i] = 0xff;
       VERIFY(internal::predux_any(internal::pload<Packet>(data1)) && "internal::predux_any(0101)");
-      VERIFY_IS_EQUAL(internal::predux_count(internal::pload<Packet>(data1)), k + 1);
+      VERIFY_IS_EQUAL(internal::predux_count(internal::pload<Packet>(data1)), static_cast<Index>(k + 1));
     }
-    for (int k = 0; k < PacketSize; ++k) {
+    for (std::size_t k = 0; k < PacketSize; ++k) {
       for (unsigned int i = 0; i < sizeof(Scalar); ++i) data1_bits[k * sizeof(Scalar) + i] = 0x00;
     }
     // Each lane alone: a reduction must not lose any lane, including lanes that share a wider register lane.
-    for (int k = 0; k < PacketSize; ++k) {
+    for (std::size_t k = 0; k < PacketSize; ++k) {
       for (unsigned int i = 0; i < sizeof(Scalar); ++i) data1_bits[k * sizeof(Scalar) + i] = 0xff;
       VERIFY(internal::predux_any(internal::pload<Packet>(data1)) && "internal::predux_any(0010)");
       for (unsigned int i = 0; i < sizeof(Scalar); ++i) data1_bits[k * sizeof(Scalar) + i] = 0x00;

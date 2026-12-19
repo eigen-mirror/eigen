@@ -35,7 +35,7 @@ struct NoncommutingBlock {
     return *this;
   }
   NoncommutingBlock& operator+=(const NoncommutingBlock& rhs) {
-    for (int i = 0; i < 4; ++i) values[i] += rhs.values[i];
+    for (std::size_t i = 0; i < 4; ++i) values[i] += rhs.values[i];
     return *this;
   }
   std::array<int, 4> values;
@@ -43,9 +43,9 @@ struct NoncommutingBlock {
 
 inline NoncommutingBlock operator*(const NoncommutingBlock& lhs, const NoncommutingBlock& rhs) {
   NoncommutingBlock result;
-  for (int i = 0; i < 2; ++i)
-    for (int j = 0; j < 2; ++j)
-      for (int k = 0; k < 2; ++k) result.values[2 * i + j] += lhs.values[2 * i + k] * rhs.values[2 * k + j];
+  for (std::size_t i = 0; i < 2; ++i)
+    for (std::size_t j = 0; j < 2; ++j)
+      for (std::size_t k = 0; k < 2; ++k) result.values[2 * i + j] += lhs.values[2 * i + k] * rhs.values[2 * k + j];
   return result;
 }
 

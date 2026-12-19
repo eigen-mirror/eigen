@@ -102,7 +102,8 @@ void upperbidiag_structured(Index rows, Index cols) {
     MatrixType sigma = MatrixType::Zero(rows, cols);
     using RealScalar = typename NumTraits<Scalar>::Real;
     for (Index i = 0; i < cols; ++i) {
-      sigma(i, i) = static_cast<RealScalar>(std::pow(RealScalar(10), -RealScalar(2) * i / (cols > 1 ? cols - 1 : 1)));
+      sigma(i, i) = static_cast<RealScalar>(
+          std::pow(RealScalar(10), -RealScalar(2) * RealScalar(i) / RealScalar(cols > 1 ? cols - 1 : 1)));
     }
     MatrixType a = Q_U * sigma * Q_V.adjoint();
     upperbidiag_verify(a);

@@ -28,7 +28,7 @@ int main() {
   cout << "A float polynomial with almost conjugate roots of almost the same modulus: " << endl;
   cout << "--------------------------------------------------------------------------" << endl;
   Eigen::Matrix<float, 7, 1> hardCase_polynomial;
-  hardCase_polynomial << -0.957, 0.9219, 0.3516, 0.9453, -0.4023, -0.5508, -0.03125;
+  hardCase_polynomial << -0.957f, 0.9219f, 0.3516f, 0.9453f, -0.4023f, -0.5508f, -0.03125f;
   cout << "Hard case polynomial defined by floats: " << hardCase_polynomial.transpose() << endl;
   PolynomialSolver<float, 6> psolvef(hardCase_polynomial);
   cout << "Complex roots: " << psolvef.roots().transpose() << endl;
@@ -43,13 +43,13 @@ int main() {
   PolynomialSolver<double, 6> psolve6d(hardCase_polynomial.cast<double>());
   cout << "Complex roots: " << psolve6d.roots().transpose() << endl;
   for (int i = 0; i < 6; ++i) {
-    std::complex<float> castedRoot(psolve6d.roots()[i].real(), psolve6d.roots()[i].imag());
+    const std::complex<float> castedRoot(psolve6d.roots()[i]);
     evals[i] = std::abs(poly_eval(hardCase_polynomial, castedRoot));
   }
   cout << "Norms of the evaluations of the polynomial at the roots: " << evals.transpose() << endl << endl;
 
   cout.precision(10);
   cout << "The last root in float then in double: " << psolvef.roots()[5] << "\t" << psolve6d.roots()[5] << endl;
-  std::complex<float> castedRoot(psolve6d.roots()[5].real(), psolve6d.roots()[5].imag());
+  const std::complex<float> castedRoot(psolve6d.roots()[5]);
   cout << "Norm of the difference: " << std::abs(psolvef.roots()[5] - castedRoot) << endl;
 }

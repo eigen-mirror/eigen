@@ -19,14 +19,14 @@ void map_class_vector(const VectorType& m) {
 
   VectorType v = VectorType::Random(size);
 
-  Index arraysize = 3 * size;
+  const std::size_t arraysize = 3 * static_cast<std::size_t>(size) + 1;
 
-  Scalar* a_array = internal::aligned_new<Scalar>(arraysize + 1);
+  Scalar* a_array = internal::aligned_new<Scalar>(arraysize);
   Scalar* array = a_array;
   if (Alignment != Aligned)
-    array = (Scalar*)(std::intptr_t(a_array) + (internal::packet_traits<Scalar>::AlignedOnScalar
-                                                    ? sizeof(Scalar)
-                                                    : sizeof(typename NumTraits<Scalar>::Real)));
+    array = (Scalar*)(std::uintptr_t(a_array) + (internal::packet_traits<Scalar>::AlignedOnScalar
+                                                     ? sizeof(Scalar)
+                                                     : sizeof(typename NumTraits<Scalar>::Real)));
 
   {
     Map<VectorType, Alignment, InnerStride<3> > map(array, size);
@@ -46,7 +46,7 @@ void map_class_vector(const VectorType& m) {
     }
   }
 
-  internal::aligned_delete(a_array, arraysize + 1);
+  internal::aligned_delete(a_array, arraysize);
 }
 
 template <int Alignment, typename MatrixType>
@@ -58,21 +58,22 @@ void map_class_matrix(const MatrixType& _m) {
   MatrixType m = random_for_arithmetic<MatrixType>(rows, cols);
   Scalar s1 = random_scalar_for_arithmetic<Scalar>();
 
-  Index arraysize = 4 * (rows + 4) * (cols + 4);
+  const Index arraysize = 4 * (rows + 4) * (cols + 4);
+  const std::size_t capacity = static_cast<std::size_t>(arraysize) + 1;
 
-  Scalar* a_array1 = internal::aligned_new<Scalar>(arraysize + 1);
+  Scalar* a_array1 = internal::aligned_new<Scalar>(capacity);
   Scalar* array1 = a_array1;
   if (Alignment != Aligned)
-    array1 = (Scalar*)(std::intptr_t(a_array1) + (internal::packet_traits<Scalar>::AlignedOnScalar
-                                                      ? sizeof(Scalar)
-                                                      : sizeof(typename NumTraits<Scalar>::Real)));
+    array1 = (Scalar*)(std::uintptr_t(a_array1) + (internal::packet_traits<Scalar>::AlignedOnScalar
+                                                       ? sizeof(Scalar)
+                                                       : sizeof(typename NumTraits<Scalar>::Real)));
 
   Scalar a_array2[256];
   Scalar* array2 = a_array2;
   if (Alignment != Aligned) {
-    array2 = (Scalar*)(std::intptr_t(a_array2) + (internal::packet_traits<Scalar>::AlignedOnScalar
-                                                      ? sizeof(Scalar)
-                                                      : sizeof(typename NumTraits<Scalar>::Real)));
+    array2 = (Scalar*)(std::uintptr_t(a_array2) + (internal::packet_traits<Scalar>::AlignedOnScalar
+                                                       ? sizeof(Scalar)
+                                                       : sizeof(typename NumTraits<Scalar>::Real)));
   } else {
     // In case there is no alignment, default to pointing to the start.
     constexpr int alignment = (std::max<int>)(EIGEN_MAX_ALIGN_BYTES, 1);
@@ -201,7 +202,7 @@ void map_class_matrix(const MatrixType& _m) {
     }
   }
 
-  internal::aligned_delete(a_array1, arraysize + 1);
+  internal::aligned_delete(a_array1, capacity);
 }
 
 // Additional tests for inner-stride but no outer-stride
@@ -250,7 +251,8 @@ void product_into_unaligned_strided_map() {
     const MatrixType a = MatrixType::Random(rows, depth), b = MatrixType::Random(depth, cols);
     const MatrixType expected = a * b;
     const Index arraysize = 2 * rows * cols;
-    Scalar* a_array = internal::aligned_new<Scalar>(arraysize + 1);
+    const std::size_t capacity = static_cast<std::size_t>(arraysize) + 1;
+    Scalar* a_array = internal::aligned_new<Scalar>(capacity);
     // The second destination starts sizeof(double) bytes after an aligned address.
     for (int k = 0; k < 2; ++k) {
       Scalar* array = reinterpret_cast<Scalar*>(reinterpret_cast<double*>(a_array) + k);
@@ -265,7 +267,7 @@ void product_into_unaligned_strided_map() {
       VERIFY_IS_APPROX(map, expected);
       VERIFY_IS_CWISE_EQUAL(gaps, MatrixType::Constant(rows, cols, sentinel));
     }
-    internal::aligned_delete(a_array, arraysize + 1);
+    internal::aligned_delete(a_array, capacity);
   }
 }
 
