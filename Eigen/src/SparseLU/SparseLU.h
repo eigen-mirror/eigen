@@ -51,6 +51,11 @@ class SparseLUTransposeView : public SparseSolverBase<SparseLUTransposeView<Conj
     Dest& X(X_base.derived());
     eigen_assert(m_sparseLU->info() == Success && "The matrix should be factorized first");
     EIGEN_STATIC_ASSERT((Dest::Flags & RowMajorBit) == 0, THIS_METHOD_IS_ONLY_FOR_COLUMN_MAJOR_MATRICES);
+    // Where assertions are off, the factors of a failed factorization go unread and the solution is zero.
+    if (m_sparseLU->info() != Success) {
+      X.setZero();
+      return false;
+    }
 
     // const_cast_derived() is needed to enable aliasing detection when applying the permutations.
     for (Index j = 0; j < B.cols(); ++j) {
@@ -206,6 +211,9 @@ class SparseLU : public SparseSolverBase<SparseLU<MatrixType_, OrderingType_>>,
    *
    * Call analyzePattern() followed by factorize()
    *
+   * \warning Check info() before calling solve(). Unless it reports \c Success, solve() asserts, and where assertions
+   * are off the solution is zero.
+   *
    * \sa analyzePattern(), factorize()
    */
   void compute(const MatrixType& matrix) {
@@ -273,7 +281,11 @@ class SparseLU : public SparseSolverBase<SparseLU<MatrixType_, OrderingType_>>,
    * y = b; matrixL().solveInPlace(y);
    * \endcode
    */
-  SparseLUMatrixLReturnType<SCMatrix> matrixL() const { return SparseLUMatrixLReturnType<SCMatrix>(m_Lstore); }
+  SparseLUMatrixLReturnType<SCMatrix> matrixL() const {
+    // The factors of a factorization that did not complete point into buffers that a later factorize() reallocates.
+    eigen_assert(m_factorizationIsOk && "The matrix should be factorized first.");
+    return SparseLUMatrixLReturnType<SCMatrix>(m_Lstore);
+  }
   /** \brief Give the MatrixU
    *
    * \returns an expression of the matrix U,
@@ -283,6 +295,7 @@ class SparseLU : public SparseSolverBase<SparseLU<MatrixType_, OrderingType_>>,
    * \endcode
    */
   SparseLUMatrixUReturnType<SCMatrix, Map<SparseMatrix<Scalar, ColMajor, StorageIndex>>> matrixU() const {
+    eigen_assert(m_factorizationIsOk && "The matrix should be factorized first.");
     return SparseLUMatrixUReturnType<SCMatrix, Map<SparseMatrix<Scalar, ColMajor, StorageIndex>>>(m_Lstore, m_Ustore);
   }
 
@@ -344,6 +357,12 @@ class SparseLU : public SparseSolverBase<SparseLU<MatrixType_, OrderingType_>>,
     Dest& X(X_base.derived());
     eigen_assert(m_factorizationIsOk && "The matrix should be factorized first");
     EIGEN_STATIC_ASSERT((Dest::Flags & RowMajorBit) == 0, THIS_METHOD_IS_ONLY_FOR_COLUMN_MAJOR_MATRICES);
+    // A failed factorization, as of a singular matrix, leaves the factors and the row permutation incomplete. Where
+    // assertions are off, they go unread and the solution is zero.
+    if (!m_factorizationIsOk) {
+      X.setZero();
+      return false;
+    }
 
     // Permute the right hand side to form X = Pr*B
     // on return, X is overwritten by the computed solution
@@ -628,6 +647,11 @@ void SparseLU<MatrixType, OrderingType>::factorize(const MatrixType& matrix) {
   m_info = NumericalIssue;
   m_factorizationIsOk = false;
   m_lastError.clear();
+  // Where assertions are off: an analysis that did not complete leaves nothing consistent to factorize with.
+  if (!m_analysisIsOk) {
+    m_info = InvalidInput;
+    return;
+  }
 
   // Apply the column permutation computed in analyzepattern()
   m_mat = matrix;
