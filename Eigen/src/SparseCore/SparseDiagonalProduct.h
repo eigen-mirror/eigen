@@ -106,7 +106,9 @@ struct sparse_selfadjoint_diagonal_product_impl {
         const Index row = it.row();
         const Index col = it.col();
         if (isStored(row, col)) {
-          insertEntry(dest, count, diagonalEval, row, col, it.value());
+          using Scalar = typename MatrixType::Scalar;
+          const Scalar value = it.value();
+          insertEntry(dest, count, diagonalEval, row, col, row == col ? Scalar(numext::real(value)) : value);
         }
         if (mirrorsStoredEntry(row, col)) {
           insertEntry(dest, count, diagonalEval, col, row, numext::conj(it.value()));

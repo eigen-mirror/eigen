@@ -21,12 +21,10 @@ namespace Eigen {
  *
  * \brief Pseudo expression to manipulate a triangular sparse matrix as a selfadjoint matrix.
  *
- * \param MatrixType the type of the dense matrix storing the coefficients
- * \param Mode can be either \c #Lower or \c #Upper
+ * \tparam MatrixType the sparse matrix storing the coefficients
+ * \tparam Mode the stored triangle, \c #Lower, \c #Upper or both
  *
- * This class is an expression of a selfadjoint matrix from a triangular part of a matrix
- * with given dense storage of the coefficients. It is the return type of MatrixBase::selfadjointView()
- * and most of the time this is the only way that it is used.
+ * The view ignores the imaginary part of each stored diagonal entry.
  *
  * \sa SparseMatrixBase::selfadjointView()
  */
@@ -41,6 +39,13 @@ struct traits<SparseSelfAdjointView<MatrixType, Mode> > : traits<MatrixType> {
 template <int SrcMode, int DstMode, bool NonHermitian, typename MatrixType, int DestOrder, typename DestIndex>
 void permute_symm_to_symm(const MatrixType& mat, SparseMatrix<typename MatrixType::Scalar, DestOrder, DestIndex>& _dest,
                           const typename MatrixType::StorageIndex* perm = 0);
+
+// NonHermitian selects the complex symmetric copy, which retains the full diagonal.
+template <bool NonHermitian, typename Scalar>
+EIGEN_STRONG_INLINE Scalar symmetric_diagonal_value(const Scalar& value) {
+  EIGEN_IF_CONSTEXPR (!NonHermitian && NumTraits<Scalar>::IsComplex) return Scalar(numext::real(value));
+  return value;
+}
 
 template <int Mode, bool NonHermitian, typename MatrixType, int DestOrder, typename DestIndex>
 void permute_symm_to_fullsymm(const MatrixType& mat,
@@ -171,9 +176,10 @@ class SparseSelfAdjointView : public EigenBase<SparseSelfAdjointView<MatrixType,
 
   /** \returns an expression of P H P^-1 */
   // TODO: implement twists in a more evaluator friendly fashion
-  SparseSymmetricPermutationProduct<MatrixTypeNested_, Mode> twistedBy(
-      const PermutationMatrix<Dynamic, Dynamic, StorageIndex>& perm) const {
-    return SparseSymmetricPermutationProduct<MatrixTypeNested_, Mode>(m_matrix, perm);
+  auto twistedBy(const PermutationMatrix<Dynamic, Dynamic, StorageIndex>& perm) const {
+    // Distinguish a full Hermitian view from a plain sparse matrix twisted by the same permutation.
+    constexpr int mode = Mode_ == (Upper | Lower) ? Mode_ | SelfAdjoint : Mode_;
+    return SparseSymmetricPermutationProduct<MatrixTypeNested_, mode>(m_matrix, perm);
   }
 
   template <typename SrcMatrixType, int SrcMode>
@@ -348,7 +354,7 @@ inline void sparse_selfadjoint_time_dense_product(const SparseLhsType& lhs, cons
       EIGEN_IF_CONSTEXPR (ProcessSecondHalf) {
         while (i && i.index() < j) ++i;
         if (i && i.index() == j) {
-          res.coeffRef(j, k) += alpha * i.value() * rhs.coeff(j, k);
+          res.coeffRef(j, k) += alpha * LhsScalar(numext::real(i.value())) * rhs.coeff(j, k);
           ++i;
         }
       }
@@ -368,7 +374,9 @@ inline void sparse_selfadjoint_time_dense_product(const SparseLhsType& lhs, cons
       res.coeffRef(j, k) += alpha * res_j;
 
       // handle diagonal coeff
-      if (ProcessFirstHalf && i && (i.index() == j)) res.coeffRef(j, k) += alpha * i.value() * rhs.coeff(j, k);
+      if (ProcessFirstHalf && i && i.index() == j) {
+        res.coeffRef(j, k) += alpha * LhsScalar(numext::real(i.value())) * rhs.coeff(j, k);
+      }
     }
   }
 }
@@ -549,14 +557,16 @@ void symm_to_fullsymm_unpermuted(
     if (inPlace == end - begin && inPlace >= kMinBlockCopy) {
       smart_copy(indices + begin, indices + end, destIndices + dst);
       EIGEN_IF_CONSTEXPR (ConjugateInPlace) {
-        for (Index p = begin; p < end; ++p)
-          destValues[dst + p - begin] = Index(indices[p]) == j ? values[p] : numext::conj(values[p]);
+        for (Index p = begin; p < end; ++p) destValues[dst + p - begin] = numext::conj(values[p]);
       } else {
         smart_copy(values + begin, values + end, destValues + dst);
       }
       for (Index p = begin; p < end; ++p) {
         Index i = Index(indices[p]);
-        if (i == j) continue;
+        if (i == j) {
+          EIGEN_IF_CONSTEXPR (Conjugate) destValues[dst + p - begin] = Scalar(numext::real(values[p]));
+          continue;
+        }
         StorageIndex k = count[i]++;
         destIndices[k] = convert_index<StorageIndex>(j);
         destValues[k] = ConjugateMirrored ? numext::conj(values[p]) : values[p];
@@ -566,8 +576,11 @@ void symm_to_fullsymm_unpermuted(
         Index i = Index(indices[p]);
         if (!(InnerGE ? i >= j : i <= j)) continue;
         destIndices[dst] = indices[p];
-        destValues[dst++] = ConjugateInPlace && i != j ? numext::conj(values[p]) : values[p];
-        if (i == j) continue;
+        if (i == j) {
+          destValues[dst++] = symmetric_diagonal_value<NonHermitian>(values[p]);
+          continue;
+        }
+        destValues[dst++] = ConjugateInPlace ? numext::conj(values[p]) : values[p];
         StorageIndex k = count[i]++;
         destIndices[k] = convert_index<StorageIndex>(j);
         destValues[k] = ConjugateMirrored ? numext::conj(values[p]) : values[p];
@@ -654,11 +667,11 @@ void permute_symm_to_fullsymm(const MatrixType& mat,
       EIGEN_IF_CONSTEXPR (Mode == int(Upper | Lower)) {
         Index k = count[StorageOrderMatch ? jp : ip]++;
         dest.innerIndexPtr()[k] = internal::convert_index<DestIndex>(StorageOrderMatch ? ip : jp);
-        dest.valuePtr()[k] = it.value();
+        dest.valuePtr()[k] = r == c ? symmetric_diagonal_value<NonHermitian>(it.value()) : it.value();
       } else if (r == c) {
         Index k = count[ip]++;
         dest.innerIndexPtr()[k] = internal::convert_index<DestIndex>(ip);
-        dest.valuePtr()[k] = it.value();
+        dest.valuePtr()[k] = symmetric_diagonal_value<NonHermitian>(it.value());
       } else if (((Mode & Lower) == Lower && r > c) || ((Mode & Upper) == Upper && r < c)) {
         EIGEN_IF_CONSTEXPR (!StorageOrderMatch) std::swap(ip, jp);
         Index k = count[jp]++;
@@ -762,7 +775,9 @@ void permute_symm_to_symm(const MatrixType& mat, SparseMatrix<typename MatrixTyp
       dest.innerIndexPtr()[k] = internal::convert_index<DstIndex>(inner);
 
       EIGEN_IF_CONSTEXPR (!StorageOrderMatch) std::swap(ip, jp);
-      if ((int(DstMode) == int(Lower) && ip < jp) || (int(DstMode) == int(Upper) && ip > jp))
+      if (ip == jp)
+        dest.valuePtr()[k] = symmetric_diagonal_value<NonHermitian>(it.value());
+      else if ((int(DstMode) == int(Lower) && ip < jp) || (int(DstMode) == int(Upper) && ip > jp))
         dest.valuePtr()[k] = (NonHermitian ? it.value() : numext::conj(it.value()));
       else
         dest.valuePtr()[k] = it.value();
@@ -816,6 +831,7 @@ template <typename DstXprType, typename MatrixType, int Mode, typename Scalar>
 struct Assignment<DstXprType, SparseSymmetricPermutationProduct<MatrixType, Mode>,
                   internal::assign_op<Scalar, typename MatrixType::Scalar>, Sparse2Sparse> {
   using SrcXprType = SparseSymmetricPermutationProduct<MatrixType, Mode>;
+  static constexpr int Triangle = Mode & (Upper | Lower);
   using DstIndex = typename DstXprType::StorageIndex;
   // The permutation leaves the inner indices unsorted. In the Upper|Lower mode the kernel checks only the inner index
   // of each entry against DstIndex, so tmp takes dst's storage order and is sorted in place; dst's outer indices may
@@ -824,9 +840,10 @@ struct Assignment<DstXprType, SparseSymmetricPermutationProduct<MatrixType, Mode
   template <int Options>
   static void run(SparseMatrix<Scalar, Options, DstIndex>& dst, const SrcXprType& src,
                   const internal::assign_op<Scalar, typename MatrixType::Scalar>&) {
-    EIGEN_IF_CONSTEXPR (Mode == int(Upper | Lower)) {
+    EIGEN_IF_CONSTEXPR (Triangle == int(Upper | Lower)) {
       SparseMatrix<Scalar, Options, DstIndex> tmp;
-      internal::permute_symm_to_fullsymm<Mode, false>(src.matrix(), tmp, src.perm().indices().data());
+      internal::permute_symm_to_fullsymm<Triangle, (Mode & SelfAdjoint) == 0>(src.matrix(), tmp,
+                                                                              src.perm().indices().data());
       tmp.sortInnerIndices();
       dst = std::move(tmp);
     } else {
@@ -841,7 +858,7 @@ struct Assignment<DstXprType, SparseSymmetricPermutationProduct<MatrixType, Mode
                   const internal::assign_op<Scalar, typename MatrixType::Scalar>&) {
     // src may refer to dst.matrix(), which permute_symm_to_symm() clears before it reads src: eval through a temporary
     DestType tmp;
-    internal::permute_symm_to_symm<Mode, DestMode, false>(src.matrix(), tmp, src.perm().indices().data());
+    internal::permute_symm_to_symm<Triangle, DestMode, false>(src.matrix(), tmp, src.perm().indices().data());
     dst.matrix() = tmp.markAsRValue();
   }
 };

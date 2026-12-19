@@ -208,10 +208,17 @@ void scaled_selfadjoint_diagonal_product() {
     for (Index i = 0; i < 3; ++i) {
       const bool stored = Mode == Lower ? i >= j : i <= j;
       const Scalar value = stored ? matrix(i, j) : numext::conj(matrix(j, i));
-      expected(i, j) = alpha * (value * diagonal(j));
-      expectedLeft(i, j) = alpha * (diagonal(i) * value);
+      expected(i, j) = value * diagonal(j);
+      expectedLeft(i, j) = diagonal(i) * value;
     }
   }
+  // Discard the stored imaginary diagonal before applying either complex factor.
+  matrix(0, 0) = Scalar(1, 4);
+  matrix(1, 1) = Scalar(5, NumTraits<double>::quiet_NaN());
+  check_scaled_product(matrix.template selfadjointView<Mode>() * diagonal.asDiagonal(), expected);
+  check_scaled_product(diagonal.asDiagonal() * matrix.template selfadjointView<Mode>(), expectedLeft);
+  expected *= alpha;
+  expectedLeft *= alpha;
   check_scaled_product(alpha * (matrix.template selfadjointView<Mode>() * diagonal.asDiagonal()), expected);
   const DiagonalMatrix<Scalar, 3> ownedDiagonal(diagonal);
   check_scaled_product(alpha * (matrix.template selfadjointView<Mode>() * ownedDiagonal), expected);

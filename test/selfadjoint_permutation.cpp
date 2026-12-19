@@ -30,6 +30,8 @@ void check_selfadjoint_permutation(MatrixType& matrix, const Transformation& tra
   auto view = matrix.template selfadjointView<UpLo>();
   VERIFY(&view.applyPermutation(transformation) == &view);
   VERIFY_IS_EQUAL(matrix, expected);
+  // Permutations move the stored diagonal unchanged. Dense evaluation uses only its real part.
+  full.diagonal() = full.diagonal().real().template cast<typename MatrixType::Scalar>();
   VERIFY_IS_EQUAL(view.toDenseMatrix(), full);
   view.applyPermutation(transformation.inverse());
   VERIFY_IS_EQUAL(matrix, original);
@@ -42,6 +44,7 @@ void check_selfadjoint_transposition(MatrixType& matrix, Index i, Index j) {
   using PlainObject = typename MatrixType::PlainObject;
   const PlainObject original = matrix;
   PlainObject full = original.template selfadjointView<UpLo>();
+  full.diagonal() = original.diagonal();
   full.row(i).swap(full.row(j));
   full.col(i).swap(full.col(j));
   PlainObject expected = original;

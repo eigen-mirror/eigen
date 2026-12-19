@@ -1508,6 +1508,7 @@ void sparse_assign_aliased_selfadjoint_view() {
   // SparseSelfAdjointView = SparseSelfAdjointView, with and without a permutation
   K = A;
   K.template selfadjointView<Lower>() = K.template selfadjointView<Lower>();
+  refA.diagonal() = refA.diagonal().real().template cast<Scalar>();
   VERIFY_IS_APPROX(K, DenseMatrix(refA.template triangularView<Lower>()));
 
   K = A;

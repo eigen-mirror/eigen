@@ -7,7 +7,7 @@
 
 using namespace Eigen;
 
-template <typename Scalar, int StorageOrder, unsigned int UpLo>
+template <typename Scalar, int StorageOrder, unsigned int UpLo, bool Identity = false>
 static void BM_SelfAdjointL1Norm(benchmark::State& state) {
   using Mat = Matrix<Scalar, Dynamic, Dynamic, StorageOrder>;
   using RealScalar = typename NumTraits<Scalar>::Real;
@@ -15,6 +15,7 @@ static void BM_SelfAdjointL1Norm(benchmark::State& state) {
   std::srand(1);
   Mat matrix = Mat::Random(n, n);
   matrix.diagonal() = matrix.diagonal().real().template cast<Scalar>();
+  if (Identity) matrix.setIdentity();
   const Mat full = matrix.template selfadjointView<UpLo>();
   const RealScalar reference = full.cwiseAbs().colwise().sum().maxCoeff();
   const RealScalar actual = matrix.template selfadjointView<UpLo>().l1Norm();
@@ -49,5 +50,7 @@ EIGEN_BENCH_SELFADJOINT_NORM(std::complex<double>, ColMajor, Lower);
 EIGEN_BENCH_SELFADJOINT_NORM(std::complex<double>, ColMajor, Upper);
 EIGEN_BENCH_SELFADJOINT_NORM(std::complex<double>, RowMajor, Lower);
 EIGEN_BENCH_SELFADJOINT_NORM(std::complex<double>, RowMajor, Upper);
+
+BENCHMARK_TEMPLATE(BM_SelfAdjointL1Norm, std::complex<double>, ColMajor, Lower, true)->Arg(2000);
 
 #undef EIGEN_BENCH_SELFADJOINT_NORM

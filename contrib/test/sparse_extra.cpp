@@ -297,6 +297,28 @@ void check_marketio_dense_truncated() {
 }
 
 #ifndef _WIN32
+void check_marketiterator_complex_symmetry() {
+  using Scalar = std::complex<double>;
+  const std::string folder = GetTestTempFilename("sparse_extra_complex_iterator");
+  mkdir(folder.c_str(), 0700);
+  for (bool symmetric : {true, false}) {
+    for (bool lower : {true, false}) {
+      std::ofstream out(folder + "/system.mtx");
+      out << "%%MatrixMarket matrix coordinate complex " << (symmetric ? "symmetric" : "hermitian")
+          << "\n2 2 3\n1 1 4e12 1\n"
+          << (lower ? "2 1" : "1 2") << " 1 1\n2 2 3 -2\n";
+      out.close();
+      MatrixMarketIterator<Scalar> it(folder);
+      VERIFY(bool(it));
+      const auto& mat = it.matrix();
+      VERIFY_IS_EQUAL(mat.coeff(0, 0), Scalar(4e12, symmetric ? 1 : 0));
+      VERIFY_IS_EQUAL(mat.coeff(1, 1), Scalar(3, symmetric ? -2 : 0));
+      VERIFY_IS_EQUAL(mat.coeff(0, 1), Scalar(1, symmetric || !lower ? 1 : -1));
+      VERIFY_IS_EQUAL(mat.coeff(1, 0), Scalar(1, symmetric || lower ? 1 : -1));
+    }
+  }
+}
+
 // The rhs and the reference solution of MatrixMarketIterator come from files of their own, which declare their own
 // sizes: rhs().size() == matrix().rows() and refX().size() is matrix().cols() or 0, whatever these files say.
 void check_marketiterator_vector_sizes() {
@@ -540,6 +562,7 @@ EIGEN_DECLARE_TEST(sparse_extra) {
   CALL_SUBTEST_4(check_marketio_dense_malformed());
 
 #ifndef _WIN32
+  CALL_SUBTEST_4(check_marketiterator_complex_symmetry());
   CALL_SUBTEST_4(check_marketiterator_vector_sizes());
 #endif
 }

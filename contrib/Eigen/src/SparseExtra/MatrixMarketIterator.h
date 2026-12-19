@@ -41,8 +41,6 @@ enum { SPD = 0x100, NonSymmetric = 0x0 };
  */
 template <typename Scalar>
 class MatrixMarketIterator {
-  using RealScalar = typename NumTraits<Scalar>::Real;
-
  public:
   using VectorType = Matrix<Scalar, Dynamic, 1>;
   using MatrixType = SparseMatrix<Scalar, ColMajor>;
@@ -81,19 +79,17 @@ class MatrixMarketIterator {
     m_matIsLoaded = true;
 
     if (m_sym != NonSymmetric) {
-      // Check whether we need to restore a full matrix:
-      RealScalar diag_norm = m_mat.diagonal().norm();
-      RealScalar lower_norm = m_mat.template triangularView<Lower>().norm();
-      RealScalar upper_norm = m_mat.template triangularView<Upper>().norm();
-      if (lower_norm > diag_norm && upper_norm == diag_norm) {
-        // only the lower part is stored
-        MatrixType tmp(m_mat);
-        m_mat = tmp.template selfadjointView<Lower>();
-      } else if (upper_norm > diag_norm && lower_norm == diag_norm) {
-        // only the upper part is stored
-        MatrixType tmp(m_mat);
-        m_mat = tmp.template selfadjointView<Upper>();
+      // Comparing triangle norms can miss small entries next to a large diagonal.
+      bool lower = false, upper = false;
+      for (Index col = 0; col < m_mat.outerSize() && !(lower && upper); ++col) {
+        for (typename MatrixType::InnerIterator it(m_mat, col); it; ++it) {
+          if (it.value() == Scalar(0)) continue;
+          lower |= it.row() > col;
+          upper |= it.row() < col;
+        }
       }
+      if (lower && !upper) expandTriangle<Lower>();
+      if (upper && !lower) expandTriangle<Upper>();
     }
     return m_mat;
   }
@@ -150,13 +146,26 @@ class MatrixMarketIterator {
 
   inline std::string& matname() { return m_matname; }
 
-  inline int sym() const { return m_sym; }
+  inline int sym() const {
+    // The filename can advertise SPD, but expansion needs the symmetry declared in the file.
+    return m_sym != NonSymmetric && m_matname.find("SPD") != std::string::npos ? SPD : m_sym;
+  }
 
   bool hasRhs() const { return m_hasRhs; }
   bool hasrefX() const { return m_hasrefX; }
   bool isFolderValid() const { return bool(m_folder_id); }
 
  protected:
+  template <int Mode>
+  void expandTriangle() {
+    MatrixType full;
+    if (m_sym == Symmetric)
+      internal::symm_to_fullsymm<Mode, true>(m_mat, full);
+    else
+      internal::symm_to_fullsymm<Mode, false>(m_mat, full);
+    m_mat.swap(full);
+  }
+
   inline bool Fileexists(std::string file) const {
     std::ifstream file_id(file.c_str());
     if (!file_id.good()) {
@@ -212,10 +221,6 @@ class MatrixMarketIterator {
       // Get the matrix name
       std::string filename = m_curs_id->d_name;
       m_matname = filename.substr(0, filename.length() - 4);
-
-      // Find if the matrix is SPD
-      size_t found = m_matname.find("SPD");
-      if ((found != std::string::npos) && (m_sym != NonSymmetric)) m_sym = SPD;
 
       m_isvalid = true;
       break;

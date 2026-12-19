@@ -47,14 +47,14 @@ void selfadjoint(const MatrixType& m) {
   Scalar s = internal::random<Scalar>();
 
   m4 = s * m1.template selfadjointView<Upper>();
-  VERIFY_IS_APPROX(m4, MatrixType((s * m1).template selfadjointView<Upper>()));
+  VERIFY_IS_APPROX(m4, s * MatrixType(m1.template selfadjointView<Upper>()));
   m4 = m1.template selfadjointView<Upper>() * s;
-  VERIFY_IS_APPROX(m4, MatrixType((m1 * s).template selfadjointView<Upper>()));
+  VERIFY_IS_APPROX(m4, s * MatrixType(m1.template selfadjointView<Upper>()));
 
   m4 = s * m1.template selfadjointView<Lower>();
-  VERIFY_IS_APPROX(m4, MatrixType((s * m1).template selfadjointView<Lower>()));
+  VERIFY_IS_APPROX(m4, s * MatrixType(m1.template selfadjointView<Lower>()));
   m4 = m1.template selfadjointView<Lower>() * s;
-  VERIFY_IS_APPROX(m4, MatrixType((m1 * s).template selfadjointView<Lower>()));
+  VERIFY_IS_APPROX(m4, s * MatrixType(m1.template selfadjointView<Lower>()));
 
   // l1Norm: reads only the stored triangle but must agree with the L1 norm of
   // the materialized full matrix. Upper and Lower views of the same (stored-
@@ -73,6 +73,46 @@ void selfadjoint(const MatrixType& m) {
   MatrixType lowerOnly = MatrixType::Zero(rows, cols);
   lowerOnly.template triangularView<Lower>() = m3;
   VERIFY_IS_APPROX(lowerOnly.template selfadjointView<Lower>().l1Norm(), ref_l1);
+}
+
+template <int Mode>
+void selfadjoint_imaginary_diagonal() {
+  using Scalar = std::complex<double>;
+  Matrix2cd m;
+  m << Scalar(-3, 4), Scalar(1, -2), Scalar(1, 2), Scalar(2, NumTraits<double>::quiet_NaN());
+  Matrix2cd expected = m;
+  expected.diagonal() << Scalar(-3), Scalar(2);
+  const auto view = m.selfadjointView<Mode>();
+  VERIFY_IS_EQUAL(view.diagonal()(0), m(0, 0));
+  VERIFY_IS_EQUAL(Matrix2cd(view), expected);
+  const Matrix2cd offset = Matrix2cd::Constant(Scalar(1, 2));
+  Matrix2cd result = offset;
+  result += view;
+  VERIFY_IS_EQUAL(result, offset + expected);
+  result -= view;
+  VERIFY_IS_EQUAL(result, offset);
+  result = view + offset;
+  VERIFY_IS_EQUAL(result, expected + offset);
+  const Scalar s(0, 2);
+  const auto scaled = s * view;
+  VERIFY_IS_EQUAL(Matrix2cd(scaled), s * expected);
+  VERIFY_IS_EQUAL((view * s).toDenseMatrix(), s * expected);
+  VERIFY_IS_EQUAL(scaled + offset, s * expected + offset);
+  const auto owned = (s * m.nestByValue().selfadjointView<Mode>()) + offset;
+  VERIFY_IS_EQUAL(owned, s * expected + offset);
+  const Vector2d d(1, 2);
+  VERIFY_IS_EQUAL(scaled + d.asDiagonal(), s * expected + d.asDiagonal().toDenseMatrix());
+  const Vector2cd x(1, 2);
+  VERIFY_IS_APPROX(scaled * x, (s * expected) * x);
+  result = offset;
+  result += scaled;
+  VERIFY_IS_EQUAL(result, offset + s * expected);
+  VERIFY_IS_APPROX(scaled.l1Norm(), (s * expected).cwiseAbs().colwise().sum().maxCoeff());
+  VERIFY_IS_APPROX(view.l1Norm(), expected.cwiseAbs().colwise().sum().maxCoeff());
+
+  const Matrix2cd large = Matrix2cd::Constant(NumTraits<double>::highest());
+  const auto smallScale = Scalar(0, 0.25) * large.selfadjointView<Mode>();
+  VERIFY_IS_EQUAL(smallScale.l1Norm(), NumTraits<double>::highest() / 2);
 }
 
 // l1Norm switches from a per-column to a streaming form at a small size and its column pass has
@@ -108,6 +148,7 @@ void selfadjoint_l1norm_range() {
     MatrixType full = ms.template selfadjointView<Lower>();
     RealScalar ref = full.cwiseAbs().colwise().sum().maxCoeff();
     VERIFY_IS_APPROX(ms.template selfadjointView<Lower>().l1Norm(), ref);
+    full(0, 0).imag(NumTraits<RealScalar>::quiet_NaN());
     VERIFY_IS_APPROX(full.template selfadjointView<Upper>().l1Norm(), ref);
   }
 }
@@ -178,8 +219,13 @@ void bug_159() {
 template <unsigned int UpLo, typename MatrixType>
 EIGEN_DONT_INLINE void verify_selfadjoint_copy(const MatrixType& m, const MatrixType& dense) {
   for (Index j = 0; j < m.cols(); ++j)
-    for (Index i = 0; i < m.rows(); ++i)
-      VERIFY_IS_EQUAL(dense(i, j), (UpLo == Upper ? i <= j : i >= j) ? m(i, j) : numext::conj(m(j, i)));
+    for (Index i = 0; i < m.rows(); ++i) {
+      if (i == j) {
+        VERIFY_IS_EQUAL(dense(i, j), typename MatrixType::Scalar(numext::real(m(i, j))));
+      } else {
+        VERIFY_IS_EQUAL(dense(i, j), (UpLo == Upper ? i < j : i > j) ? m(i, j) : numext::conj(m(j, i)));
+      }
+    }
 }
 
 // GCC PR target/124138 miscompiled this copy for 4x4 double with AVX-512 (see SelfAdjointView.h). It needs the copy
@@ -320,7 +366,7 @@ void selfadjoint_l1norm_packet_param_check() {
   Matrix<Complex, Dynamic, 1> sums = Matrix<Complex, Dynamic, 1>::Zero(5);
   internal::selfadjoint_l1norm_impl<Complex, Complex> scalar_impl;
   scalar_impl.accumulate(sums, m, 0, 1, 2, 5);
-  VERIFY(scalar_impl.inRange(5));
+  VERIFY(scalar_impl.inRange(5, 0));
   VERIFY_IS_APPROX(numext::real(sums(0)), m.col(0).segment(2, 3).cwiseAbs().sum());
   VERIFY_IS_APPROX(numext::real(sums(1)), m.col(1).segment(2, 3).cwiseAbs().sum());
   for (Index i = 2; i < 5; ++i) {
@@ -349,6 +395,8 @@ EIGEN_DECLARE_TEST(selfadjoint) {
   CALL_SUBTEST_2(selfadjoint_copy_fixed<Matrix4d>());
   CALL_SUBTEST_2((selfadjoint_copy_fixed<Matrix<double, 4, 4, RowMajor> >()));
   CALL_SUBTEST_3(selfadjoint_copy_fixed<Matrix4cd>());
+  CALL_SUBTEST_3(selfadjoint_imaginary_diagonal<Lower>());
+  CALL_SUBTEST_3(selfadjoint_imaginary_diagonal<Upper>());
   CALL_SUBTEST_1(selfadjoint_nested_expression<>());
   CALL_SUBTEST_4(selfadjoint_l1norm_sizes<double>());
   CALL_SUBTEST_4(selfadjoint_l1norm_sizes<std::complex<double> >());

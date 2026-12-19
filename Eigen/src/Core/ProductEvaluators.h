@@ -1787,6 +1787,20 @@ struct generic_product_impl<Lhs, Rhs, DiagonalShape, TriangularShape, ProductTag
 template <typename Lhs, int LhsMode, bool LhsIsVector, typename Rhs, int RhsMode, bool RhsIsVector>
 struct selfadjoint_product_impl;
 
+template <typename MatrixScalar, typename DiagonalScalar>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE auto diagonal_product_coeff(const MatrixScalar& matrix,
+                                                                  const DiagonalScalar& diagonal, true_type)
+    -> decltype(diagonal * matrix) {
+  return diagonal * matrix;
+}
+
+template <typename MatrixScalar, typename DiagonalScalar>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE auto diagonal_product_coeff(const MatrixScalar& matrix,
+                                                                  const DiagonalScalar& diagonal, false_type)
+    -> decltype(matrix * diagonal) {
+  return matrix * diagonal;
+}
+
 template <int Mode, int ProductOrder, typename MatrixType, typename DiagonalType>
 struct selfadjoint_diagonal_product_impl {
   // Accumulating: dst += alpha * (matrix.selfadjointView<Mode>() * diagonal[asDiagonal])
@@ -1831,12 +1845,25 @@ struct selfadjoint_diagonal_product_impl {
 
     const Index size = matrix.rows();
 
-    // Stored half: one column-strided segment per output column.
+    // Keep real diagonals in the segment. Complex diagonals must be made real before either scaling.
+    using MatrixScalar = typename MatrixType::Scalar;
+    constexpr bool separateDiagonal = NumTraits<MatrixScalar>::IsComplex;
     for (Index col = 0; col < size; ++col) {
+      EIGEN_IF_CONSTEXPR (separateDiagonal) {
+        const MatrixScalar value(numext::real(matrix.coeff(col, col)));
+        const auto factor = vector_evaluator<DiagonalType>(diagonal).coeff(col);
+        const auto product = diagonal_product_coeff(value, factor, bool_constant<ProductOrder == OnTheLeft>());
+        EIGEN_IF_CONSTEXPR (Accumulate) {
+          dst.coeffRef(col, col) += alpha * product;
+        } else {
+          dst.coeffRef(col, col) = product;
+        }
+      }
       EIGEN_IF_CONSTEXPR ((Mode & Upper) == Upper) {
-        storedSegment<Accumulate>(dst, matrix, diagonal, 0, col + 1, col, alpha);
+        storedSegment<Accumulate>(dst, matrix, diagonal, 0, col + !separateDiagonal, col, alpha);
       } else {
-        storedSegment<Accumulate>(dst, matrix, diagonal, col, size - col, col, alpha);
+        const Index begin = col + separateDiagonal;
+        storedSegment<Accumulate>(dst, matrix, diagonal, begin, size - begin, col, alpha);
       }
     }
 
@@ -2359,20 +2386,6 @@ struct product_evaluator<Product<Lhs, Rhs, ProductKind>, ProductTag, DenseShape,
 #endif
 };
 
-template <typename MatrixScalar, typename DiagonalScalar>
-EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE auto diagonal_product_coeff(const MatrixScalar& matrix,
-                                                                  const DiagonalScalar& diagonal, true_type)
-    -> decltype(diagonal * matrix) {
-  return diagonal * matrix;
-}
-
-template <typename MatrixScalar, typename DiagonalScalar>
-EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE auto diagonal_product_coeff(const MatrixScalar& matrix,
-                                                                  const DiagonalScalar& diagonal, false_type)
-    -> decltype(matrix * diagonal) {
-  return matrix * diagonal;
-}
-
 // Lazy evaluators for triangular/selfadjoint × diagonal products.
 //
 // The triangular-assignment dispatcher in TriangularMatrix.h routes
@@ -2474,9 +2487,7 @@ struct selfadjoint_diagonal_product_lazy_evaluator_base : evaluator_base<Product
       : m_diagImpl(diag), m_matImpl(mat) {}
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar coeff(Index row, Index col) const {
-    const bool storedHere = ((Mode & Upper) == Upper) ? (row <= col) : (row >= col);
-    const MatrixScalar matCoeff =
-        storedHere ? MatrixScalar(m_matImpl.coeff(row, col)) : MatrixScalar(numext::conj(m_matImpl.coeff(col, row)));
+    const MatrixScalar matCoeff = selfadjoint_coeff<Mode, MatrixScalar>(m_matImpl, row, col);
     return Scalar(
         diagonal_product_coeff(matCoeff, m_diagImpl.coeff(ProductOrder == OnTheLeft ? row : col), DiagonalOnLeft()));
   }

@@ -447,11 +447,7 @@ void sparse_product() {
     SparseMatrixType mS(rows, rows);
     SparseMatrixType mA(rows, rows);
     initSparse<Scalar>(density, refA, mA);
-    initSparse<Scalar>(density, refUp, mUp, ForceRealDiag | /*ForceNonZeroDiag|*/ MakeUpperTriangular);
-    if (refUp.isZero()) {
-      refUp(0, 0) = Scalar(1);
-      mUp.coeffRef(0, 0) = Scalar(1);
-    }
+    initSparse<Scalar>(density, refUp, mUp, MakeUpperTriangular | ForceNonZeroDiag);
     refLo = refUp.adjoint();
     mLo = mUp.adjoint();
     refS = refUp + refLo;
@@ -467,28 +463,30 @@ void sparse_product() {
     VERIFY_IS_APPROX(mS, refS);
     VERIFY_IS_APPROX(x = mS * b, refX = refS * b);
 
+    SparseMatrixType fullStorage = mS;
+    fullStorage.coeffRef(0, 0) = mUp.coeff(0, 0);
+    const auto fullView = fullStorage.template selfadjointView<Upper | Lower>();
+
     // sparse selfadjointView with dense matrices
     VERIFY_IS_APPROX(x = mUp.template selfadjointView<Upper>() * b, refX = refS * b);
     VERIFY_IS_APPROX(x = mLo.template selfadjointView<Lower>() * b, refX = refS * b);
-    VERIFY_IS_APPROX(x = mS.template selfadjointView<Upper | Lower>() * b, refX = refS * b);
+    VERIFY_IS_APPROX(x = fullView * b, refX = refS * b);
 
     VERIFY_IS_APPROX(x = b * mUp.template selfadjointView<Upper>(), refX = b * refS);
     VERIFY_IS_APPROX(x = b * mLo.template selfadjointView<Lower>(), refX = b * refS);
-    VERIFY_IS_APPROX(x = b * mS.template selfadjointView<Upper | Lower>(), refX = b * refS);
+    VERIFY_IS_APPROX(x = b * fullView, refX = b * refS);
 
     VERIFY_IS_APPROX(x.noalias() += mUp.template selfadjointView<Upper>() * b, refX += refS * b);
     VERIFY_IS_APPROX(x.noalias() -= mLo.template selfadjointView<Lower>() * b, refX -= refS * b);
-    VERIFY_IS_APPROX(x.noalias() += mS.template selfadjointView<Upper | Lower>() * b, refX += refS * b);
+    VERIFY_IS_APPROX(x.noalias() += fullView * b, refX += refS * b);
 
     DenseVector scale = DenseVector::Random(rows);
     VERIFY_IS_APPROX(x = mLo.template selfadjointView<Lower>() * scale.asDiagonal(), refX = refS * scale.asDiagonal());
     VERIFY_IS_APPROX(x = scale.asDiagonal() * mLo.template selfadjointView<Lower>(), refX = scale.asDiagonal() * refS);
     VERIFY_IS_APPROX(x = mUp.template selfadjointView<Upper>() * scale.asDiagonal(), refX = refS * scale.asDiagonal());
     VERIFY_IS_APPROX(x = scale.asDiagonal() * mUp.template selfadjointView<Upper>(), refX = scale.asDiagonal() * refS);
-    VERIFY_IS_APPROX(x = mS.template selfadjointView<Upper | Lower>() * scale.asDiagonal(),
-                     refX = refS * scale.asDiagonal());
-    VERIFY_IS_APPROX(x = scale.asDiagonal() * mS.template selfadjointView<Upper | Lower>(),
-                     refX = scale.asDiagonal() * refS);
+    VERIFY_IS_APPROX(x = fullView * scale.asDiagonal(), refX = refS * scale.asDiagonal());
+    VERIFY_IS_APPROX(x = scale.asDiagonal() * fullView, refX = scale.asDiagonal() * refS);
     // A diagonal without linear access.
     const DenseVector reversed = scale.reverse();
     VERIFY_IS_APPROX(x = mLo.template selfadjointView<Lower>() * scale.reverse().asDiagonal(),
@@ -510,10 +508,8 @@ void sparse_product() {
                      refX = refS * scale.asDiagonal());
     VERIFY_IS_APPROX(mSres = scale.asDiagonal() * mUp.template selfadjointView<Upper>(),
                      refX = scale.asDiagonal() * refS);
-    VERIFY_IS_APPROX(mSres = mS.template selfadjointView<Upper | Lower>() * scale.asDiagonal(),
-                     refX = refS * scale.asDiagonal());
-    VERIFY_IS_APPROX(mSres = scale.asDiagonal() * mS.template selfadjointView<Upper | Lower>(),
-                     refX = scale.asDiagonal() * refS);
+    VERIFY_IS_APPROX(mSres = fullView * scale.asDiagonal(), refX = refS * scale.asDiagonal());
+    VERIFY_IS_APPROX(mSres = scale.asDiagonal() * fullView, refX = scale.asDiagonal() * refS);
 
     // A diagonal without LinearAccessBit, next to a self-adjoint view and a sparse vector.
     {

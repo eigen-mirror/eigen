@@ -196,10 +196,7 @@ void sparse_dense_view_products(Index rows, Index size, bool compressed) {
   SparseType S(rows, size), T(size, rows);
   init_sparse_operand(referenceS, S, internal::random<Index>(0, numext::mini(rows, size) - 1), compressed);
   init_sparse_operand(referenceT, T, internal::random<Index>(0, numext::mini(rows, size) - 1), compressed);
-  // A real diagonal, as a self-adjoint matrix has: the imaginary part of a stored diagonal is read by the dense
-  // assignment of a self-adjoint view and ignored by the dense self-adjoint product kernel.
   DenseMatrix A = DenseMatrix::Random(size, size);
-  A.diagonal() = A.diagonal().real().template cast<Scalar>();
 
   check_view_products(S, T, referenceS, referenceT, A.template triangularView<Upper>());
   check_view_products(S, T, referenceS, referenceT, A.template triangularView<Lower>());
@@ -309,7 +306,6 @@ void sparse_dense_view_products(Index rows, Index size, bool compressed) {
   // A real sparse operand with a complex view, and the reverse.
   const SparseMatrix<RealScalar, Order, StorageIndex> realS = referenceS.real().sparseView();
   ComplexMatrix complexA = ComplexMatrix::Random(size, size);
-  complexA.diagonal() = complexA.diagonal().real().template cast<ComplexScalar>();
   VERIFY_IS_APPROX(ComplexMatrix(realS * complexA.template selfadjointView<Lower>()),
                    ComplexMatrix(referenceS.real() * dense_view(complexA.template selfadjointView<Lower>())));
   const SparseMatrix<ComplexScalar, Order, StorageIndex> complexT =

@@ -81,7 +81,7 @@ void sparse_permutations(const SparseMatrixType& ref) {
   OtherSparseMatrixType res;
   DenseMatrix mat_d = DenseMatrix::Zero(rows, cols), up_sym_d, lo_sym_d, res_d;
 
-  initSparse<Scalar>(density, mat_d, mat, 0);
+  initSparse<Scalar>(density, mat_d, mat, ForceNonZeroDiag);
 
   up = mat.template triangularView<Upper>();
   lo = mat.template triangularView<Lower>();
@@ -133,6 +133,10 @@ void sparse_permutations(const SparseMatrixType& ref) {
   VERIFY_TRANSPOSITION_COUNT(::eval(p * mat * p.inverse()), 0);
   res_d = (p * mat_d) * p.inverse();
   VERIFY(res.isApprox(res_d) && "p*mat*inv(p)");
+
+  VERIFY(is_sorted(res = mat.template selfadjointView<Upper | Lower>().twistedBy(p)));
+  res_d.diagonal() = res_d.diagonal().real().template cast<Scalar>();
+  VERIFY(res.isApprox(res_d) && "full selfadjoint permutation");
 
   VERIFY(is_sorted(res = mat.template selfadjointView<Upper>().twistedBy(p_null)));
   res_d = up_sym_d;
@@ -475,7 +479,6 @@ void sparse_selfadjoint_to_full() {
   using Src = SparseMatrix<Scalar, SrcOrder, StorageIndex>;
   using Dst = SparseMatrix<Scalar, DstOrder, StorageIndex>;
   using DenseMatrix = Matrix<Scalar, Dynamic, Dynamic>;
-  using RealScalar = typename NumTraits<Scalar>::Real;
   const Index n = 90;
   const Index lengths[] = {0, 1, 3, 7, 8, 9, 20, 40};
   DenseMatrix triangle = DenseMatrix::Zero(n, n), other = DenseMatrix::Zero(n, n);
@@ -484,7 +487,7 @@ void sparse_selfadjoint_to_full() {
     for (Index k = 0; k < length; ++k) {
       Index i = Mode == Lower ? j + k : j - k;
       if (i < 0 || i >= n || (i == j && j % 3 == 1)) continue;
-      triangle(i, j) = i == j ? Scalar(internal::random<RealScalar>(1, 2)) : internal::random<Scalar>();
+      triangle(i, j) = internal::random<Scalar>();
       if (i != j && k % 2 == 0) other(j, i) = internal::random<Scalar>();
     }
   }

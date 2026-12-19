@@ -251,7 +251,20 @@ void triangular_scalar_multiply_sfinae() {
   STATIC_CHECK((!has_diagonal_sum<UnitLowerView, DiagonalType>::value));
 }
 
-// view +/- diagonal keeps the view's mode; the dense value is the view of the dense sum.
+// A complex diagonal can break self-adjointness. All other supported sums keep the view's mode.
+template <unsigned int Mode, typename DiagonalScalar, typename Sum, typename MatrixType>
+void check_diagonal_sum_shape(const TriangularBase<Sum>& sum, const MatrixType& expected) {
+  STATIC_CHECK(((Mode & SelfAdjoint) == 0 || !NumTraits<DiagonalScalar>::IsComplex));
+  STATIC_CHECK((int(Sum::Mode) == int(Mode)));
+  VERIFY_IS_APPROX(sum.toDenseMatrix(), expected);
+}
+
+template <unsigned int Mode, typename DiagonalScalar, typename Sum, typename MatrixType>
+void check_diagonal_sum_shape(const MatrixBase<Sum>& sum, const MatrixType& expected) {
+  STATIC_CHECK(((Mode & SelfAdjoint) != 0 && NumTraits<DiagonalScalar>::IsComplex));
+  VERIFY_IS_APPROX(sum, expected);
+}
+
 template <unsigned int Mode, typename MatrixType>
 void triangular_diagonal_sum(const MatrixType& m) {
   using Scalar = typename MatrixType::Scalar;
@@ -264,8 +277,8 @@ void triangular_diagonal_sum(const MatrixType& m) {
   const MatrixType viewDense = view.toDenseMatrix();
   const MatrixType diagDense = d.asDiagonal().toDenseMatrix();
 
-  STATIC_CHECK((int(std::decay_t<decltype(view + d.asDiagonal())>::Mode) == int(Mode)));
-  STATIC_CHECK((int(std::decay_t<decltype(d.asDiagonal() - view)>::Mode) == int(Mode)));
+  check_diagonal_sum_shape<Mode, Scalar>(view + d.asDiagonal(), viewDense + diagDense);
+  check_diagonal_sum_shape<Mode, Scalar>(d.asDiagonal() - view, diagDense - viewDense);
 
   MatrixType result = view + d.asDiagonal();
   VERIFY_IS_APPROX(result, viewDense + diagDense);
@@ -275,13 +288,26 @@ void triangular_diagonal_sum(const MatrixType& m) {
   VERIFY_IS_APPROX(result, viewDense - diagDense);
   result = d.asDiagonal() - view;
   VERIFY_IS_APPROX(result, diagDense - viewDense);
-  result = (view + d.asDiagonal()).toDenseMatrix();
+  result = a;
+  result = internal::make_triangular_base_cwise_view<Mode>(result) + d.asDiagonal();
   VERIFY_IS_APPROX(result, viewDense + diagDense);
 
   // The dense operand of the lazy sum is the view's nested expression: its other triangle must not leak.
   const DiagonalMatrix<Scalar, MatrixType::RowsAtCompileTime> dm(d);
   result = view + dm;
   VERIFY_IS_APPROX(result, viewDense + diagDense);
+}
+
+template <typename Scalar, typename DiagonalScalar>
+void mixed_selfadjoint_diagonal_sum() {
+  const Matrix<Scalar, 2, 2> a = Matrix<Scalar, 2, 2>::Random();
+  const Matrix<DiagonalScalar, 2, 1> d = Matrix<DiagonalScalar, 2, 1>::Random();
+  const auto view = a.template selfadjointView<Lower>();
+  const Matrix2cd h = view.toDenseMatrix().template cast<std::complex<double>>();
+  const Matrix2cd diag = d.template cast<std::complex<double>>().asDiagonal();
+  constexpr unsigned int mode = Lower | SelfAdjoint;
+  check_diagonal_sum_shape<mode, DiagonalScalar>(view + d.asDiagonal(), h + diag);
+  check_diagonal_sum_shape<mode, DiagonalScalar>(d.asDiagonal() - view, diag - h);
 }
 
 // dense +/- view is a lazy dense expression. Its value is the dense sum with the densified view: zero outside a
@@ -1161,6 +1187,8 @@ EIGEN_DECLARE_TEST(triangular) {
   CALL_SUBTEST_3((triangular_solve_singular_zero_rhs<double, RowMajor>()));
   CALL_SUBTEST_3((triangular_solve_nonzero_rhs_zero_quotient<double, ColMajor>()));
   CALL_SUBTEST_3((triangular_solve_nonzero_rhs_zero_quotient<double, RowMajor>()));
+  CALL_SUBTEST_4((mixed_selfadjoint_diagonal_sum<std::complex<double>, double>()));
+  CALL_SUBTEST_4((mixed_selfadjoint_diagonal_sum<double, std::complex<double>>()));
   CALL_SUBTEST_4((triangular_solve_singular_zero_rhs<std::complex<float>, ColMajor>()));
   CALL_SUBTEST_4((triangular_solve_singular_zero_rhs<std::complex<float>, RowMajor>()));
   CALL_SUBTEST_4((triangular_solve_nonzero_rhs_zero_quotient<std::complex<float>, ColMajor>()));

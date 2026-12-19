@@ -162,7 +162,7 @@ inline bool getMarketHeader(const std::string& filename, int& sym, bool& iscompl
   if (substr[3].compare("complex") == 0) iscomplex = true;
   if (substr[4].compare("symmetric") == 0)
     sym = Symmetric;
-  else if (substr[4].compare("Hermitian") == 0)
+  else if (substr[4] == "Hermitian" || substr[4] == "hermitian")
     sym = SelfAdjoint;
 
   return true;
