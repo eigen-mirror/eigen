@@ -108,27 +108,33 @@
 #define EIGEN_AOCL_USE_BLIS_MT 1  // Enable multithreaded BLIS
 #endif
 
-// Handle standalone EIGEN_USE_AOCL_VML flag
-#ifndef EIGEN_USE_AOCL_VML
-#ifdef EIGEN_USE_AOCL_ALL
-#define EIGEN_USE_AOCL_VML
-#endif
-#ifdef EIGEN_USE_AOCL_MT
-#define EIGEN_USE_AOCL_VML
-#endif
-#endif
-
-// Configuration constants - define these for any AOCL usage
-#ifndef EIGEN_AOCL_VML_THRESHOLD
-#define EIGEN_AOCL_VML_THRESHOLD 128  // Threshold for VML dispatch
-#endif
-
 #ifndef AOCL_SIMD_WIDTH
 #define AOCL_SIMD_WIDTH 8  // AVX-512: 512 bits / 64 bits per double
 #endif
 
+// Include CBLAS headers when BLAS is enabled
+#ifdef EIGEN_USE_AOCL_BLAS
+#if defined(__has_include)
+#if __has_include("cblas.h")
+#include "cblas.h"
+#elif __has_include("blis.h")
+#include "blis.h"
+#endif
+#else
+// Fallback
+#include "cblas.h"
+#endif
+#endif
+
+#endif  // EIGEN_USE_AOCL_ALL || EIGEN_USE_AOCL_MT
+
+// EIGEN_USE_AOCL_ALL and EIGEN_USE_AOCL_MT define EIGEN_USE_AOCL_VML above; a user can also define it alone.
+#ifdef EIGEN_USE_AOCL_VML
+#ifndef EIGEN_AOCL_VML_THRESHOLD
+#define EIGEN_AOCL_VML_THRESHOLD 128  // Threshold for VML dispatch
+#endif
+
 // Include AOCL Math Library headers for VML
-#if defined(EIGEN_USE_AOCL_VML) || defined(EIGEN_USE_AOCL_ALL) || defined(EIGEN_USE_AOCL_MT)
 #if defined(__has_include)
 #if __has_include("amdlibm.h")
 #include "amdlibm.h"
@@ -147,22 +153,6 @@
 #endif
 #include "amdlibm_vec.h"
 #endif
-#endif
-
-// Include CBLAS headers when BLAS is enabled
-#ifdef EIGEN_USE_AOCL_BLAS
-#if defined(__has_include)
-#if __has_include("cblas.h")
-#include "cblas.h"
-#elif __has_include("blis.h")
-#include "blis.h"
-#endif
-#else
-// Fallback
-#include "cblas.h"
-#endif
-#endif
-
-#endif  // EIGEN_USE_AOCL_ALL || EIGEN_USE_AOCL_MT
+#endif  // EIGEN_USE_AOCL_VML
 
 #endif  // EIGEN_AOCL_SUPPORT_H

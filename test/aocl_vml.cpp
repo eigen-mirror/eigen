@@ -37,12 +37,20 @@ EIGEN_TEST_AOCL_BINARY_STUB(amd_vrda_fmax, std::fmax)
 EIGEN_TEST_AOCL_BINARY_STUB(amd_vrda_fmin, std::fmin)
 #endif
 
+// Part 3 enables the vector math library alone, which doc/UsingAOCL.dox documents next to EIGEN_USE_AOCL_ALL.
+#ifdef EIGEN_TEST_PART_3
+#define EIGEN_USE_AOCL_VML
+#else
 #define EIGEN_USE_AOCL_ALL
+#endif
 #include "main.h"
 
 // Assignment to a plain object resizes it, as without AOCL.
 template <int>
 void aocl_vml_resize() {
+  using BelowThreshold = Matrix<double, EIGEN_AOCL_VML_THRESHOLD - 1, 1>;
+  STATIC_CHECK((internal::aocl_assign_traits<VectorXd, VectorXd>::EnableAoclVML));
+  STATIC_CHECK(!(internal::aocl_assign_traits<BelowThreshold, BelowThreshold>::EnableAoclVML));
   const Index n = 2 * EIGEN_AOCL_VML_THRESHOLD + 1;
   const VectorXd x = VectorXd::Random(n), y = VectorXd::Random(n);
   VectorXd r;
@@ -89,4 +97,6 @@ void aocl_vml_non_contiguous() {
 EIGEN_DECLARE_TEST(aocl_vml) {
   CALL_SUBTEST_1(aocl_vml_resize<0>());
   CALL_SUBTEST_2(aocl_vml_non_contiguous<0>());
+  CALL_SUBTEST_3(aocl_vml_resize<1>());
+  CALL_SUBTEST_3(aocl_vml_non_contiguous<1>());
 }
