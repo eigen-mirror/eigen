@@ -16,10 +16,10 @@
 # heuristic <root>/<Module> for deeply-nested files (e.g. arch-specific
 # backends) that don't carry their own directive.
 #
-# Some headers are included by their module only when an EIGEN_USE_* macro
-# is defined; Eigen/LU, for example, includes PartialPivLU_LAPACKE.h only
-# with EIGEN_USE_LAPACKE. The driver defines such macros first, as listed by
-# scripts/clang_tidy_hook.py --gate-macros.
+# Some headers are included by their module only under a backend macro, such
+# as EIGEN_USE_LAPACKE for PartialPivLU_LAPACKE.h or EIGEN_FFTW_DEFAULT for
+# fftw_impl.h. The driver defines the macros that
+# scripts/clang_tidy_hook.py --gate-macros lists.
 #
 # ISA backends under arch/<ISA>/ are the exception: they only compile with the
 # -march/-mcpu flags that select them, which this job does not pass, so forcing

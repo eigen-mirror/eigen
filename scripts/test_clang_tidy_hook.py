@@ -101,6 +101,10 @@ def test_tidy_target():
         assert open(driver).read() == ("#define EIGEN_USE_LAPACKE\n"
                                        "#include <Eigen/LU>\n"
                                        "#include <Eigen/src/LU/PartialPivLU_LAPACKE.h>\n")
+        driver = tidy_target("contrib/Eigen/src/FFT/fftw_impl.h", tmp)
+        assert open(driver).read() == ("#define EIGEN_FFTW_DEFAULT\n"
+                                       "#include <contrib/Eigen/FFT>\n"
+                                       "#include <contrib/Eigen/src/FFT/fftw_impl.h>\n")
         # An ISA backend's gate is not read.
         driver = tidy_target("Eigen/src/Core/arch/SYCL/PacketMath.h", tmp)
         assert open(driver).read() == ("#include <Eigen/Core>\n"
@@ -116,6 +120,11 @@ def test_gate_macros():
     assert gate_macros("Eigen/Core", "Eigen/src/LAPACKESupport/lapacke.h") == ["EIGEN_USE_LAPACKE"]
     assert gate_macros("Eigen/LU", "Eigen/src/LU/PartialPivLU.h") == []
     assert gate_macros("Eigen/NoSuchModule", "Eigen/src/NoSuchModule/X.h") == []
+    # The FFT backends: an #ifdef arm, three #elif arms and the #else default.
+    for backend, macro in (("fftw", "EIGEN_FFTW_DEFAULT"), ("imklfft", "EIGEN_MKL_DEFAULT"),
+                           ("pocketfft", "EIGEN_POCKETFFT_DEFAULT"), ("duccfft", "EIGEN_DUCCFFT_DEFAULT")):
+        assert gate_macros("contrib/Eigen/FFT", "contrib/Eigen/src/FFT/%s_impl.h" % backend) == [macro], backend
+    assert gate_macros("contrib/Eigen/FFT", "contrib/Eigen/src/FFT/kissfft_impl.h") == []
     with tempfile.TemporaryDirectory(prefix="gate_macros_test_") as tmp:
         os.makedirs(os.path.join(tmp, "Eigen"))
         with open(os.path.join(tmp, "Eigen", "M"), "w") as handle:
@@ -136,6 +145,36 @@ def test_gate_macros():
         assert gate_macros("Eigen/M", "Eigen/src/M/AB.h", tmp) == ["EIGEN_USE_A", "EIGEN_USE_B"]
         assert gate_macros("Eigen/M", "Eigen/src/M/NotA.h", tmp) == []
         assert gate_macros("Eigen/M", "Eigen/src/M/CD.h", tmp) == []
+        with open(os.path.join(tmp, "Eigen", "N"), "w") as handle:
+            handle.write("#if defined EIGEN_X_DEFAULT\n"
+                         "#include \"src/N/X.h\"\n"
+                         "#elif defined EIGEN_Y_DEFAULT\n"
+                         "#include \"src/N/Y.h\"\n"
+                         "#elif defined( EIGEN_USE_Z )\n"
+                         "#include \"src/N/Z.h\"\n"
+                         "#ifdef EIGEN_X_DEFAULT\n"
+                         "#include \"src/N/ZX.h\"\n"
+                         "#endif\n"
+                         "#else\n"
+                         "#include \"src/N/Fallback.h\"\n"
+                         "#endif\n"
+                         "#if EIGEN_COMP_MSVC\n"
+                         "#elif defined EIGEN_USE_W\n"
+                         "#include \"src/N/W.h\"\n"
+                         "#endif\n"
+                         "#if defined EIGEN_VECTORIZE_AVX\n"
+                         "#include \"src/N/Avx.h\"\n"
+                         "#endif\n")
+        assert gate_macros("Eigen/N", "Eigen/src/N/X.h", tmp) == ["EIGEN_X_DEFAULT"]
+        assert gate_macros("Eigen/N", "Eigen/src/N/Y.h", tmp) == ["EIGEN_Y_DEFAULT"]
+        assert gate_macros("Eigen/N", "Eigen/src/N/Z.h", tmp) == ["EIGEN_USE_Z"]
+        # Defining EIGEN_X_DEFAULT would take the chain's first arm instead.
+        assert gate_macros("Eigen/N", "Eigen/src/N/ZX.h", tmp) == []
+        assert gate_macros("Eigen/N", "Eigen/src/N/Fallback.h", tmp) == []
+        # An earlier arm that tests anything else can be true on its own.
+        assert gate_macros("Eigen/N", "Eigen/src/N/W.h", tmp) == []
+        # A macro that the target sets is not a backend switch.
+        assert gate_macros("Eigen/N", "Eigen/src/N/Avx.h", tmp) == []
 
 
 def test_compile_args():

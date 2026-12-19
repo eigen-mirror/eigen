@@ -16,9 +16,11 @@ umbrella first and then the edited header.  The umbrella name is read from the
 ``#error "Please include <X>"`` directive.  This mirrors what
 ``ci/scripts/run-clang-tidy.sh`` does for merge requests.  Including the edited
 header explicitly also covers a new header that the umbrella does not export
-yet.  If the umbrella includes the header only when an ``EIGEN_USE_*`` macro is
-defined, as ``Eigen/LU`` does ``PartialPivLU_LAPACKE.h``, the driver defines it
-first; ``--gate-macros`` prints those macros for the CI script.
+yet.  If the umbrella includes the header only when a backend macro is
+defined, as ``Eigen/LU`` does ``PartialPivLU_LAPACKE.h`` under
+``EIGEN_USE_LAPACKE`` and ``contrib/Eigen/FFT`` does ``fftw_impl.h`` under
+``EIGEN_FFTW_DEFAULT``, the driver defines it first; ``--gate-macros`` prints
+those macros for the CI script.
 
 LLVM's ``clang-tidy-diff.py`` cannot replace this routing: it invokes changed
 headers directly, which trips Eigen's internal-header guard, and a PostToolUse
@@ -67,7 +69,13 @@ EXTERNAL_DEP_MODULES = ("AccelerateSupport", "CholmodSupport", "KLUSupport", "Me
                         "UmfPackSupport")
 PLEASE_INCLUDE = re.compile(r'"Please include ([^ "]+)')
 ISA_BACKEND = re.compile(r"/arch/(?!Default/)[^/]+/")
-GATE_CONDITION = re.compile(r"#\s*(?:ifdef\s+(EIGEN_USE_\w+)|if\s+defined\s*\(\s*(EIGEN_USE_\w+)\s*\))$")
+# Macros a user defines to select an optional backend: EIGEN_USE_LAPACKE and the
+# like, and the FFT module's EIGEN_FFTW_DEFAULT and siblings.  Macros that the
+# compiler or the target sets, such as EIGEN_GPUCC or EIGEN_VECTORIZE_AVX, are
+# not among them: defining one would misconfigure the module.
+BACKEND_MACRO = r"(EIGEN_USE_\w+|EIGEN_\w+_DEFAULT)"
+GATE_CONDITION = re.compile(
+    r"#\s*(?:ifdef\s+{0}|(?:el)?if\s+defined(?:\s*\(\s*{0}\s*\)|\s+{0}))$".format(BACKEND_MACRO))
 TIMEOUT_SECONDS = 30
 # The files one commit-time hook run lints: each takes up to TIMEOUT_SECONDS,
 # and .claude/settings.json and .codex/hooks.json give the whole hook 300 s.
@@ -104,14 +112,19 @@ def umbrella_for(rel_path, root=REPO_ROOT):
 
 
 def gate_macros(umbrella, rel_path, root=REPO_ROOT):
-    """Return the ``EIGEN_USE_*`` macros ``umbrella`` needs to include ``rel_path``.
+    """Return the backend macros ``umbrella`` needs defined to include ``rel_path``.
 
     ``Eigen/LU`` includes ``PartialPivLU_LAPACKE.h``, and the
     ``lapacke_helpers.h`` that declares its ``lapack_int``, only inside
     ``#ifdef EIGEN_USE_LAPACKE``; without the macro the header does not
-    compile.  Only the plain forms ``#ifdef EIGEN_USE_X`` and ``#if
-    defined(EIGEN_USE_X)`` count, and only when the include is in the ``#if``
-    branch, not an ``#elif`` or ``#else``.
+    compile.  ``contrib/Eigen/FFT`` likewise includes ``pocketfft_impl.h``,
+    after the ``<pocketfft_hdronly.h>`` it needs, only in its ``#elif defined
+    EIGEN_POCKETFFT_DEFAULT`` arm.
+
+    Only a ``BACKEND_MACRO`` tested alone counts: ``#ifdef X``, ``#if defined
+    X`` or ``#if defined(X)``.  An ``#elif`` arm of that form counts when every
+    earlier arm of its chain also does, because those macros stay undefined
+    unless the driver defines them; an ``#else`` arm never counts.
     """
     target = os.path.relpath(rel_path, os.path.dirname(umbrella))
     try:
@@ -119,20 +132,33 @@ def gate_macros(umbrella, rel_path, root=REPO_ROOT):
             lines = handle.read().splitlines()
     except OSError:
         return []
+
+    def gate_of(directive):
+        gate = GATE_CONDITION.match(directive)
+        return gate and next(macro for macro in gate.groups() if macro)
+
+    # One (macro the open arm needs, macros of the chain's earlier arms) pair per
+    # open #if; the second is None once an earlier arm tested anything else.
     stack = []
     for line in lines:
         directive = re.sub(r"/\*.*?\*/|//.*", "", line).strip()
         if re.match(r"#\s*if", directive):
-            gate = GATE_CONDITION.match(directive)
-            stack.append(gate and (gate.group(1) or gate.group(2)))
-        elif re.match(r"#\s*(elif|else)", directive) and stack:
-            stack[-1] = None
+            stack.append((gate_of(directive), ()))
+        elif re.match(r"#\s*elif", directive) and stack:
+            gate, earlier = stack[-1]
+            earlier = earlier + (gate,) if gate and earlier is not None else None
+            stack[-1] = (gate_of(directive) if earlier is not None else None, earlier)
+        elif re.match(r"#\s*else", directive) and stack:
+            stack[-1] = (None, None)
         elif re.match(r"#\s*endif", directive) and stack:
             stack.pop()
         else:
             include = re.match(r'#\s*include\s*"([^"]+)"', directive)
             if include and os.path.normpath(include.group(1)) == target:
-                return [macro for macro in stack if macro]
+                macros = [gate for gate, _ in stack if gate]
+                # Defining a macro an earlier arm tests would select that arm.
+                excluded = {macro for _, earlier in stack if earlier for macro in earlier}
+                return [] if excluded.intersection(macros) else macros
     return []
 
 
@@ -345,7 +371,7 @@ def main():
     mode.add_argument("--diff", metavar="BASE", help="lint lines added since merge-base(BASE, HEAD)")
     add_hook_arguments(mode)
     mode.add_argument("--gate-macros", nargs=2, metavar=("UMBRELLA", "HEADER"),
-                      help="print the EIGEN_USE_* macros UMBRELLA needs defined to include HEADER, one per line")
+                      help="print the backend macros UMBRELLA needs defined to include HEADER, one per line")
     parser.add_argument("-b", "--binary", metavar="CLANG_TIDY",
                         help="clang-tidy executable to use, as a PATH name or a full path "
                              "(e.g. clang-tidy-19 from LLVM's version-suffixed packages); "
