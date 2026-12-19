@@ -64,6 +64,23 @@ EIGEN_DEVICE_FUNC inline IndexDest convert_index(const IndexSrc& idx) {
   return convert_index_impl<IndexDest, IndexSrc>::run(idx);
 }
 
+// Custom scalars may construct directly from an index but not from their real type.
+template <typename Scalar, typename IndexType>
+struct scalar_index_argument {
+  using type = IndexType;
+};
+
+template <typename Real, typename IndexType>
+struct scalar_index_argument<std::complex<Real>, IndexType> {
+  using type = Real;
+};
+
+template <typename Scalar, typename IndexType>
+EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE Scalar scalar_from_index(IndexType value) {
+  using Arg = typename scalar_index_argument<Scalar, IndexType>::type;
+  return Scalar(static_cast<Arg>(value));
+}
+
 // true if both types are not valid index types
 template <typename RowIndices, typename ColIndices>
 struct valid_indexed_view_overload : bool_constant<!(internal::is_valid_index_type<RowIndices>::value &&

@@ -12,6 +12,7 @@
 #ifndef EIGEN_SPARSE_MARKET_IO_H
 #define EIGEN_SPARSE_MARKET_IO_H
 
+#include <cstring>
 #include <iostream>
 #include <vector>
 
@@ -197,20 +198,21 @@ bool loadMarket(SparseMatrixType& mat, const std::string& filename) {
   Index M(-1), N(-1), NNZ(-1);
   Index count = 0;
   while (input.getline(buffer, maxBuffersize)) {
-    // skip comments
-    // NOTE An appropriate test should be done on the header to get the symmetry
-    if (buffer[0] == '%') continue;
-
     if (!readsizes) {
-      std::stringstream line(buffer);
-      line >> M >> N >> NNZ;
+      // A UTF-8 byte order mark may precede the Matrix Market header.
+      const char* text = buffer;
+      if (std::strncmp(text, "\xEF\xBB\xBF", 3) == 0) text += 3;
+      std::stringstream line(text);
+      if ((line >> std::ws).eof() || line.peek() == '%') continue;
+      if (!(line >> M >> N >> NNZ) || NNZ < 0) return false;
       if (M > 0 && N > 0) {
         readsizes = true;
         mat.resize(M, N);
         mat.reserve(NNZ);
-        elements.reserve(NNZ);
+        elements.reserve(static_cast<std::size_t>(NNZ));
       }
     } else {
+      if (buffer[0] == '%') continue;
       StorageIndex i(-1), j(-1);
       Scalar value;
       internal::GetMarketLine(buffer, i, j, value);

@@ -39,7 +39,7 @@ void verify_polynomial_exactness(const ArrayBase<Derived>& points) {
   }
 
   Scalar fact(1);
-  for (Index i = 2; i <= Derivative; ++i) fact *= Scalar(i);
+  for (Index i = 2; i <= Derivative; ++i) fact *= Scalar(typename NumTraits<Scalar>::Real(i));
 
   Scalar term[Size];
   for (Index i = 0; i < Size; ++i) term[i] = Scalar(1);

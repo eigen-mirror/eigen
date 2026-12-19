@@ -165,15 +165,15 @@ namespace internal {
 
 // Every 1-D backend takes an int length. Check before resizing or doubling a half spectrum.
 template <typename Size>
-inline int fft_length(Size size, bool half_spectrum = false) {
+inline Index fft_length(Size size, bool half_spectrum = false) {
   using Wide = std::common_type_t<Size, Index, int>;
   constexpr Wide limit = (std::min)(Wide(NumTraits<int>::highest()), Wide(NumTraits<Index>::highest()));
   if (half_spectrum && size > 0) {
     if (Wide(size) - 1 > limit / 2) throw_std_bad_alloc();
-    return 2 * static_cast<int>(size - 1);
+    return static_cast<Index>(2 * (Wide(size) - 1));
   }
   if (Wide(size) > limit) throw_std_bad_alloc();
-  return static_cast<int>(size);
+  return static_cast<Index>(size);
 }
 
 // Plain type and shape of the value a proxy evaluates to. The length of a transform is set by nfft at
@@ -333,13 +333,13 @@ class FFT {
 
   inline void fwd(Complex* dst, const Scalar* src, Index nfft) {
     if (nfft <= 0) return;  // the backends cannot plan an empty transform
-    m_impl.fwd(dst, src, internal::fft_length(nfft));
+    m_impl.fwd(dst, src, static_cast<int>(internal::fft_length(nfft)));
     if (HasFlag(HalfSpectrum) == false) ReflectSpectrum(dst, nfft);
   }
 
   inline void fwd(Complex* dst, const Complex* src, Index nfft) {
     if (nfft <= 0) return;
-    m_impl.fwd(dst, src, internal::fft_length(nfft));
+    m_impl.fwd(dst, src, static_cast<int>(internal::fft_length(nfft)));
   }
 
 #if defined EIGEN_FFTW_DEFAULT || defined EIGEN_POCKETFFT_DEFAULT || defined EIGEN_DUCCFFT_DEFAULT || \
@@ -424,14 +424,14 @@ class FFT {
 
   inline void inv(Complex* dst, const Complex* src, Index nfft) {
     if (nfft <= 0) return;
-    m_impl.inv(dst, src, internal::fft_length(nfft));
-    if (HasFlag(Unscaled) == false) scale(dst, Scalar(1. / nfft), nfft);  // scale the time series
+    m_impl.inv(dst, src, static_cast<int>(internal::fft_length(nfft)));
+    if (HasFlag(Unscaled) == false) scale(dst, Scalar(1. / static_cast<double>(nfft)), nfft);  // scale the time series
   }
 
   inline void inv(Scalar* dst, const Complex* src, Index nfft) {
     if (nfft <= 0) return;
-    m_impl.inv(dst, src, internal::fft_length(nfft));
-    if (HasFlag(Unscaled) == false) scale(dst, Scalar(1. / nfft), nfft);  // scale the time series
+    m_impl.inv(dst, src, static_cast<int>(internal::fft_length(nfft)));
+    if (HasFlag(Unscaled) == false) scale(dst, Scalar(1. / static_cast<double>(nfft)), nfft);  // scale the time series
   }
 
   /** Inverse transform of the vector \a src into \a dst, of length \a nfft (default: the length implied by \a src).
@@ -530,7 +530,7 @@ class FFT {
   inline void inv(std::vector<Output_>& dst, const std::vector<Complex>& src, Index nfft = -1) {
     nfft = nfft < 1 ? internal::fft_length(src.size(), NumTraits<Output_>::IsComplex == 0 && HasFlag(HalfSpectrum))
                     : internal::fft_length(nfft);
-    dst.resize(nfft);
+    dst.resize(static_cast<std::size_t>(nfft));
     inv(dst.data(), src.data(), nfft);
   }
 

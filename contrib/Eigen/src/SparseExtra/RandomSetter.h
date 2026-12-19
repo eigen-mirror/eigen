@@ -182,7 +182,7 @@ class RandomSetter {
     const Index innerSize = SwapStorage ? target.outerSize() : target.innerSize();
     m_outerPackets = outerSize >> OuterPacketBits;
     if (outerSize & OuterPacketMask) m_outerPackets += 1;
-    m_hashmaps = new HashMapType[m_outerPackets];
+    m_hashmaps = new HashMapType[static_cast<std::size_t>(m_outerPackets)];
     // compute number of bits needed to store inner indices
     Index aux = innerSize - 1;
     m_keyBitsOffset = 0;

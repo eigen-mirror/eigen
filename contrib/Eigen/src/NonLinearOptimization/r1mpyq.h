@@ -22,9 +22,9 @@ void r1mpyq(MatrixBase<Derived> &a_, const std::vector<JacobiRotation<Scalar> > 
   const Index n = a.cols();
 
   /*     apply the first set of givens rotations to a. */
-  for (Index j = n - 2; j >= 0; --j) a.applyOnTheRight(j, n - 1, v_givens[j]);
+  for (Index j = n - 2; j >= 0; --j) a.applyOnTheRight(j, n - 1, v_givens[static_cast<std::size_t>(j)]);
   /*     apply the second set of givens rotations to a. */
-  for (Index j = 0; j < n - 1; ++j) a.applyOnTheRight(j, n - 1, w_givens[j].transpose());
+  for (Index j = 0; j < n - 1; ++j) a.applyOnTheRight(j, n - 1, w_givens[static_cast<std::size_t>(j)].transpose());
 }
 
 }  // end namespace internal

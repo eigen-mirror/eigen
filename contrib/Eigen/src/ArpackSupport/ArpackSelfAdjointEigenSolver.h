@@ -602,8 +602,8 @@ ArpackGeneralizedSelfAdjointEigenSolver<MatrixType, MatrixSolver, BisSPD>::compu
         m_eigenvectorsOk = true;
       }
 
-      m_nbrIterations = iparam[2];
-      m_nbrConverged = iparam[4];
+      m_nbrIterations = static_cast<std::size_t>(iparam[2]);
+      m_nbrConverged = static_cast<std::size_t>(iparam[4]);
 
       m_info = Success;
     }

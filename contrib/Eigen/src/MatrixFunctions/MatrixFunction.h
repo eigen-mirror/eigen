@@ -163,7 +163,7 @@ void matrix_function_compute_cluster_size(const ListOfClusters& clusters, Matrix
   clusterSize.setZero(numClusters);
   Index clusterIndex = 0;
   for (typename ListOfClusters::const_iterator cluster = clusters.begin(); cluster != clusters.end(); ++cluster) {
-    clusterSize[clusterIndex] = cluster->size();
+    clusterSize[clusterIndex] = internal::convert_index<Index>(cluster->size());
     ++clusterIndex;
   }
 }

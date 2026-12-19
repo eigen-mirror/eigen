@@ -216,12 +216,18 @@ void check_global_interpolation_with_derivatives2d() {
   Eigen::ChordLengths(points, knots);
 
   ArrayXXd derivatives = ArrayXXd::Random(dimension, numPoints);
-  VectorXd derivativeIndices(numPoints);
+  VectorX<DenseIndex> derivativeIndices(numPoints);
 
-  for (Eigen::DenseIndex i = 0; i < numPoints; ++i) derivativeIndices(i) = static_cast<double>(i);
+  for (Eigen::DenseIndex i = 0; i < numPoints; ++i) derivativeIndices(i) = i;
 
   const Spline2d spline =
       SplineFitting<Spline2d>::InterpolateWithDerivatives(points, derivatives, derivativeIndices, degree);
+
+  const VectorXd floatingIndices = derivativeIndices.cast<double>();
+  const Spline2d floatingSpline =
+      SplineFitting<Spline2d>::InterpolateWithDerivatives(points, derivatives, floatingIndices, degree);
+  VERIFY_IS_APPROX(spline.knots(), floatingSpline.knots());
+  VERIFY_IS_APPROX(spline.ctrls(), floatingSpline.ctrls());
 
   for (Eigen::DenseIndex i = 0; i < points.cols(); ++i) {
     PointType point = spline(knots(i));

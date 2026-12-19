@@ -315,7 +315,7 @@ class Bccb : public EigenBase<Bccb<Scalar_, BlockSize_, NumBlocks_>> {
     const RealVector mods = s.cwiseAbs();
     const std::vector<Index> perm = internal::structured_svd_permutation(mods);
     RealVector sv(s.size());
-    for (Index t = 0; t < s.size(); ++t) sv[t] = mods[perm[t]];
+    for (Index t = 0; t < s.size(); ++t) sv[t] = mods[perm[static_cast<std::size_t>(t)]];
     return sv;
   }
 
@@ -329,9 +329,10 @@ class Bccb : public EigenBase<Bccb<Scalar_, BlockSize_, NumBlocks_>> {
     const std::vector<Index> perm = internal::structured_svd_permutation(mods);
     ComplexMatrix U(N, N);
     for (Index t = 0; t < N; ++t) {
-      fourierColumn(U, perm[t] / n2, perm[t] % n2, t);
-      const RealScalar a = mods[perm[t]];
-      if (a > RealScalar(0)) U.col(t) *= s[perm[t]] / a;
+      const Index k = perm[static_cast<std::size_t>(t)];
+      fourierColumn(U, k / n2, k % n2, t);
+      const RealScalar a = mods[k];
+      if (a > RealScalar(0)) U.col(t) *= s[k] / a;
     }
     return U;
   }
@@ -344,7 +345,10 @@ class Bccb : public EigenBase<Bccb<Scalar_, BlockSize_, NumBlocks_>> {
     const ComplexVector s = eigenvalues();
     const std::vector<Index> perm = internal::structured_svd_permutation(RealVector(s.cwiseAbs()));
     ComplexMatrix V(N, N);
-    for (Index t = 0; t < N; ++t) fourierColumn(V, perm[t] / n2, perm[t] % n2, t);
+    for (Index t = 0; t < N; ++t) {
+      const Index k = perm[static_cast<std::size_t>(t)];
+      fourierColumn(V, k / n2, k % n2, t);
+    }
     return V;
   }
 

@@ -384,8 +384,8 @@ struct lmstr_functor : Functor<double> {
     double tmp1, tmp2, tmp3, tmp4;
 
     VectorXd::Index i = rownb - 2;
-    tmp1 = i + 1;
-    tmp2 = 16 - i - 1;
+    tmp1 = double(i + 1);
+    tmp2 = double(16 - i - 1);
     tmp3 = (i >= 8) ? tmp2 : tmp1;
     tmp4 = (x[1] * tmp2 + x[2] * tmp3);
     tmp4 = tmp4 * tmp4;
@@ -593,7 +593,7 @@ void testR1mpyq() {
     for (Index j = 0; j < n; ++j) a(i, j) = 1. + double(i) + 10. * double(j);
 
   std::vector<JacobiRotation<double> > v_givens(n), w_givens(n);
-  for (Index j = 0; j + 1 < n; ++j) {
+  for (std::size_t j = 0; j + 1 < v_givens.size(); ++j) {
     v_givens[j].makeGivens(1. + double(j), 2. - .5 * double(j));
     w_givens[j].makeGivens(.5 * double(j) - 1., 3. + double(j));
   }
@@ -603,14 +603,16 @@ void testR1mpyq() {
   MatrixXd expected = a;
   for (Index j = n - 2; j >= 0; --j)
     for (Index i = 0; i < n; ++i) {
-      const double temp = v_givens[j].c() * expected(i, j) - v_givens[j].s() * expected(i, n - 1);
-      expected(i, n - 1) = v_givens[j].s() * expected(i, j) + v_givens[j].c() * expected(i, n - 1);
+      const auto &rotation = v_givens[static_cast<std::size_t>(j)];
+      const double temp = rotation.c() * expected(i, j) - rotation.s() * expected(i, n - 1);
+      expected(i, n - 1) = rotation.s() * expected(i, j) + rotation.c() * expected(i, n - 1);
       expected(i, j) = temp;
     }
   for (Index j = 0; j + 1 < n; ++j)
     for (Index i = 0; i < n; ++i) {
-      const double temp = w_givens[j].c() * expected(i, j) + w_givens[j].s() * expected(i, n - 1);
-      expected(i, n - 1) = -w_givens[j].s() * expected(i, j) + w_givens[j].c() * expected(i, n - 1);
+      const auto &rotation = w_givens[static_cast<std::size_t>(j)];
+      const double temp = rotation.c() * expected(i, j) + rotation.s() * expected(i, n - 1);
+      expected(i, n - 1) = -rotation.s() * expected(i, j) + rotation.c() * expected(i, n - 1);
       expected(i, j) = temp;
     }
 

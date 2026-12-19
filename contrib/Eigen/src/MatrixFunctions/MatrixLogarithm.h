@@ -136,9 +136,7 @@ void matrix_log_compute_pade(MatrixType& result, const MatrixType& T, int degree
   const int minPadeDegree = 3;
   const int maxPadeDegree = 11;
   eigen_assert(degree >= minPadeDegree && degree <= maxPadeDegree);
-  // FIXME: This creates float-conversion warnings if these are enabled.
-  // Either manually convert each value, or disable the warning locally
-  const RealScalar nodes[][maxPadeDegree] = {
+  static constexpr long double nodes[][maxPadeDegree] = {
       {0.1127016653792583114820734600217600L, 0.5000000000000000000000000000000000L,  // degree 3
        0.8872983346207416885179265399782400L},
       {0.0694318442029737123880267555535953L, 0.3300094782075718675986671204483777L,  // degree 4
@@ -174,7 +172,7 @@ void matrix_log_compute_pade(MatrixType& result, const MatrixType& T, int degree
        0.8650760027870246620467081260155767L, 0.9435312998840476495375788846519636L,
        0.9891143290730284964019690005614287L}};
 
-  const RealScalar weights[][maxPadeDegree] = {
+  static constexpr long double weights[][maxPadeDegree] = {
       {0.2777777777777777777777777777777778L, 0.4444444444444444444444444444444444L,  // degree 3
        0.2777777777777777777777777777777778L},
       {0.1739274225687269286865319746109997L, 0.3260725774312730713134680253890003L,  // degree 4
@@ -213,8 +211,8 @@ void matrix_log_compute_pade(MatrixType& result, const MatrixType& T, int degree
   MatrixType TminusI = T - MatrixType::Identity(T.rows(), T.rows());
   result.setZero(T.rows(), T.rows());
   for (int k = 0; k < degree; ++k) {
-    RealScalar weight = weights[degree - minPadeDegree][k];
-    RealScalar node = nodes[degree - minPadeDegree][k];
+    const RealScalar weight = RealScalar(weights[degree - minPadeDegree][k]);
+    const RealScalar node = RealScalar(nodes[degree - minPadeDegree][k]);
     result +=
         weight *
         (MatrixType::Identity(T.rows(), T.rows()) + node * TminusI).template triangularView<Upper>().solve(TminusI);

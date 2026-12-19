@@ -35,35 +35,36 @@ struct kiss_cpx_fft {
 
   static const Scalar m_pi4;  // constant pi / 4
 
-  inline void make_twiddles(int nfft, bool inverse) {
+  inline void make_twiddles(int length, bool inverse) {
+    const auto nfft = static_cast<std::size_t>(length);
     m_inverse = inverse;
     m_twiddles.resize(nfft);
-    Scalar phinc = m_pi4 / nfft;
+    Scalar phinc = m_pi4 / Scalar(nfft);
     Scalar flip = inverse ? Scalar(1) : Scalar(-1);
     m_twiddles[0] = Complex(Scalar(1), Scalar(0));
     if ((nfft & 1) == 0) m_twiddles[nfft / 2] = Complex(Scalar(-1), Scalar(0));
-    int i = 1;
+    std::size_t i = 1;
     for (; i * 8 < nfft; ++i) {
-      Scalar c = Scalar(numext::cos(i * 8 * phinc));
-      Scalar s = Scalar(numext::sin(i * 8 * phinc));
+      Scalar c = Scalar(numext::cos(Scalar(i * 8) * phinc));
+      Scalar s = Scalar(numext::sin(Scalar(i * 8) * phinc));
       m_twiddles[i] = Complex(c, s * flip);
       m_twiddles[nfft - i] = Complex(c, -s * flip);
     }
     for (; i * 4 < nfft; ++i) {
-      Scalar c = Scalar(numext::cos((2 * nfft - 8 * i) * phinc));
-      Scalar s = Scalar(numext::sin((2 * nfft - 8 * i) * phinc));
+      Scalar c = Scalar(numext::cos(Scalar(2 * nfft - 8 * i) * phinc));
+      Scalar s = Scalar(numext::sin(Scalar(2 * nfft - 8 * i) * phinc));
       m_twiddles[i] = Complex(s, c * flip);
       m_twiddles[nfft - i] = Complex(s, -c * flip);
     }
     for (; i * 8 < 3 * nfft; ++i) {
-      Scalar c = Scalar(numext::cos((8 * i - 2 * nfft) * phinc));
-      Scalar s = Scalar(numext::sin((8 * i - 2 * nfft) * phinc));
+      Scalar c = Scalar(numext::cos(Scalar(8 * i - 2 * nfft) * phinc));
+      Scalar s = Scalar(numext::sin(Scalar(8 * i - 2 * nfft) * phinc));
       m_twiddles[i] = Complex(-s, c * flip);
       m_twiddles[nfft - i] = Complex(-s, -c * flip);
     }
     for (; i * 2 < nfft; ++i) {
-      Scalar c = Scalar(numext::cos((4 * nfft - 8 * i) * phinc));
-      Scalar s = Scalar(numext::sin((4 * nfft - 8 * i) * phinc));
+      Scalar c = Scalar(numext::cos(Scalar(4 * nfft - 8 * i) * phinc));
+      Scalar s = Scalar(numext::sin(Scalar(4 * nfft - 8 * i) * phinc));
       m_twiddles[i] = Complex(-c, s * flip);
       m_twiddles[nfft - i] = Complex(-c, -s * flip);
     }
@@ -86,19 +87,19 @@ struct kiss_cpx_fft {
             p += 2;
             break;
         }
-        if (p * p > n) p = n;  // impossible to have a factor > sqrt(n)
+        if (std::int64_t(p) * p > n) p = n;  // impossible to have a factor > sqrt(n)
       }
       n /= p;
       m_stageRadix.push_back(p);
       m_stageRemainder.push_back(n);
-      if (p > 5) m_scratchBuf.resize(p);  // scratchbuf will be needed in bfly_generic
+      if (p > 5) m_scratchBuf.resize(static_cast<std::size_t>(p));  // scratchbuf will be needed in bfly_generic
     } while (n > 1);
   }
 
   template <typename Src_>
-  inline void work(int stage, Complex *xout, const Src_ *xin, size_t fstride, size_t in_stride) {
-    int p = m_stageRadix[stage];
-    int m = m_stageRemainder[stage];
+  inline void work(std::size_t stage, Complex *xout, const Src_ *xin, size_t fstride, size_t in_stride) {
+    const auto p = static_cast<std::size_t>(m_stageRadix[stage]);
+    const auto m = static_cast<std::size_t>(m_stageRemainder[stage]);
     Complex *Fout_beg = xout;
     Complex *Fout_end = xout + p * m;
 
@@ -141,8 +142,8 @@ struct kiss_cpx_fft {
     }
   }
 
-  inline void bfly2(Complex *Fout, const size_t fstride, int m) {
-    for (int k = 0; k < m; ++k) {
+  inline void bfly2(Complex *Fout, const size_t fstride, std::size_t m) {
+    for (std::size_t k = 0; k < m; ++k) {
       Complex t = Fout[m + k] * m_twiddles[k * fstride];
       Fout[m + k] = Fout[k] - t;
       Fout[k] += t;
@@ -151,7 +152,7 @@ struct kiss_cpx_fft {
 
   inline void bfly4(Complex *Fout, const size_t fstride, const size_t m) {
     Complex scratch[6];
-    int negative_if_inverse = m_inverse * -2 + 1;
+    const Scalar negative_if_inverse = m_inverse ? Scalar(-1) : Scalar(1);
     for (size_t k = 0; k < m; ++k) {
       scratch[0] = Fout[k + m] * m_twiddles[k * fstride];
       scratch[1] = Fout[k + 2 * m] * m_twiddles[k * fstride * 2];
@@ -257,11 +258,11 @@ struct kiss_cpx_fft {
   }
 
   /* perform the butterfly for one stage of a mixed radix FFT */
-  inline void bfly_generic(Complex *Fout, const size_t fstride, int m, int p) {
-    int u, k, q1, q;
+  inline void bfly_generic(Complex *Fout, const size_t fstride, std::size_t m, std::size_t p) {
+    std::size_t u, k, q1, q;
     Complex *twiddles = &m_twiddles[0];
     Complex t;
-    int Norig = static_cast<int>(m_twiddles.size());
+    const std::size_t Norig = m_twiddles.size();
     Complex *scratchbuf = &m_scratchBuf[0];
 
     for (u = 0; u < m; ++u) {
@@ -273,10 +274,10 @@ struct kiss_cpx_fft {
 
       k = u;
       for (q1 = 0; q1 < p; ++q1) {
-        int twidx = 0;
+        std::size_t twidx = 0;
         Fout[k] = scratchbuf[0];
         for (q = 1; q < p; ++q) {
-          twidx += static_cast<int>(fstride) * k;
+          twidx += fstride * k;
           if (twidx >= Norig) twidx -= Norig;
           t = scratchbuf[q] * twiddles[twidx];
           Fout[k] += t;
@@ -324,7 +325,7 @@ struct kissfft_impl_base {
   inline void fwd(Complex *dst, const Scalar *src, int nfft) {
     if (nfft & 3) {
       // use generic mode for odd
-      m_tmpBuf1.resize(nfft);
+      m_tmpBuf1.resize(static_cast<std::size_t>(nfft));
       get_plan(nfft, false).work(0, &m_tmpBuf1[0], src, 1, 1);
       std::copy(m_tmpBuf1.begin(), m_tmpBuf1.begin() + (nfft >> 1) + 1, dst);
     } else {
@@ -357,27 +358,29 @@ struct kissfft_impl_base {
   // half-complex to scalar
   inline void inv(Scalar *dst, const Complex *src, int nfft) {
     if (nfft & 3) {
-      m_tmpBuf1.resize(nfft);
-      m_tmpBuf2.resize(nfft);
-      std::copy(src, src + (nfft >> 1) + 1, m_tmpBuf1.begin());
-      for (int k = 1; k < (nfft >> 1) + 1; ++k) m_tmpBuf1[nfft - k] = conj(m_tmpBuf1[k]);
+      const auto size = static_cast<std::size_t>(nfft);
+      m_tmpBuf1.resize(size);
+      m_tmpBuf2.resize(size);
+      std::copy(src, src + size / 2 + 1, m_tmpBuf1.begin());
+      for (std::size_t k = 1; k <= size / 2; ++k) m_tmpBuf1[size - k] = conj(m_tmpBuf1[k]);
       inv(&m_tmpBuf2[0], &m_tmpBuf1[0], nfft);
-      for (int k = 0; k < nfft; ++k) dst[k] = m_tmpBuf2[k].real();
+      for (std::size_t k = 0; k < size; ++k) dst[k] = m_tmpBuf2[k].real();
     } else {
       // optimized version for multiple of 4
       int ncfft = nfft >> 1;
       int ncfft2 = nfft >> 2;
       Complex *rtw = real_twiddles(ncfft2);
-      m_tmpBuf1.resize(ncfft);
-      m_tmpBuf1[0] = Complex(src[0].real() + src[ncfft].real(), src[0].real() - src[ncfft].real());
-      for (int k = 1; k <= ncfft / 2; ++k) {
+      const auto size = static_cast<std::size_t>(ncfft);
+      m_tmpBuf1.resize(size);
+      m_tmpBuf1[0] = Complex(src[0].real() + src[size].real(), src[0].real() - src[size].real());
+      for (std::size_t k = 1; k <= size / 2; ++k) {
         Complex fk = src[k];
-        Complex fnkc = conj(src[ncfft - k]);
+        Complex fnkc = conj(src[size - k]);
         Complex fek = fk + fnkc;
         Complex tmp = fk - fnkc;
         Complex fok = tmp * conj(rtw[k - 1]);
         m_tmpBuf1[k] = fek + fok;
-        m_tmpBuf1[ncfft - k] = conj(fek - fok);
+        m_tmpBuf1[size - k] = conj(fek - fok);
       }
       get_plan(ncfft, true).work(0, reinterpret_cast<Complex *>(dst), &m_tmpBuf1[0], 1, 1);
     }
@@ -424,11 +427,13 @@ struct kissfft_impl_base {
   inline Complex *real_twiddles(int ncfft2) {
     using std::acos;
     ComplexVector &twidref = m_realTwiddles[ncfft2];  // creates new if not there
-    if ((int)twidref.size() != ncfft2) {
-      twidref.resize(ncfft2);
+    const auto size = static_cast<std::size_t>(ncfft2);
+    if (twidref.size() != size) {
+      twidref.resize(size);
       int ncfft = ncfft2 << 1;
       Scalar pi = acos(Scalar(-1));
-      for (int k = 1; k <= ncfft2; ++k) twidref[k - 1] = exp(Complex(0, -pi * (Scalar(k) / ncfft + Scalar(.5))));
+      for (std::size_t k = 0; k < twidref.size(); ++k)
+        twidref[k] = exp(Complex(0, -pi * (Scalar(k + 1) / Scalar(ncfft) + Scalar(.5))));
     }
     return &twidref[0];
   }

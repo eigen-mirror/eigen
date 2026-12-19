@@ -46,7 +46,7 @@ bool test_random_setter(SparseMatrix<Scalar, Options>& sm, const DenseType& ref,
     SetterType w(sm);
     std::vector<Vector2i> remaining = nonzeroCoords;
     while (!remaining.empty()) {
-      int i = internal::random<int>(0, static_cast<int>(remaining.size()) - 1);
+      const auto i = internal::random<std::size_t>(0, remaining.size() - 1);
       w(remaining[i].x(), remaining[i].y()) = ref.coeff(remaining[i].x(), remaining[i].y());
       remaining[i] = remaining.back();
       remaining.pop_back();
@@ -61,7 +61,7 @@ void sparse_extra(const SparseMatrixType& ref) {
   const Index cols = ref.cols();
   using Scalar = typename SparseMatrixType::Scalar;
 
-  double density = (std::max)(8. / (rows * cols), 0.01);
+  double density = (std::max)(8. / double(rows * cols), 0.01);
   using DenseMatrix = Matrix<Scalar, Dynamic, Dynamic>;
 
   SparseMatrixType m(rows, cols);
@@ -124,8 +124,8 @@ void check_random_setter_target_modes() {
       DenseMatrix ref = DenseMatrix::Zero(n, n);
       if (prefill) {
         for (Index i = 0; i < n; i += 3) {
-          m.insert(i, (i * 7) % n) = Scalar(1 + i);
-          ref(i, (i * 7) % n) = Scalar(1 + i);
+          m.insert(i, (i * 7) % n) = Scalar(typename NumTraits<Scalar>::Real(1 + i));
+          ref(i, (i * 7) % n) = Scalar(typename NumTraits<Scalar>::Real(1 + i));
         }
         if (!uncompressed) m.makeCompressed();
       } else if (uncompressed) {
@@ -136,8 +136,8 @@ void check_random_setter_target_modes() {
         SetterType w(m);
         for (Index k = 0; k < 200; ++k) {
           const Index i = (k * 37) % n, j = (k * 11 + 5) % n;
-          w(i, j) += Scalar(k + 1);
-          ref(i, j) += Scalar(k + 1);
+          w(i, j) += Scalar(typename NumTraits<Scalar>::Real(k + 1));
+          ref(i, j) += Scalar(typename NumTraits<Scalar>::Real(k + 1));
         }
       }
       VERIFY(m.isCompressed());
@@ -258,6 +258,22 @@ void check_marketio_dense_views() {
   VERIFY_IS_EQUAL(m, expected.transpose());
   VERIFY(loadMarketDense(array, filename));
   VERIFY_IS_EQUAL(m, expected);
+}
+
+void check_marketio_sparse_sizes() {
+  const std::string filename = GetTestTempFilename("sparse_extra_sizes.mtx");
+  SparseMatrix<double> matrix;
+  const auto load = [&](const char* text) {
+    std::ofstream(filename.c_str()) << text;
+    return loadMarket(matrix, filename);
+  };
+  VERIFY(!load("2 2 -1\n"));
+  VERIFY(!load("unreadable\n2 2 0\n"));
+  VERIFY(!load("2 2\n"));
+  VERIFY(load("\xEF\xBB\xBF%%MatrixMarket matrix coordinate real general\n  % note\n  \n2 2 1\n1 2 3\n"));
+  VERIFY_IS_EQUAL(matrix.rows(), 2);
+  VERIFY_IS_EQUAL(matrix.cols(), 2);
+  VERIFY_IS_EQUAL(matrix.coeff(0, 1), 3.0);
 }
 
 // A size line that the file does not back with coefficients is a parsing error, whatever it would take to allocate.
@@ -559,6 +575,7 @@ EIGEN_DECLARE_TEST(sparse_extra) {
     TEST_SET_BUT_UNUSED_VARIABLE(s);
   }
   CALL_SUBTEST_4(check_marketio_dense_truncated());
+  CALL_SUBTEST_4(check_marketio_sparse_sizes());
   CALL_SUBTEST_4(check_marketio_dense_malformed());
 
 #ifndef _WIN32

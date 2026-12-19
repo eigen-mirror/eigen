@@ -47,7 +47,7 @@ void r1updt(Matrix<Scalar, Dynamic, Dynamic> &s, const Matrix<Scalar, Dynamic, 1
       /* apply the transformation to v and store the information */
       /* necessary to recover the givens rotation. */
       v[n - 1] = givens.s() * v[j] + givens.c() * v[n - 1];
-      v_givens[j] = givens;
+      v_givens[static_cast<std::size_t>(j)] = givens;
 
       /* apply the transformation to s and extend the spike in w. */
       for (i = j; i < m; ++i) {
@@ -56,7 +56,7 @@ void r1updt(Matrix<Scalar, Dynamic, Dynamic> &s, const Matrix<Scalar, Dynamic, 1
         s(j, i) = temp;
       }
     } else
-      v_givens[j] = IdentityRotation;
+      v_givens[static_cast<std::size_t>(j)] = IdentityRotation;
   }
 
   /* add the spike from the rank 1 update to w. */
@@ -79,9 +79,9 @@ void r1updt(Matrix<Scalar, Dynamic, Dynamic> &s, const Matrix<Scalar, Dynamic, 1
 
       /* store the information necessary to recover the */
       /* givens rotation. */
-      w_givens[j] = givens;
+      w_givens[static_cast<std::size_t>(j)] = givens;
     } else
-      w_givens[j] = IdentityRotation;
+      w_givens[static_cast<std::size_t>(j)] = IdentityRotation;
 
     /* test for zero diagonal elements in the output s. */
     if (s(j, j) == 0.) {

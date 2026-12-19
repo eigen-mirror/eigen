@@ -480,7 +480,7 @@ void MatrixPower<MatrixType>::compute(ResultType& res, RealScalar p) {
       // res may alias the base m_A (A = A.pow(p)), which the integer power and the Schur decomposition still read.
       MatrixType power = MatrixType::Identity(rows(), cols());
       computeIntPower(power, intpart);
-      if (p) computeFracPower(power, p);
+      if (p != RealScalar(0)) computeFracPower(power, p);
       res = power;
   }
 }
@@ -495,7 +495,7 @@ void MatrixPower<MatrixType>::split(RealScalar& p, RealScalar& intpart) {
 
   // Perform Schur decomposition if it is not yet performed and the power is
   // not an integer.
-  if (!m_conditionNumber && p) initialize();
+  if (m_conditionNumber == RealScalar(0) && p != RealScalar(0)) initialize();
 
   // Choose the more stable of intpart = floor(p) and intpart = ceil(p).
   if (p > RealScalar(0.5) && p > (1 - p) * pow(m_conditionNumber, p)) {
@@ -563,7 +563,7 @@ template <typename MatrixType>
 template <typename ResultType>
 void MatrixPower<MatrixType>::computeFracPower(ResultType& res, RealScalar p) {
   Block<ComplexMatrix, Dynamic, Dynamic> blockTp(m_fT, 0, 0, m_rank, m_rank);
-  eigen_assert(m_conditionNumber);
+  eigen_assert(m_conditionNumber != RealScalar(0));
   eigen_assert(m_rank + m_nulls == rows());
 
   MatrixPowerAtomic<ComplexMatrix>(m_T.topLeftCorner(m_rank, m_rank), p).compute(blockTp);

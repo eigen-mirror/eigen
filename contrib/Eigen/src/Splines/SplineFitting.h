@@ -66,7 +66,7 @@ void KnotAveraging(const KnotVectorType& parameters, DenseIndex degree, KnotVect
  * \param[in] parameters The parameters at which the interpolation B-Spline
  *            will intersect the given interpolation points. The parameters
  *            are assumed to be a non-decreasing sequence.
- * \param[in] degree The degree of the interpolating B-Spline. This must be
+ * \param[in] splineDegree The degree of the interpolating B-Spline. This must be
  *            greater than zero.
  * \param[in] derivativeIndices The indices corresponding to parameters at
  *            which there are derivative constraints. The indices are assumed
@@ -79,8 +79,9 @@ void KnotAveraging(const KnotVectorType& parameters, DenseIndex degree, KnotVect
  * Engineering with Computers
  **/
 template <typename KnotVectorType, typename ParameterVectorType, typename IndexArray>
-void KnotAveragingWithDerivatives(const ParameterVectorType& parameters, const unsigned int degree,
+void KnotAveragingWithDerivatives(const ParameterVectorType& parameters, const unsigned int splineDegree,
                                   const IndexArray& derivativeIndices, KnotVectorType& knots) {
+  const DenseIndex degree = internal::convert_index<DenseIndex>(splineDegree);
   using Scalar = typename ParameterVectorType::Scalar;
 
   DenseIndex numParameters = parameters.size();
@@ -126,8 +127,8 @@ void KnotAveragingWithDerivatives(const ParameterVectorType& parameters, const u
   KnotVectorType derivativeKnots(numInternalDerivatives);
   for (DenseIndex i = 0; i < numAverageKnots - 1; ++i) {
     temporaryParameters[0] = averageKnots[i];
-    ParameterVectorType parameterIndices(numParameters);
-    int temporaryParameterIndex = 1;
+    VectorX<DenseIndex> parameterIndices(numParameters);
+    DenseIndex temporaryParameterIndex = 1;
     for (DenseIndex j = 0; j < numParameters; ++j) {
       Scalar parameter = parameters[j];
       if (parameter >= averageKnots[i] && parameter < averageKnots[i + 1]) {
@@ -137,7 +138,7 @@ void KnotAveragingWithDerivatives(const ParameterVectorType& parameters, const u
     }
     temporaryParameters[temporaryParameterIndex] = averageKnots[i + 1];
 
-    for (int j = 0; j <= temporaryParameterIndex - 2; ++j) {
+    for (DenseIndex j = 0; j <= temporaryParameterIndex - 2; ++j) {
       for (DenseIndex k = 0; k < derivativeIndices.size(); ++k) {
         if (parameterIndices[j + 1] == derivativeIndices[k] && parameterIndices[j + 1] != 0 &&
             parameterIndices[j + 1] != numParameters - 1) {
@@ -310,18 +311,18 @@ template <typename PointArrayType, typename IndexArray>
 SplineType SplineFitting<SplineType>::InterpolateWithDerivatives(const PointArrayType& points,
                                                                  const PointArrayType& derivatives,
                                                                  const IndexArray& derivativeIndices,
-                                                                 const unsigned int degree,
+                                                                 const unsigned int splineDegree,
                                                                  const ParameterVectorType& parameters) {
   using Scalar = typename SplineType::KnotVectorType::Scalar;
   using ControlPointVectorType = typename SplineType::ControlPointVectorType;
 
   using MatrixType = Matrix<Scalar, Dynamic, Dynamic>;
-
+  const DenseIndex degree = internal::convert_index<DenseIndex>(splineDegree);
   const DenseIndex n = points.cols() + derivatives.cols();
 
   KnotVectorType knots;
 
-  KnotAveragingWithDerivatives(parameters, degree, derivativeIndices, knots);
+  KnotAveragingWithDerivatives(parameters, splineDegree, derivativeIndices, knots);
 
   // fill matrix
   MatrixType A = MatrixType::Zero(n, n);
@@ -336,7 +337,7 @@ SplineType SplineFitting<SplineType>::InterpolateWithDerivatives(const PointArra
   if (derivativeIndices[0] == 0) {
     A.template block<1, 2>(1, 0) << -1, 1;
 
-    Scalar y = (knots(degree + 1) - knots(0)) / degree;
+    Scalar y = (knots(degree + 1) - knots(0)) / Scalar(degree);
     b.col(1) = y * derivatives.col(0);
 
     startRow = 2;
@@ -348,7 +349,7 @@ SplineType SplineFitting<SplineType>::InterpolateWithDerivatives(const PointArra
   if (derivativeIndices[derivatives.cols() - 1] == points.cols() - 1) {
     A.template block<1, 2>(n - 2, n - 2) << -1, 1;
 
-    Scalar y = (knots(knots.size() - 1) - knots(knots.size() - (degree + 2))) / degree;
+    Scalar y = (knots(knots.size() - 1) - knots(knots.size() - (degree + 2))) / Scalar(degree);
     b.col(b.cols() - 2) = y * derivatives.col(derivatives.cols() - 1);
   }
 

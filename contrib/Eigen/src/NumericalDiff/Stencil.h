@@ -117,11 +117,13 @@ class Stencil {
           ratio /= c3;
           delta[n][0] = -ratio * (m_points[n - 1] * delta[n - 1][0]);
           for (Index m = mn; m >= 1; --m)
-            delta[n][m] = ratio * (Scalar(m) * delta[n - 1][m - 1] - m_points[n - 1] * delta[n - 1][m]);
+            delta[n][m] = ratio * (internal::scalar_from_index<Scalar>(m) * delta[n - 1][m - 1] -
+                                   m_points[n - 1] * delta[n - 1][m]);
         } else {
           ratio *= (m_points[n - 1] - m_points[nu]) / c3;
         }
-        for (Index m = mn; m >= 1; --m) delta[nu][m] = (c4 * delta[nu][m] - Scalar(m) * delta[nu][m - 1]) / c3;
+        for (Index m = mn; m >= 1; --m)
+          delta[nu][m] = (c4 * delta[nu][m] - internal::scalar_from_index<Scalar>(m) * delta[nu][m - 1]) / c3;
         delta[nu][0] = c4 * delta[nu][0] / c3;
       }
     }

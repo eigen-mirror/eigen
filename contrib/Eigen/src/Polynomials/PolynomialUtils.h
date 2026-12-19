@@ -67,7 +67,7 @@ inline T poly_eval(const Polynomials& poly, const T& x) {
       val = val * inv_x + poly[i];
     }
 
-    return numext::pow(x, (T)(poly.size() - 1)) * val;
+    return numext::pow(x, internal::scalar_from_index<T>(poly.size() - 1)) * val;
   }
 }
 

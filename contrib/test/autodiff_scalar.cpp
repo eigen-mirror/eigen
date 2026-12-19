@@ -443,7 +443,31 @@ void check_additional_math() {
   check_subnormal_math_derivatives<Derivatives>();
 }
 
+void check_complex_derivative_scaling() {
+  AutoDiffScalar<VectorXcd> y(2);
+  VERIFY_IS_EQUAL(y.derivatives().size(), 0);
+  y.derivatives() = VectorXcd::Constant(2, std::complex<double>(1, -3));
+  const AutoDiffScalar<VectorXcd> left = 3.0 * y;
+  const AutoDiffScalar<VectorXcd> right = y * 3.0;
+  VERIFY_IS_EQUAL(left.value(), std::complex<double>(6, 0));
+  VERIFY_IS_EQUAL(right.value(), left.value());
+  VERIFY_IS_EQUAL(left.derivatives(), VectorXcd::Constant(2, std::complex<double>(3, -9)));
+  VERIFY_IS_EQUAL(right.derivatives(), left.derivatives());
+  VERIFY_IS_EQUAL(y.value(), std::complex<double>(2, 0));
+}
+
+void check_integral_construction() {
+  const auto x = internal::scalar_from_index<AutoDiffScalar<Vector2d>>(Index(3));
+  VERIFY_IS_EQUAL(x.value(), 3.0);
+  VERIFY_IS_EQUAL(x.derivatives(), Vector2d::Zero());
+  const auto y = internal::scalar_from_index<AutoDiffScalar<VectorXcd>>(Index(2));
+  VERIFY_IS_EQUAL(y.value(), std::complex<double>(2, 0));
+  VERIFY_IS_EQUAL(y.derivatives().size(), 0);
+}
+
 EIGEN_DECLARE_TEST(autodiff_scalar) {
+  CALL_SUBTEST_1(check_integral_construction());
+  CALL_SUBTEST_1(check_complex_derivative_scaling());
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(check_atan2<float>());
     CALL_SUBTEST_2(check_atan2<double>());

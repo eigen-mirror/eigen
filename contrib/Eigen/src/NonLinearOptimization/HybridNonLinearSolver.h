@@ -182,7 +182,7 @@ HybridNonLinearSolverSpace::Status HybridNonLinearSolver<FunctorType, Scalar>::s
   eigen_assert(x.size() == n);  // check the caller is not cheating us
 
   Index j;
-  std::vector<JacobiRotation<Scalar> > v_givens(n), w_givens(n);
+  std::vector<JacobiRotation<Scalar> > v_givens(static_cast<std::size_t>(n)), w_givens(static_cast<std::size_t>(n));
 
   jeval = true;
 
@@ -395,7 +395,7 @@ HybridNonLinearSolverSpace::Status HybridNonLinearSolver<FunctorType, Scalar>::s
   eigen_assert(x.size() == n);  // check the caller is not cheating us
 
   Index j;
-  std::vector<JacobiRotation<Scalar> > v_givens(n), w_givens(n);
+  std::vector<JacobiRotation<Scalar> > v_givens(static_cast<std::size_t>(n)), w_givens(static_cast<std::size_t>(n));
 
   jeval = true;
   if (parameters.nb_of_subdiagonals < 0) parameters.nb_of_subdiagonals = n - 1;

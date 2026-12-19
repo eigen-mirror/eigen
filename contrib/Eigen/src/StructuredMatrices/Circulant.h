@@ -351,7 +351,7 @@ class Circulant : public EigenBase<Circulant<Scalar_, Size_>> {
     RealVector mods;
     const std::vector<Index> perm = svdOrdering(s, mods);
     RealVector sv(s.size());
-    for (Index t = 0; t < s.size(); ++t) sv[t] = mods[perm[t]];
+    for (Index t = 0; t < s.size(); ++t) sv[t] = mods[perm[static_cast<std::size_t>(t)]];
     return sv;
   }
 
@@ -366,9 +366,10 @@ class Circulant : public EigenBase<Circulant<Scalar_, Size_>> {
     const ComplexVector roots = fourierRoots();
     ComplexMatrix U(n, n);
     for (Index t = 0; t < n; ++t) {
-      fourierColumn(U, roots, perm[t], t);
-      const RealScalar a = mods[perm[t]];
-      if (a > RealScalar(0)) U.col(t) *= s[perm[t]] / a;
+      const Index k = perm[static_cast<std::size_t>(t)];
+      fourierColumn(U, roots, k, t);
+      const RealScalar a = mods[k];
+      if (a > RealScalar(0)) U.col(t) *= s[k] / a;
     }
     return U;
   }
@@ -383,7 +384,10 @@ class Circulant : public EigenBase<Circulant<Scalar_, Size_>> {
     const std::vector<Index> perm = svdOrdering(s, mods);
     const ComplexVector roots = fourierRoots();
     ComplexMatrix V(n, n);
-    for (Index t = 0; t < n; ++t) fourierColumn(V, roots, perm[t], t);
+    for (Index t = 0; t < n; ++t) {
+      const Index k = perm[static_cast<std::size_t>(t)];
+      fourierColumn(V, roots, k, t);
+    }
     return V;
   }
 

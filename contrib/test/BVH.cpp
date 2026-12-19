@@ -146,7 +146,7 @@ struct TreeTest {
     VectorType pt = VectorType::Random();
     BallPointStuff<Dim> i1(pt), i2(pt);
 
-    for (int i = 0; i < (int)b.size(); ++i) i1.intersectObject(b[i]);
+    for (std::size_t i = 0; i < b.size(); ++i) i1.intersectObject(b[i]);
 
     BVIntersect(tree, i2);
 
@@ -165,7 +165,7 @@ struct TreeTest {
 
     double m1 = (std::numeric_limits<double>::max)(), m2 = m1;
 
-    for (int i = 0; i < (int)b.size(); ++i) m1 = (std::min)(m1, i1.minimumOnObject(b[i]));
+    for (std::size_t i = 0; i < b.size(); ++i) m1 = (std::min)(m1, i1.minimumOnObject(b[i]));
 
     m2 = BVMinimize(tree, i2);
 
@@ -186,8 +186,8 @@ struct TreeTest {
 
     BallPointStuff<Dim> i1, i2;
 
-    for (int i = 0; i < (int)b.size(); ++i)
-      for (int j = 0; j < (int)v.size(); ++j) i1.intersectObjectObject(b[i], v[j]);
+    for (std::size_t i = 0; i < b.size(); ++i)
+      for (std::size_t j = 0; j < v.size(); ++j) i1.intersectObjectObject(b[i], v[j]);
 
     BVIntersect(tree, vTree, i2);
 
@@ -210,8 +210,8 @@ struct TreeTest {
 
     double m1 = (std::numeric_limits<double>::max)(), m2 = m1;
 
-    for (int i = 0; i < (int)b.size(); ++i)
-      for (int j = 0; j < (int)v.size(); ++j) m1 = (std::min)(m1, i1.minimumOnObjectObject(b[i], v[j]));
+    for (std::size_t i = 0; i < b.size(); ++i)
+      for (std::size_t j = 0; j < v.size(); ++j) m1 = (std::min)(m1, i1.minimumOnObjectObject(b[i], v[j]));
 
     m2 = BVMinimize(tree, vTree, i2);
 

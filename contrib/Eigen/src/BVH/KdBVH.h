@@ -20,14 +20,14 @@ namespace internal {
 
 // internal pair class for the BVH--used instead of std::pair because of alignment
 template <typename Scalar, int Dim>
-struct vector_int_pair {
+struct vector_index_pair {
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW_IF_VECTORIZABLE_FIXED_SIZE(Scalar, Dim)
   using VectorType = Matrix<Scalar, Dim, 1>;
 
-  vector_int_pair(const VectorType &v, int i) : first(v), second(i) {}
+  vector_index_pair(const VectorType &v, std::size_t i) : first(v), second(i) {}
 
   VectorType first;
-  int second;
+  std::size_t second;
 };
 
 // these templates help the tree initializer get the bounding boxes either from a provided
@@ -45,7 +45,7 @@ template <typename ObjectList, typename VolumeList>
 struct get_boxes_helper<ObjectList, VolumeList, int> {
   void operator()(const ObjectList &objects, int, int, VolumeList &outBoxes) const {
     outBoxes.reserve(objects.size());
-    for (int i = 0; i < (int)objects.size(); ++i) outBoxes.push_back(bounding_box(objects[i]));
+    for (const auto &object : objects) outBoxes.push_back(bounding_box(object));
   }
 };
 
@@ -110,7 +110,7 @@ class KdBVH {
     children.clear();
 
     objects.insert(objects.end(), begin, end);
-    int n = static_cast<int>(objects.size());
+    const std::size_t n = objects.size();
 
     if (n < 2) return;  // if we have at most one object, we don't need any internal nodes
 
@@ -124,13 +124,13 @@ class KdBVH {
     boxes.reserve(n - 1);
     children.reserve(2 * n - 2);
 
-    for (int i = 0; i < n; ++i) objCenters.push_back(VIPair(objBoxes[i].center(), i));
+    for (std::size_t i = 0; i < n; ++i) objCenters.push_back(VIPair(objBoxes[i].center(), i));
 
-    build(objCenters, 0, n, objBoxes, 0);  // the recursive part of the algorithm
+    build(objCenters, 0, internal::convert_index<int>(n), objBoxes, 0);  // the recursive part of the algorithm
 
     ObjectList tmp(n);
     tmp.swap(objects);
-    for (int i = 0; i < n; ++i) objects[i] = tmp[objCenters[i].second];
+    for (std::size_t i = 0; i < n; ++i) objects[i] = tmp[objCenters[i].second];
   }
 
   /** \returns the index of the root of the hierarchy */
@@ -150,28 +150,28 @@ class KdBVH {
 
     int numBoxes = static_cast<int>(boxes.size());
 
-    int idx = index * 2;
+    const std::size_t idx = static_cast<std::size_t>(index) * 2;
     if (children[idx + 1] < numBoxes) {  // second index is always bigger
       outVBegin = &(children[idx]);
       outVEnd = outVBegin + 2;
       outOBegin = outOEnd;
     } else if (children[idx] >= numBoxes) {  // if both children are objects
       outVBegin = outVEnd;
-      outOBegin = &(objects[children[idx] - numBoxes]);
+      outOBegin = &(objects[static_cast<std::size_t>(children[idx] - numBoxes)]);
       outOEnd = outOBegin + 2;
     } else {  // if the first child is a volume and the second is an object
       outVBegin = &(children[idx]);
       outVEnd = outVBegin + 1;
-      outOBegin = &(objects[children[idx + 1] - numBoxes]);
+      outOBegin = &(objects[static_cast<std::size_t>(children[idx + 1] - numBoxes)]);
       outOEnd = outOBegin + 1;
     }
   }
 
   /** \returns the bounding box of the node at \a index */
-  inline const Volume &getVolume(Index index) const { return boxes[index]; }
+  inline const Volume &getVolume(Index index) const { return boxes[static_cast<std::size_t>(index)]; }
 
  private:
-  using VIPair = internal::vector_int_pair<Scalar, Dim>;
+  using VIPair = internal::vector_index_pair<Scalar, Dim>;
   using VIPairList = std::vector<VIPair, aligned_allocator<VIPair> >;
   using VectorType = Matrix<Scalar, Dim, 1>;
   struct VectorComparator  // compares vectors, or more specifically, VIPairs along a particular dimension
@@ -186,8 +186,11 @@ class KdBVH {
   // the two halves, and adds their parent node.  TODO: a cache-friendlier layout
   void build(VIPairList &objCenters, int from, int to, const VolumeList &objBoxes, int dim) {
     eigen_assert(to - from > 1);
+    const auto objectBox = [&](int i) -> const Volume & {
+      return objBoxes[objCenters[static_cast<std::size_t>(i)].second];
+    };
     if (to - from == 2) {
-      boxes.push_back(objBoxes[objCenters[from].second].merged(objBoxes[objCenters[from + 1].second]));
+      boxes.push_back(objectBox(from).merged(objectBox(from + 1)));
       children.push_back(from + (int)objects.size() - 1);  // there are objects.size() - 1 tree nodes
       children.push_back(from + (int)objects.size());
     } else if (to - from == 3) {
@@ -195,21 +198,21 @@ class KdBVH {
       std::nth_element(objCenters.begin() + from, objCenters.begin() + mid, objCenters.begin() + to,
                        VectorComparator(dim));  // partition
       build(objCenters, from, mid, objBoxes, (dim + 1) % Dim);
-      int idx1 = (int)boxes.size() - 1;
-      boxes.push_back(boxes[idx1].merged(objBoxes[objCenters[mid].second]));
-      children.push_back(idx1);
+      const std::size_t idx1 = boxes.size() - 1;
+      boxes.push_back(boxes[idx1].merged(objectBox(mid)));
+      children.push_back(internal::convert_index<int>(idx1));
       children.push_back(mid + (int)objects.size() - 1);
     } else {
       int mid = from + (to - from) / 2;
       nth_element(objCenters.begin() + from, objCenters.begin() + mid, objCenters.begin() + to,
                   VectorComparator(dim));  // partition
       build(objCenters, from, mid, objBoxes, (dim + 1) % Dim);
-      int idx1 = (int)boxes.size() - 1;
+      const std::size_t idx1 = boxes.size() - 1;
       build(objCenters, mid, to, objBoxes, (dim + 1) % Dim);
-      int idx2 = (int)boxes.size() - 1;
+      const std::size_t idx2 = boxes.size() - 1;
       boxes.push_back(boxes[idx1].merged(boxes[idx2]));
-      children.push_back(idx1);
-      children.push_back(idx2);
+      children.push_back(internal::convert_index<int>(idx1));
+      children.push_back(internal::convert_index<int>(idx2));
     }
   }
 
