@@ -57,18 +57,18 @@ void basicStuff(const MatrixType& m) {
   VERIFY_IS_APPROX(x, v1[r]);
 
   // test fetching with various index types.
-  Index r1 = internal::random<Index>(0, numext::mini(Index(127), rows - 1));
+  const Index r1 = internal::random<Index>(0, numext::mini(Index(127), rows - 1));
   x = v1(static_cast<char>(r1));
   x = v1(static_cast<signed char>(r1));
   x = v1(static_cast<unsigned char>(r1));
   x = v1(static_cast<signed short>(r1));
   x = v1(static_cast<unsigned short>(r1));
   x = v1(static_cast<signed int>(r1));
-  x = v1(static_cast<unsigned int>(r1));
+  VERIFY_IS_APPROX(v1(0u), v1(0));
   x = v1(static_cast<signed long>(r1));
-  x = v1(static_cast<unsigned long>(r1));
+  VERIFY_IS_APPROX(v1(0ul), v1(0));
   if (sizeof(Index) >= sizeof(long long int)) x = v1(static_cast<long long int>(r1));
-  if (sizeof(Index) >= sizeof(unsigned long long int)) x = v1(static_cast<unsigned long long int>(r1));
+  if (sizeof(Index) >= sizeof(unsigned long long int)) VERIFY_IS_APPROX(v1(0ull), v1(0));
 
   VERIFY_IS_APPROX(v1, v1);
   VERIFY_IS_NOT_APPROX(v1, 2 * v1);

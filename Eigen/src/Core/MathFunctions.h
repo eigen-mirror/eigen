@@ -250,6 +250,24 @@ EIGEN_DEVICE_FUNC constexpr EIGEN_ALWAYS_INLINE auto mul(const Lhs& a, const Rhs
   return mul_impl<Lhs, Rhs>::run(a, b);
 }
 
+// Before C++17, casting a proxy to its own type can require a deleted move constructor.
+// Forward it for immediate consumption instead. C++17 preserves the original prvalue.
+// Keep scalar results as prvalues so the return can elide the copy even in C++14.
+template <typename Scalar, typename Result>
+using forwarded_result_t =
+    std::conditional_t<(EIGEN_COMP_CXXVER >= 17) || std::is_same<std::remove_cv_t<Result>, Scalar>::value, Result,
+                       Result&&>;
+
+template <typename Scalar, typename Result>
+using integer_result_t = std::conditional_t<std::is_integral<Scalar>::value && std::is_integral<Result>::value, Scalar,
+                                            forwarded_result_t<Scalar, Result>>;
+
+template <typename Scalar, typename Lhs, typename Rhs>
+EIGEN_DEVICE_FUNC constexpr EIGEN_ALWAYS_INLINE auto mul_as(const Lhs& a, const Rhs& b) {
+  using Result = integer_result_t<Scalar, decltype(internal::mul(a, b))>;
+  return static_cast<Result>(internal::mul(a, b));
+}
+
 /****************************************************************************
  * Implementation of abs2                                                 *
  ****************************************************************************/
@@ -257,7 +275,7 @@ EIGEN_DEVICE_FUNC constexpr EIGEN_ALWAYS_INLINE auto mul(const Lhs& a, const Rhs
 template <typename Scalar, bool IsComplex>
 struct abs2_impl_default {
   using RealScalar = typename NumTraits<Scalar>::Real;
-  EIGEN_DEVICE_FUNC static inline RealScalar run(const Scalar& x) { return internal::mul(x, x); }
+  EIGEN_DEVICE_FUNC static inline RealScalar run(const Scalar& x) { return internal::mul_as<RealScalar>(x, x); }
 };
 
 template <typename Scalar>
@@ -285,7 +303,9 @@ template <typename Scalar>
 struct sqrt_impl {
   EIGEN_DEVICE_FUNC static EIGEN_ALWAYS_INLINE Scalar run(const Scalar& x) {
     EIGEN_USING_STD(sqrt);
-    return sqrt(x);
+    using Result =
+        std::conditional_t<std::is_integral<Scalar>::value, Scalar, forwarded_result_t<Scalar, decltype(sqrt(x))>>;
+    return static_cast<Result>(sqrt(x));
   }
 };
 
@@ -575,11 +595,11 @@ struct pow_impl<ScalarX, ScalarY, true> {
   static EIGEN_DEVICE_FUNC inline ScalarX run(ScalarX x, ScalarY y) {
     ScalarX res(1);
     eigen_assert(!NumTraits<ScalarY>::IsSigned || y >= 0);
-    if (y & 1) res = internal::mul(res, x);
+    if (y & 1) res = internal::mul_as<ScalarX>(res, x);
     y >>= 1;
     while (y) {
-      x = internal::mul(x, x);
-      if (y & 1) res = internal::mul(res, x);
+      x = internal::mul_as<ScalarX>(x, x);
+      if (y & 1) res = internal::mul_as<ScalarX>(res, x);
       y >>= 1;
     }
     return res;
@@ -1064,7 +1084,10 @@ struct negate_impl {
 template <typename Scalar>
 struct negate_impl<Scalar, true> {
   EIGEN_STATIC_ASSERT((!std::is_same<Scalar, bool>::value), NEGATE IS NOT DEFINED FOR BOOLEAN TYPES)
-  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar run(const Scalar& a) { return Scalar(0) - a; }
+  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar run(const Scalar& a) {
+    using Result = integer_result_t<Scalar, decltype(Scalar(0) - a)>;
+    return static_cast<Result>(Scalar(0) - a);
+  }
 };
 
 template <typename Scalar, bool IsInteger = NumTraits<typename unpacket_traits<Scalar>::type>::IsInteger>
@@ -1669,7 +1692,7 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr T div_ceil(T a, T b) {
   const UnsignedT ua = UnsignedT(a);
   const UnsignedT ub = UnsignedT(b);
   // Note: This form is used because it cannot overflow.
-  return ua == 0 ? 0 : (ua - 1) / ub + 1;
+  return ua == 0 ? 0 : static_cast<T>((ua - 1) / ub + 1);
 }
 
 // Integer round down to nearest power of b
@@ -1683,7 +1706,7 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr T round_down(T a, U b) {
   // Note: explicitly declaring a and b as non-negative values allows the compiler to use better optimizations
   const UnsignedT ua = UnsignedT(a);
   const UnsignedU ub = UnsignedU(b);
-  return ub * (ua / ub);
+  return static_cast<T>(ub * (ua / ub));
 }
 
 template <typename T>
@@ -1720,7 +1743,7 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE double log2(double x) {
 /** Log base 2 for 32 bits positive integers.
  * Conveniently returns 0 for x==0. */
 constexpr int log2(int x) {
-  unsigned int v(x);
+  unsigned int v = static_cast<unsigned int>(x);
   constexpr int table[32] = {0, 9,  1,  10, 13, 21, 2,  29, 11, 14, 16, 18, 22, 25, 3, 30,
                              8, 12, 20, 28, 15, 17, 24, 7,  19, 27, 23, 6,  26, 5,  4, 31};
   v |= v >> 1;
@@ -1812,7 +1835,8 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE std::enable_if_t<
     (NumTraits<T>::IsSigned || !NumTraits<T>::IsInteger) && !NumTraits<T>::IsComplex, typename NumTraits<T>::Real>
 abs(const T& x) {
   EIGEN_USING_STD(abs);
-  return abs(x);
+  using Result = internal::integer_result_t<typename NumTraits<T>::Real, decltype(abs(x))>;
+  return static_cast<Result>(abs(x));
 }
 
 template <typename T>
@@ -1887,7 +1911,8 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE static constexpr Scalar signbit(const Scal
 template <typename T>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE T exp(const T& x) {
   EIGEN_USING_STD(exp);
-  return exp(x);
+  using Result = std::conditional_t<std::is_integral<T>::value, T, internal::forwarded_result_t<T, decltype(exp(x))>>;
+  return static_cast<Result>(exp(x));
 }
 
 // MSVC through at least 19.51 mishandles some finite-real, non-finite-imaginary inputs to std::exp(complex).

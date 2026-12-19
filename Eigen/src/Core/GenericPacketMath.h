@@ -358,7 +358,8 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void pbarrier(eigen_packet_wrapper<T, uniq
 /** \internal \returns a + b (coeff-wise) */
 template <typename Packet>
 EIGEN_DEVICE_FUNC inline Packet padd(const Packet& a, const Packet& b) {
-  return a + b;
+  using Result = integer_result_t<Packet, decltype(a + b)>;
+  return static_cast<Result>(a + b);
 }
 // Bool arithmetic is specialized to avoid compiler warnings. Bitwise operations are intentional to keep scalar
 // evaluator loops branch-free.
@@ -378,7 +379,8 @@ EIGEN_DEVICE_FUNC inline std::enable_if_t<unpacket_traits<Packet>::masked_fpops_
 /** \internal \returns a - b (coeff-wise) */
 template <typename Packet>
 EIGEN_DEVICE_FUNC inline Packet psub(const Packet& a, const Packet& b) {
-  return a - b;
+  using Result = integer_result_t<Packet, decltype(a - b)>;
+  return static_cast<Result>(a - b);
 }
 
 /** \internal \returns -a (coeff-wise) */
@@ -402,7 +404,7 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet pconj(const Packet& a) {
 /** \internal \returns a * b (coeff-wise) */
 template <typename Packet>
 EIGEN_DEVICE_FUNC inline Packet pmul(const Packet& a, const Packet& b) {
-  return internal::mul(a, b);
+  return internal::mul_as<Packet>(a, b);
 }
 template <>
 EIGEN_DEVICE_FUNC inline bool pmul(const bool& a, const bool& b) {
@@ -501,7 +503,10 @@ struct bit_xor {
 
 template <typename T>
 struct bit_not {
-  EIGEN_DEVICE_FUNC constexpr EIGEN_ALWAYS_INLINE T operator()(const T& a) const { return ~a; }
+  EIGEN_DEVICE_FUNC constexpr EIGEN_ALWAYS_INLINE T operator()(const T& a) const {
+    using Result = integer_result_t<T, decltype(~a)>;
+    return static_cast<Result>(~a);
+  }
 };
 
 template <>

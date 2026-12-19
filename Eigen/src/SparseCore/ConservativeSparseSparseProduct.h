@@ -213,7 +213,10 @@ class sparse_product_terms : private Scale {
       return *this;
     }
     EIGEN_ALWAYS_INLINE StorageIndex index() const { return StorageIndex(m_it.index()); }
-    EIGEN_ALWAYS_INLINE void assignTo(ResScalar& value) const { value = Product()(m_it.value(), m_y); }
+    EIGEN_ALWAYS_INLINE void assignTo(ResScalar& value) const {
+      using Result = integer_result_t<ResScalar, decltype(Product()(m_it.value(), m_y))>;
+      value = static_cast<Result>(Product()(m_it.value(), m_y));
+    }
     EIGEN_ALWAYS_INLINE void addTo(ResScalar& value) const { Product().accumulate(value, m_it.value(), m_y); }
 
    private:

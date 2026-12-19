@@ -432,7 +432,7 @@ EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool operator>=(const bfloat16& a, const b
 #else
 EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC int16_t bfloat16_map_to_signed(numext::uint16_t bits) {
   constexpr numext::uint16_t kAbsMask = 0x7fff;
-  return (bits >> 15) ? -(bits & kAbsMask) : bits;
+  return static_cast<int16_t>((bits >> 15) ? -(bits & kAbsMask) : bits);
 }
 EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool bfloat16_is_ordered(numext::uint16_t a, numext::uint16_t b) {
   constexpr numext::uint16_t kAbsMask = 0x7fff;

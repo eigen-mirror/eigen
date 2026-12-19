@@ -32,7 +32,7 @@ class Barrier {
       // Clear the lowest bit (waiter flag) and check that the original state
       // value was not zero. If it was zero, it means that notify was called
       // more times than the original count.
-      eigen_plain_assert(((v + 2) & ~1) != 0);
+      eigen_plain_assert(((v + 2) & ~1u) != 0);
       return;  // either count has not dropped to 0, or waiter is not waiting
     }
     EIGEN_MUTEX_LOCK l(mu_);

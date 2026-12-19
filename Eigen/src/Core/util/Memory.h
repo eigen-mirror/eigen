@@ -1270,7 +1270,7 @@ inline void queryCacheSizes_intel_direct(std::ptrdiff_t& l1, std::ptrdiff_t& l2,
     if (cache_type == 1 || cache_type == 3)  // data or unified cache
     {
       int cache_level = (abcd[0] & 0xE0) >> 5;        // A[7:5]
-      int ways = (abcd[1] & 0xFFC00000) >> 22;        // B[31:22]
+      int ways = static_cast<int>(static_cast<unsigned int>(abcd[1]) >> 22);  // B[31:22]
       int partitions = (abcd[1] & 0x003FF000) >> 12;  // B[21:12]
       int line_size = (abcd[1] & 0x00000FFF) >> 0;    // B[11:0]
       int sets = (abcd[2]);                           // C[31:0]

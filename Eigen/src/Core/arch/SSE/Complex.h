@@ -81,12 +81,12 @@ EIGEN_STRONG_INLINE Packet2cf psub<Packet2cf>(const Packet2cf& a, const Packet2c
 
 template <>
 EIGEN_STRONG_INLINE Packet2cf pnegate(const Packet2cf& a) {
-  const __m128 mask = _mm_castsi128_ps(_mm_setr_epi32(0x80000000, 0x80000000, 0x80000000, 0x80000000));
+  const __m128 mask = _mm_castsi128_ps(_mm_set1_epi32(INT_MIN));
   return Packet2cf(_mm_xor_ps(a.v, mask));
 }
 template <>
 EIGEN_STRONG_INLINE Packet2cf pconj(const Packet2cf& a) {
-  const __m128 mask = _mm_castsi128_ps(_mm_setr_epi32(0x00000000, 0x80000000, 0x00000000, 0x80000000));
+  const __m128 mask = _mm_castsi128_ps(_mm_setr_epi32(0x00000000, INT_MIN, 0x00000000, INT_MIN));
   return Packet2cf(_mm_xor_ps(a.v, mask));
 }
 
@@ -105,7 +105,7 @@ EIGEN_STRONG_INLINE Packet2cf pmul(const Packet2cf& a, const Packet2cf& b) {
 #ifdef EIGEN_VECTORIZE_SSE3
   __m128 result = _mm_addsub_ps(_mm_mul_ps(tmp2, b.v), tmp1);
 #else
-  const __m128 mask = _mm_castsi128_ps(_mm_setr_epi32(0x80000000, 0x00000000, 0x80000000, 0x00000000));
+  const __m128 mask = _mm_castsi128_ps(_mm_setr_epi32(INT_MIN, 0x00000000, INT_MIN, 0x00000000));
   __m128 result = _mm_add_ps(_mm_mul_ps(tmp2, b.v), _mm_xor_ps(tmp1, mask));
 #endif
 #endif
@@ -313,7 +313,7 @@ EIGEN_STRONG_INLINE Packet1cd pmul(const Packet1cd& a, const Packet1cd& b) {
 #ifdef EIGEN_VECTORIZE_SSE3
   __m128d result = _mm_addsub_pd(_mm_mul_pd(tmp2, b.v), tmp1);
 #else
-  const __m128d mask = _mm_castsi128_pd(_mm_set_epi64x(0x0, 0x8000000000000000ull));
+  const __m128d mask = _mm_castsi128_pd(_mm_set_epi64x(0x0, INT64_MIN));
   __m128d result = _mm_add_pd(_mm_mul_pd(tmp2, b.v), _mm_xor_pd(tmp1, mask));
 #endif
 #endif

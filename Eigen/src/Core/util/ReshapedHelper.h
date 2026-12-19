@@ -46,7 +46,7 @@ inline Index get_runtime_reshape_size(AutoSize_t /*size*/, Index other, Index to
 }
 
 constexpr int get_compiletime_reshape_order(int flags, int order) {
-  return order == AutoOrder ? flags & RowMajorBit : order;
+  return order == AutoOrder ? flags & int(RowMajorBit) : order;
 }
 
 }  // namespace internal

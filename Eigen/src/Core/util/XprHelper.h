@@ -940,7 +940,8 @@ std::string demangle_unrolling(int t) {
   if (t == CompleteUnrolling) return "CompleteUnrolling";
   return "?";
 }
-std::string demangle_flags(int f) {
+std::string demangle_flags(int flags) {
+  const auto f = static_cast<unsigned>(flags);
   std::string res;
   if (f & RowMajorBit) res += " | RowMajor";
   if (f & PacketAccessBit) res += " | Packet";

@@ -1086,7 +1086,7 @@ struct TensorEvaluator<const TensorSelectOp<IfArgType, ThenArgType, ElseArgType>
   }
 
   EIGEN_DEVICE_FUNC CoeffReturnType coeff(Index index) const {
-    return m_condImpl.coeff(index) ? m_thenImpl.coeff(index) : m_elseImpl.coeff(index);
+    return static_cast<bool>(m_condImpl.coeff(index)) ? m_thenImpl.coeff(index) : m_elseImpl.coeff(index);
   }
 
   // Tag dispatch rather than enable_if overloads: MSVC 19.29 folds the non-dependent part of each enable_if
@@ -1124,7 +1124,7 @@ struct TensorEvaluator<const TensorSelectOp<IfArgType, ThenArgType, ElseArgType>
     std::remove_const_t<Scalar> arr[PacketSize];
     EIGEN_UNROLL_LOOP
     for (Index i = 0; i < PacketSize; ++i) {
-      arr[i] = m_condImpl.coeff(index + i) ? Scalar(true) : Scalar(false);
+      arr[i] = static_cast<bool>(m_condImpl.coeff(index + i)) ? Scalar(true) : Scalar(false);
     }
     return internal::pload<PacketReturnType>(arr);
   }

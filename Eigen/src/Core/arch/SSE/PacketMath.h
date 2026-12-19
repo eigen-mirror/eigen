@@ -413,11 +413,11 @@ EIGEN_ALWAYS_INLINE Packet16b pset1<Packet16b>(const bool& from) {
 
 template <>
 EIGEN_STRONG_INLINE Packet4f pset1frombits<Packet4f>(unsigned int from) {
-  return _mm_castsi128_ps(pset1<Packet4i>(from));
+  return _mm_castsi128_ps(pset1<Packet4i>(numext::bit_cast<int32_t>(from)));
 }
 template <>
 EIGEN_ALWAYS_INLINE Packet2d pset1frombits<Packet2d>(uint64_t from) {
-  return _mm_castsi128_pd(_mm_set1_epi64x(from));
+  return _mm_castsi128_pd(_mm_set1_epi64x(numext::bit_cast<int64_t>(from)));
 }
 
 template <>

@@ -1263,7 +1263,7 @@ void packetmath() {
   for (int i = 0; i < PacketSize; ++i) {
     data1[i] = abs_helper(internal::random<Scalar>());
     data1[i + PacketSize] = abs_helper(internal::random<Scalar>());
-    data1[i + 2 * PacketSize] = Scalar(0) - abs_helper(internal::random<Scalar>());
+    data1[i + 2 * PacketSize] = static_cast<Scalar>(Scalar(0) - abs_helper(internal::random<Scalar>()));
   }
   if (!std::is_same<Scalar, bool>::value && NumTraits<Scalar>::IsSigned) {
     CHECK_MADD_IF(PacketTraits::HasMul && PacketTraits::HasSub, REF_MSUB, internal::pmsub);

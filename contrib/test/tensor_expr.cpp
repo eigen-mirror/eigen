@@ -361,7 +361,7 @@ static void test_select() {
     }
     iout = fcond.select(ia, ib);
     for (int i = 0; i < 17; ++i) {
-      VERIFY_IS_EQUAL(iout(i), fcond(i) ? ia(i) : ib(i));
+      VERIFY_IS_EQUAL(iout(i), static_cast<bool>(fcond(i)) ? ia(i) : ib(i));
     }
   }
 

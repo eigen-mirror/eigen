@@ -39,7 +39,8 @@ struct scalar_sum_op : binary_op_base<LhsScalar, RhsScalar> {
 #endif
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE result_type
   operator()(const LhsScalar& a, const RhsScalar& b) const {
-    return a + b;
+    using Result = integer_result_t<result_type, decltype(a + b)>;
+    return static_cast<Result>(a + b);
   }
   template <typename Packet>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(const Packet& a, const Packet& b) const {
@@ -85,7 +86,7 @@ struct scalar_product_op : binary_op_base<LhsScalar, RhsScalar> {
 #endif
   EIGEN_DEVICE_FUNC constexpr EIGEN_STRONG_INLINE result_type
   operator()(const LhsScalar& a, const RhsScalar& b) const {
-    return internal::mul(a, b);
+    return internal::mul_as<result_type>(a, b);
   }
   template <typename Packet>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(const Packet& a, const Packet& b) const {
@@ -498,7 +499,8 @@ struct scalar_quotient_op : binary_op_base<LhsScalar, RhsScalar> {
 #endif
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE result_type
   operator()(const LhsScalar& a, const RhsScalar& b) const {
-    return numext::divide(a, b);
+    using Result = internal::integer_result_t<result_type, decltype(numext::divide(a, b))>;
+    return static_cast<Result>(numext::divide(a, b));
   }
   template <typename Packet>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(const Packet& a, const Packet& b) const {

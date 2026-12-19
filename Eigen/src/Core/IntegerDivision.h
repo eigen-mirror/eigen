@@ -152,7 +152,7 @@ template <typename Unsigned, std::enable_if_t<(sizeof(Unsigned) < 8), int> = 0>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Unsigned udiv(Unsigned a, Unsigned magic, Unsigned addend, int shift) {
   using Wide = double_width_t<Unsigned>;
   return static_cast<Unsigned>((static_cast<Wide>(a) * static_cast<Wide>(magic) + static_cast<Wide>(addend)) >>
-                               (CHAR_BIT * sizeof(Unsigned) + shift));
+                               (CHAR_BIT * static_cast<int>(sizeof(Unsigned)) + shift));
 }
 template <typename Unsigned, std::enable_if_t<sizeof(Unsigned) == 8 && use_multiply_add<Unsigned>::value, int> = 0>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Unsigned udiv(Unsigned a, Unsigned magic, Unsigned addend, int shift) {

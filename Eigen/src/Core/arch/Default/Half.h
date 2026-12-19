@@ -683,7 +683,7 @@ EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC int16_t mapToSigned(uint16_t a) {
 #endif
   constexpr uint16_t kAbsMask = (1 << 15) - 1;
   // If the sign bit is set, clear the sign bit and return the (integer) negation. Otherwise, return the input.
-  return (a >> 15) ? -(a & kAbsMask) : a;
+  return static_cast<int16_t>((a >> 15) ? -(a & kAbsMask) : a);
 }
 EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool isOrdered(const half& a, const half& b) {
   constexpr uint16_t kInf = ((1 << 5) - 1) << 10;
@@ -910,7 +910,7 @@ EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC float half_to_float(__half_raw h) {
 #else
   const float magic = Eigen::numext::bit_cast<float>(static_cast<uint32_t>(113 << 23));
   const uint32_t shifted_exp = 0x7c00 << 13;  // exponent mask after shift
-  uint32_t o_bits = (h.x & 0x7fff) << 13;     // exponent/mantissa bits
+  uint32_t o_bits = (h.x & 0x7fffu) << 13;    // exponent/mantissa bits
   const uint32_t exp = shifted_exp & o_bits;  // just the exponent
   o_bits += (127 - 15) << 23;                 // exponent adjust
 
