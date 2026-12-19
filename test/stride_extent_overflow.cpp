@@ -221,10 +221,14 @@ void test_complex_views() {
   // The const real() and imag() are evaluated by a gather of m_data[2 * index + part].
   const Map<const VectorXcf> fine(p, maxSize);
   const Map<const VectorXcf> large(p, tooBig);
-  verify_accepted([&] { internal::evaluator<decltype(fine.real())> e(fine.real()); });
-  verify_accepted([&] { internal::evaluator<decltype(fine.imag())> e(fine.imag()); });
-  verify_rejected([&] { internal::evaluator<decltype(large.real())> e(large.real()); });
-  verify_rejected([&] { internal::evaluator<decltype(large.imag())> e(large.imag()); });
+  // The types are named here because MSVC 14.29 crashes (C1001) on decltype(fine.real()) as a template argument
+  // inside the lambdas.
+  using ConstRealXpr = decltype(fine.real());
+  using ConstImagXpr = decltype(fine.imag());
+  verify_accepted([&] { internal::evaluator<ConstRealXpr> e(fine.real()); });
+  verify_accepted([&] { internal::evaluator<ConstImagXpr> e(fine.imag()); });
+  verify_rejected([&] { internal::evaluator<ConstRealXpr> e(large.real()); });
+  verify_rejected([&] { internal::evaluator<ConstImagXpr> e(large.imag()); });
 
   // A view of a member whose size does not divide the size of the coefficient: the stride is still exact where it
   // is whole, and it is formed without the product 2^29 * 3.
