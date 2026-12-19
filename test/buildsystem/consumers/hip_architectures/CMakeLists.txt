@@ -44,3 +44,30 @@ check_architectures(multiple_architectures "gfx906;gfx90a:xnack-" "" "gfx906;gfx
 check_architectures(empty_architectures "" "" "")
 check_architectures(cmake_override gfx906 gfx942 gfx942)
 check_architectures(cmake_off gfx906 OFF OFF)
+
+# The HIP compiler takes the C++ compiler's launcher unless the user named one, in a variable or in the environment,
+# or asked for none with an empty value.
+function(check_launcher name expected_launcher)
+  set(expected_architectures gfx906)
+  set(EIGEN_HIP_ARCHITECTURES gfx906)
+  set(CMAKE_HIP_ARCHITECTURES "")
+  set(CMAKE_CXX_COMPILER_LAUNCHER cxx_launcher)
+  ei_gpu_testing_enable()
+  if(NOT "${CMAKE_HIP_COMPILER_LAUNCHER}" STREQUAL "${expected_launcher}")
+    message(FATAL_ERROR "${name}: unexpected HIP compiler launcher: ${CMAKE_HIP_COMPILER_LAUNCHER}")
+  endif()
+endfunction()
+
+unset(CMAKE_HIP_COMPILER_LAUNCHER)
+unset(CMAKE_HIP_COMPILER_LAUNCHER CACHE)
+unset(ENV{CMAKE_HIP_COMPILER_LAUNCHER})
+check_launcher(launcher_forwarded cxx_launcher)
+set(CMAKE_HIP_COMPILER_LAUNCHER hip_launcher)
+check_launcher(launcher_variable hip_launcher)
+set(CMAKE_HIP_COMPILER_LAUNCHER "")
+check_launcher(launcher_empty "")
+unset(CMAKE_HIP_COMPILER_LAUNCHER)
+# The variable stays unset, for CMake to initialize from the environment.
+set(ENV{CMAKE_HIP_COMPILER_LAUNCHER} env_launcher)
+check_launcher(launcher_environment "")
+unset(ENV{CMAKE_HIP_COMPILER_LAUNCHER})

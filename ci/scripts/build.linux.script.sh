@@ -29,7 +29,12 @@ done
 launchers=""
 compiler_launcher=""
 
-if [[ "${EIGEN_CI_CCACHE}" == "on" ]]; then
+# A runner whose cache lives in a host directory (ci/README.md) may set
+# EIGEN_CI_RUNNER_CCACHE in its config.toml to override the job's
+# EIGEN_CI_CCACHE: the jobs that turn the cache off do so because of the GitLab
+# cache archive, which such a runner does not use.
+use_compiler_cache="${EIGEN_CI_RUNNER_CCACHE:-${EIGEN_CI_CCACHE}}"
+if [[ "${use_compiler_cache}" == "on" ]]; then
   . "${rootdir}/ci/scripts/install_compiler_cache.sh"
 
   if [[ "${EIGEN_CI_SCCACHE:-on}" != "off" && -n "${sccache_bin}" ]]; then

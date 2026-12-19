@@ -277,7 +277,9 @@ build:linux:docs:
   # cache: [] drops the archive round trip, and without it a pool populated
   # before ccache was turned off here would keep being restored under the same
   # $CI_JOB_NAME_SLUG-ccache key; EIGEN_CI_CCACHE: "off" drops the compiler
-  # launchers, so nothing is written to the runner's disk either.
+  # launchers, so nothing is written to the runner's disk either.  A runner
+  # with a host cache directory, which has no archive, may turn the cache back
+  # on with EIGEN_CI_RUNNER_CCACHE (ci/README.md).
   cache: []
   timeout: 2h
   variables:
@@ -494,7 +496,8 @@ build:linux:rocm-latest:gcc-11:
   rules: !reference [.rules:libeigen:gpu, rules]
   # Disable cache for ROCm, since it fails whenever the image updates.  As with
   # the ASAN build above, this and EIGEN_CI_CCACHE: "off" are both needed: one
-  # drops the archive round trip, the other the compiler launchers.
+  # drops the archive round trip, the other the compiler launchers; and a
+  # runner with a host cache directory may turn the cache back on.
   cache: []
 
 
