@@ -221,6 +221,16 @@ struct functor_traits {
   enum { Cost = 10, PacketAccess = false, IsRepeatable = false };
 };
 
+// Whether CwiseUnaryView<ViewOp, Xpr> may claim DirectAccessBit, data() and strides, which requires view(i) to be the
+// sub-object at byte offset c + i * stride * sizeof(Scalar) of the nested storage. A ViewOp that follows an index or a
+// pointer violates it, so the default is false; a functor opts in with `using IsFixedOffsetView = std::true_type;`.
+template <typename ViewOp, typename = void>
+struct view_functor_has_direct_access : std::false_type {};
+
+template <typename ViewOp>
+struct view_functor_has_direct_access<ViewOp, void_t<typename ViewOp::IsFixedOffsetView>>
+    : bool_constant<bool(ViewOp::IsFixedOffsetView::value)> {};
+
 // Marks a binary functor as commutative: f(a, b) == f(b, a). Reductions may then reorder
 // operands, not merely re-associate them, which enables faster accumulation. Deliberately a
 // separate trait rather than a functor_traits member: user code specializes functor_traits

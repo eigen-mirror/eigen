@@ -1192,7 +1192,9 @@ struct unary_evaluator<CwiseUnaryView<UnaryOp, ArgType, StrideType>, IndexBased>
   enum {
     CoeffReadCost = int(evaluator<ArgType>::CoeffReadCost) + int(functor_traits<UnaryOp>::Cost),
 
-    Flags = (evaluator<ArgType>::Flags & (HereditaryBits | LinearAccessBit | DirectAccessBit)),
+    // Only a functor that returns a sub-object at a fixed offset keeps the argument's DirectAccessBit.
+    Flags = (evaluator<ArgType>::Flags & (HereditaryBits | LinearAccessBit)) |
+            (view_functor_has_direct_access<UnaryOp>::value ? (evaluator<ArgType>::Flags & DirectAccessBit) : 0),
 
     Alignment = 0  // FIXME: clarify why alignment is lost for CwiseUnaryView.
   };
