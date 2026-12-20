@@ -4,4 +4,5 @@
 eigen_add_benchmark(bench_transforms bench_transforms.cpp)
 eigen_add_benchmark(bench_geometry bench_geometry.cpp)
 eigen_add_benchmark(bench_quatmul bench_quatmul.cpp)
+eigen_add_benchmark(bench_quat_compose bench_quat_compose.cpp)
 eigen_add_benchmark(bench_geometry_ops bench_geometry_ops.cpp)
