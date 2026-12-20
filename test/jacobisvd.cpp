@@ -626,14 +626,18 @@ EIGEN_DECLARE_TEST(jacobisvd) {
   CALL_SUBTEST_48((jacobisvd_thin_full_options<MatrixXd>(
       MatrixXd(internal::random<int>(EIGEN_TEST_MAX_SIZE / 4, EIGEN_TEST_MAX_SIZE / 2),
                internal::random<int>(EIGEN_TEST_MAX_SIZE / 4, EIGEN_TEST_MAX_SIZE / 2)))));
-  // Three parts, because under QEMU's SVE and SME emulation the six preconditioners together reach CI's 3000 s
-  // per-test timeout.
+  // Five parts: one per PreconditionSquareMatrix setting of the column-pivoting and Householder preconditioners and
+  // one for full pivoting, because under QEMU's SVE and SME emulation they together reach CI's 3000 s per-test
+  // timeout.
   const int cd_rows = internal::random<int>(EIGEN_TEST_MAX_SIZE / 4, EIGEN_TEST_MAX_SIZE / 3);
   const int cd_cols = internal::random<int>(EIGEN_TEST_MAX_SIZE / 4, EIGEN_TEST_MAX_SIZE / 3);
   TEST_SET_BUT_UNUSED_VARIABLE(cd_rows);
   TEST_SET_BUT_UNUSED_VARIABLE(cd_cols);
-  CALL_SUBTEST_49((jacobisvd_thin_full_options_colpiv<MatrixXcd>(MatrixXcd(cd_rows, cd_cols))));
-  CALL_SUBTEST_50((jacobisvd_thin_full_options_householder<MatrixXcd>(MatrixXcd(cd_rows, cd_cols))));
+  CALL_SUBTEST_49((svd_thin_full_option_checks<MatrixXcd, 0>(MatrixXcd(cd_rows, cd_cols))));
+  CALL_SUBTEST_74((svd_thin_full_option_checks<MatrixXcd, PreconditionSquareMatrix>(MatrixXcd(cd_rows, cd_cols))));
+  CALL_SUBTEST_50((svd_thin_full_option_checks<MatrixXcd, HouseholderQRPreconditioner>(MatrixXcd(cd_rows, cd_cols))));
+  CALL_SUBTEST_75((svd_thin_full_option_checks<MatrixXcd, HouseholderQRPreconditioner | PreconditionSquareMatrix>(
+      MatrixXcd(cd_rows, cd_cols))));
   CALL_SUBTEST_51((jacobisvd_thin_full_options_fullpiv<MatrixXcd>(MatrixXcd(cd_rows, cd_cols))));
 
   // test matrixbase method

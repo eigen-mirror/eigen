@@ -135,7 +135,8 @@ void svd_least_square(const MatrixType& m, SvdType& svd) {
 
   SolutionType x = svd.solve(rhs);
 
-  RealScalar residual = (m * x - rhs).norm();
+  const RhsType r = m * x - rhs;
+  RealScalar residual = r.norm();
   RealScalar rhs_norm = rhs.norm();
   if (!test_isMuchSmallerThan(residual, rhs.norm())) {
     // ^^^ If the residual is very small, then we have an exact solution, so we are already good.
@@ -149,24 +150,25 @@ void svd_least_square(const MatrixType& m, SvdType& svd) {
       if (std::is_same<RealScalar, float>::value) --g_test_level;
     }
 
-    // Check that there is no significantly better solution in the neighborhood of x
+    // Check that there is no significantly better solution in the neighborhood of x. With y equal to x except for
+    // y.row(k) = (1 + delta) * x.row(k), m * y - rhs = r + m.col(k) * (delta * x.row(k)): a rank-one update of r
+    // per neighbor instead of a product.
+    RhsType r_y(r.rows(), r.cols());
+    Matrix<Scalar, 1, Dynamic> dx(x.cols());
+    const RealScalar deltas[] = {2 * NumTraits<RealScalar>::epsilon(), -2 * NumTraits<RealScalar>::epsilon()};
     for (Index k = 0; k < x.rows(); ++k) {
       using std::abs;
 
-      SolutionType y(x);
-      y.row(k) = (RealScalar(1) + 2 * NumTraits<RealScalar>::epsilon()) * x.row(k);
-      RealScalar residual_y = (m * y - rhs).norm();
-      VERIFY(test_isMuchSmallerThan(abs(residual_y - residual), rhs_norm) || residual < residual_y);
-      if (std::is_same<RealScalar, float>::value) ++g_test_level;
-      VERIFY(test_isApprox(residual_y, residual) || residual < residual_y);
-      if (std::is_same<RealScalar, float>::value) --g_test_level;
-
-      y.row(k) = (RealScalar(1) - 2 * NumTraits<RealScalar>::epsilon()) * x.row(k);
-      residual_y = (m * y - rhs).norm();
-      VERIFY(test_isMuchSmallerThan(abs(residual_y - residual), rhs_norm) || residual < residual_y);
-      if (std::is_same<RealScalar, float>::value) ++g_test_level;
-      VERIFY(test_isApprox(residual_y, residual) || residual < residual_y);
-      if (std::is_same<RealScalar, float>::value) --g_test_level;
+      for (const RealScalar& delta : deltas) {
+        dx = delta * x.row(k);
+        r_y = r;
+        r_y.noalias() += m.col(k) * dx;
+        RealScalar residual_y = r_y.norm();
+        VERIFY(test_isMuchSmallerThan(abs(residual_y - residual), rhs_norm) || residual < residual_y);
+        if (std::is_same<RealScalar, float>::value) ++g_test_level;
+        VERIFY(test_isApprox(residual_y, residual) || residual < residual_y);
+        if (std::is_same<RealScalar, float>::value) --g_test_level;
+      }
     }
   }
   svd.setThreshold(Default);

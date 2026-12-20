@@ -2029,11 +2029,12 @@ EIGEN_DECLARE_TEST(eigensolver_selfadjoint) {
     // RowMajor
     CALL_SUBTEST_19(selfadjointeigensolver_rowmajor<0>());
 
-    // Larger matrices to exercise the blocked tridiagonalization path (n >= 96).
-    CALL_SUBTEST_4(selfadjointeigensolver(MatrixXd(256, 256)));
-    CALL_SUBTEST_5(selfadjointeigensolver(MatrixXcd(256, 256)));
-    CALL_SUBTEST_3(selfadjointeigensolver(MatrixXf(256, 256)));
-    CALL_SUBTEST_9(selfadjointeigensolver(Matrix<std::complex<double>, Dynamic, Dynamic, RowMajor>(256, 256)));
+    // Larger matrices to exercise the blocked tridiagonalization path (n >= 96): nine panels of 16 columns and an
+    // unblocked tail.
+    CALL_SUBTEST_4(selfadjointeigensolver(MatrixXd(160, 160)));
+    CALL_SUBTEST_5(selfadjointeigensolver(MatrixXcd(160, 160)));
+    CALL_SUBTEST_3(selfadjointeigensolver(MatrixXf(160, 160)));
+    CALL_SUBTEST_9(selfadjointeigensolver(Matrix<std::complex<double>, Dynamic, Dynamic, RowMajor>(160, 160)));
 
     // Deterministic blocked-path stress: clustered + extreme spectra at n=128
     // (>= the n>=96 blocking threshold). The repeated/near-repeated and high-
