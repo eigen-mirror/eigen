@@ -180,15 +180,18 @@ void size_gate(std::true_type) {
   auto contiguous = [&](Index rows, Index cols, Index depth) { return wins(rows, cols, depth, rows, 1, depth, rows); };
   std::ptrdiff_t l1, l2, l3, l3_per_cpu;
   internal::manage_caching_sizes(GetAction, &l1, &l2, &l3, &l3_per_cpu);
-  setCpuCacheSizes(32 * 1024, 256 * 1024, l3);
+  // Cap the dense tier at L1 while testing the L1 boundary, even for wide packets.
+  setCpuCacheSizes(32 * 1024, 128 * 1024, l3);
   const Index bound = Index(l1CacheSize() / std::ptrdiff_t(sizeof(Scalar)));
 
   VERIFY(contiguous(min_rows, min_cols, 1));
   VERIFY(!contiguous(min_rows - 1, min_cols, 1));
   VERIFY(!contiguous(min_rows, min_cols - 1, 1));
-  // The rhs, the larger contiguous operand at this shape, runs unpacked up to L1 and packs one row past it.
-  VERIFY(contiguous(min_rows, min_cols, bound / min_cols));
-  VERIFY(!contiguous(min_rows, min_cols, bound / min_cols + 1));
+  // The wider of the lhs (rows x depth) and the rhs (depth x cols) reaches L1 first. min_rows is a quarter packet,
+  // which exceeds min_cols on SVE and RVV, so there the lhs is the wider.
+  const Index max_depth = bound / numext::maxi(min_rows, min_cols);
+  VERIFY(contiguous(min_rows, min_cols, max_depth));
+  VERIFY(!contiguous(min_rows, min_cols, max_depth + 1));
   // An lhs with a power-of-two stride runs unpacked while its span fits in L1, and packs past it.
   const Index stride = 128, deep = bound / stride + 2;
   VERIFY(wins(min_rows, min_cols, 8, stride, 1, 8, min_rows));
@@ -198,6 +201,7 @@ void size_gate(std::true_type) {
   VERIFY(wins(min_rows, min_cols, 1, lowest, lowest, 1, min_rows));
   VERIFY(wins(min_rows, min_cols, 2, -stride, 1, -stride, -stride));
   VERIFY(!wins(min_rows, min_cols, 2, -bound, 1, 2, min_rows));
+  setCpuCacheSizes(32 * 1024, 256 * 1024, l3);
   // Past L1: contiguous real operands of 36-48 KB run unpacked except on AArch64; a gap or four times the size packs.
   const Index n = sizeof(Scalar) == 4 ? 96 : 72;
 #if EIGEN_ARCH_ARM64 && defined(EIGEN_VECTORIZE_NEON)

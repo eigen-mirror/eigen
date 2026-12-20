@@ -126,7 +126,7 @@ struct triangular_view_read<View, true> {
   // A real factor scales the two parts of a coefficient separately, as the coefficient-wise -A and r * A do: the
   // complex product would turn an infinite part into NaN through 0 * inf, and -A would not be an exact negation.
   EIGEN_DEVICE_FUNC Scalar apply(const Scalar& value) const {
-    if (numext::imag(factor) == RealScalar(0)) return numext::real(factor) * value;
+    if (numext::imag(factor) == RealScalar(0)) return internal::mul(numext::real(factor), value);
     return factor * value;
   }
   EIGEN_DEVICE_FUNC void assignCoeff(Scalar& dst, const Scalar& src) const { dst = apply(src); }
