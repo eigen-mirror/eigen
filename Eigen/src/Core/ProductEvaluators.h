@@ -1854,7 +1854,8 @@ struct selfadjoint_diagonal_product_impl {
         const auto factor = vector_evaluator<DiagonalType>(diagonal).coeff(col);
         const auto product = diagonal_product_coeff(value, factor, bool_constant<ProductOrder == OnTheLeft>());
         EIGEN_IF_CONSTEXPR (Accumulate) {
-          dst.coeffRef(col, col) += alpha * product;
+          auto& coeff = dst.coeffRef(col, col);
+          coeff = coeff + alpha * product;
         } else {
           dst.coeffRef(col, col) = product;
         }
