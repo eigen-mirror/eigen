@@ -166,7 +166,9 @@ show_ccache_stats() {
   if [[ -n "${xtrace}" ]]; then set -x; fi
 }
 
+# Build and test jobs can unpack the same tree under different absolute paths.
 cmake -G Ninja                                                   \
+  -DCMAKE_BUILD_RPATH_USE_ORIGIN=ON                              \
   -DCMAKE_CXX_COMPILER=${EIGEN_CI_CXX_COMPILER}                  \
   -DCMAKE_C_COMPILER=${EIGEN_CI_C_COMPILER}                      \
   -DCMAKE_CXX_COMPILER_TARGET=${EIGEN_CI_CXX_COMPILER_TARGET}    \

@@ -463,6 +463,10 @@ void sme_gemv_scaled_range() {
     setCpuCacheSizes(cache, l2, l3);
     const Index lanes = internal::sme_packet_traits<Scalar>::size();
     for (Index rows : {4 * lanes, 4 * lanes + 1, 8 * lanes, 12 * lanes + 1, 24 * lanes + 1, Index(256), Index(257)}) {
+#ifndef EIGEN_USE_BLAS
+      // At SVL 128 the first two shapes have columns shorter than the SME dispatch minimum.
+      if (rows < Index(internal::kSmeGemvMinColumnBytes / sizeof(Scalar))) continue;
+#endif
       // At SVL 512 and 512 columns a one-chunk block has 8 sets; a window's 128 unscaled columns would overflow.
       for (Index cols : {128, 129, 512}) {
 #ifndef EIGEN_USE_BLAS

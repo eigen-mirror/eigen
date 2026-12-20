@@ -587,7 +587,9 @@ build:linux:cross:arm:clang-14:default:
     # and GEMV kernels, whose blocks and tail predicates scale with the SVL.
     # Explicit list, not `buildtests`: cross-building every test under the SME
     # flags overruns the runner timeout.
-    EIGEN_CI_BUILD_TARGET: product_sme product_symm product_trsolve product_trmm product_syrk product_mmtr mixingtypes vector_sme
+    EIGEN_CI_BUILD_TARGET: >-
+      product_sme product_symm product_trsolve product_trmm product_syrk product_syrk_scratch
+      product_syrk_scratch_heap product_mmtr mixingtypes vector_sme
   # Inherit the 2xlarge runner from .build:linux:cross: GitLab's open-source
   # program bills small and large runners the same, so don't downsize.
 
