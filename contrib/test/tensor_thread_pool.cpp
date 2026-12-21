@@ -14,6 +14,7 @@
 #include <atomic>
 #include <iostream>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <thread>
 #include <Eigen/Tensor>
@@ -1452,6 +1453,214 @@ void test_multithread_shuffle(Allocator* allocator) {
   }
 }
 
+template <typename T>
+T make_mt_shuffle_val(Index i) {
+  return static_cast<T>((i * 13 + 5) % 251);
+}
+
+template <>
+inline std::string make_mt_shuffle_val<std::string>(Index i) {
+  return "s" + std::to_string(i);
+}
+
+template <typename T, int N, int DataLayout, bool Async>
+void check_mt_shuffle(PoolDevice& pool, const DSizes<Index, N>& dims, const array<int, N>& perm) {
+  DSizes<Index, N> out_dims;
+  for (int i = 0; i < N; ++i) out_dims[i] = dims[perm[i]];
+  Tensor<T, N, DataLayout> in(dims);
+  Tensor<T, N, DataLayout> out(out_dims);
+  for (Index i = 0; i < in.size(); ++i) in.data()[i] = make_mt_shuffle_val<T>(i);
+  pool.assign<Async>(out, in.shuffle(perm));
+
+  const auto in_strides = internal::strides<DataLayout>(dims);
+  const bool rm = (DataLayout == RowMajor);
+  array<Index, N> coords;
+  for (int i = 0; i < N; ++i) coords[i] = 0;
+  Index s = 0;
+  for (Index o = 0; o < out.size(); ++o) {
+    VERIFY_IS_EQUAL(out.data()[o], in.data()[s]);
+    if (o + 1 == out.size()) break;
+    for (int k = 0; k < N; ++k) {
+      const int d = rm ? (N - 1 - k) : k;
+      if (++coords[d] < out_dims[d]) {
+        s += in_strides[perm[d]];
+        break;
+      }
+      coords[d] = 0;
+      s -= in_strides[perm[d]] * (out_dims[d] - 1);
+    }
+  }
+}
+
+class CountingThreadPool : public Eigen::ThreadPoolInterface {
+ public:
+  explicit CountingThreadPool(int num_threads) : pool_(num_threads) {}
+  void Schedule(std::function<void()> fn) override {
+    scheduled_.fetch_add(1, std::memory_order_relaxed);
+    pool_.Schedule(std::move(fn));
+  }
+  void ScheduleWithHint(std::function<void()> fn, int start, int limit) override {
+    scheduled_.fetch_add(1, std::memory_order_relaxed);
+    pool_.ScheduleWithHint(std::move(fn), start, limit);
+  }
+  void Cancel() override { pool_.Cancel(); }
+  int NumThreads() const override { return pool_.NumThreads(); }
+  int CurrentThreadId() const override { return pool_.CurrentThreadId(); }
+  int scheduled() const { return scheduled_.load(std::memory_order_relaxed); }
+
+ private:
+  Eigen::ThreadPool pool_;
+  std::atomic<int> scheduled_{0};
+};
+
+template <int DataLayout, bool Async>
+void test_multithread_shuffle_fast_path() {
+  PoolDevice pool(8);
+  check_mt_shuffle<uint16_t, 2, DataLayout, Async>(pool, DSizes<Index, 2>(1024, 1025), array<int, 2>{1, 0});
+  check_mt_shuffle<double, 2, DataLayout, Async>(pool, DSizes<Index, 2>(521, 523), array<int, 2>{1, 0});
+  check_mt_shuffle<double, 2, DataLayout, Async>(pool, DSizes<Index, 2>(528, 528), array<int, 2>{1, 0});
+  check_mt_shuffle<uint16_t, 3, DataLayout, Async>(pool, DSizes<Index, 3>(1, 1024, 1025), array<int, 3>{1, 0, 2});
+  check_mt_shuffle<float, 2, DataLayout, Async>(pool, DSizes<Index, 2>(262144, 3), array<int, 2>{1, 0});
+  check_mt_shuffle<float, 2, DataLayout, Async>(pool, DSizes<Index, 2>(3, 262144), array<int, 2>{1, 0});
+  check_mt_shuffle<uint8_t, 4, DataLayout, Async>(pool, DSizes<Index, 4>(4, 3, 512, 512), array<int, 4>{0, 2, 3, 1});
+  check_mt_shuffle<uint16_t, 4, DataLayout, Async>(pool, DSizes<Index, 4>(2, 128, 256, 32), array<int, 4>{0, 3, 1, 2});
+  // Row strips with middle axes, middle-axis splits, and large-word / sub-word splits.
+  check_mt_shuffle<float, 3, DataLayout, Async>(pool, DSizes<Index, 3>(256, 256, 8), array<int, 3>{2, 1, 0});
+  check_mt_shuffle<float, 4, DataLayout, Async>(pool, DSizes<Index, 4>(4, 128, 256, 4), array<int, 4>{0, 3, 2, 1});
+  check_mt_shuffle<float, 4, DataLayout, Async>(pool, DSizes<Index, 4>(3, 256, 128, 4), array<int, 4>{3, 2, 1, 0});
+  // Middle-axis strip partitioning keeps full 80-row ranges per task so each
+  // layout enters the page-strided middle-axis strip path on the 8-thread pool.
+  check_mt_shuffle<float, 4, DataLayout, Async>(pool, DSizes<Index, 4>(8, 80, 129, 8), array<int, 4>{0, 3, 2, 1});
+  check_mt_shuffle<float, 4, DataLayout, Async>(pool, DSizes<Index, 4>(8, 129, 80, 8), array<int, 4>{2, 1, 0, 3});
+  check_mt_shuffle<float, 3, DataLayout, Async>(pool, DSizes<Index, 3>(8, 10, 4096), array<int, 3>{1, 0, 2});
+  check_mt_shuffle<float, 3, DataLayout, Async>(pool, DSizes<Index, 3>(2, 3, 65536), array<int, 3>{1, 0, 2});
+  // Words whose length is not a multiple of the partition's word strip.
+  check_mt_shuffle<float, 3, DataLayout, Async>(pool, DSizes<Index, 3>(3, 5, 40003), array<int, 3>{1, 0, 2});
+  check_mt_shuffle<std::string, 3, DataLayout, Async>(pool, DSizes<Index, 3>(3, 5, 2003), array<int, 3>{1, 0, 2});
+  // Non-trivially copyable scalars both below and above the parallel threshold, plus contiguous copy.
+  check_mt_shuffle<std::string, 3, DataLayout, Async>(pool, DSizes<Index, 3>(4, 5, 7), array<int, 3>{2, 0, 1});
+  check_mt_shuffle<std::string, 2, DataLayout, Async>(pool, DSizes<Index, 2>(256, 257), array<int, 2>{1, 0});
+  check_mt_shuffle<std::string, 3, DataLayout, Async>(pool, DSizes<Index, 3>(1, 200, 201), array<int, 3>{1, 0, 2});
+  // Compound expression ensures evalSubExprsIfNeededAsync passes a const-callable callback.
+  {
+    Tensor<float, 3, DataLayout> a(4, 5, 7), b(4, 5, 7), out(7, 4, 5);
+    a.setRandom();
+    b.setRandom();
+    pool.assign<Async>(out, (a + b).shuffle(array<int, 3>{2, 0, 1}));
+    for (Index i = 0; i < 4; ++i)
+      for (Index j = 0; j < 5; ++j)
+        for (Index k = 0; k < 7; ++k) VERIFY_IS_EQUAL(out(k, i, j), a(i, j, k) + b(i, j, k));
+  }
+}
+
+template <typename = void>
+void test_multithread_shuffle_partitioning() {
+  auto expect_parallel = [](auto dims, auto perm) {
+    constexpr int N = internal::array_size<decltype(perm)>::value;
+    DSizes<Index, N> out_dims;
+    for (int i = 0; i < N; ++i) out_dims[i] = dims[perm[i]];
+    Tensor<float, N, RowMajor> in(dims), out(out_dims);
+    in.setZero();
+    CountingThreadPool pool(8);
+    Eigen::ThreadPoolDevice dev(&pool, 8);
+    out.device(dev) = in.shuffle(perm);
+    VERIFY_IS_NOT_EQUAL(pool.scheduled(), 0);
+  };
+  expect_parallel(DSizes<Index, 3>(256, 256, 8), array<int, 3>{2, 1, 0});
+  expect_parallel(DSizes<Index, 3>(8, 10, 4096), array<int, 3>{1, 0, 2});
+  expect_parallel(DSizes<Index, 3>(2, 3, 65536), array<int, 3>{1, 0, 2});
+  expect_parallel(DSizes<Index, 4>(4, 128, 256, 4), array<int, 4>{0, 3, 2, 1});
+  expect_parallel(DSizes<Index, 4>(3, 256, 128, 4), array<int, 4>{3, 2, 1, 0});
+  expect_parallel(DSizes<Index, 4>(8, 80, 129, 8), array<int, 4>{0, 3, 2, 1});
+
+  // The blocks parallelFor cuts must be even at thread counts that do not divide
+  // the number of words or slabs. Dealt in rounds of `threads`, the blocks give
+  // a parallel efficiency of total_units / (rounds * threads * max_block).
+  auto expect_balanced = [](auto dims, auto perm, int threads) {
+    constexpr int N = internal::array_size<decltype(perm)>::value;
+    using Executor = internal::TensorTransposeExecutor<float, N, Index, Eigen::ThreadPoolDevice>;
+    Eigen::ThreadPool pool(threads);
+    Eigen::ThreadPoolDevice dev(&pool, threads);
+    internal::TensorTransposePlan<N, Index> balanced_plan;
+    balanced_plan.build(dims, perm, RowMajor);
+    internal::TransposeTaskPartition<N, Index> balanced_part;
+    TensorOpCost unit_cost;
+    VERIFY(Executor::buildParallelPlan(dev, balanced_plan, balanced_part, unit_cost));
+    std::mutex mu;
+    Index blocks = 0;
+    Index max_block = 0;
+    dev.parallelFor(balanced_part.total_units, unit_cost, [&](Index first, Index last) {
+      std::lock_guard<std::mutex> lock(mu);
+      ++blocks;
+      max_block = numext::maxi(max_block, last - first);
+    });
+    const Index rounds = numext::div_ceil<Index>(blocks, threads);
+    VERIFY(10 * balanced_part.total_units >= 9 * rounds * threads * max_block);
+  };
+  for (int threads : {2, 3, 4, 6, 8}) {
+    expect_balanced(DSizes<Index, 3>(8, 10, 32768), array<int, 3>{1, 0, 2}, threads);
+    expect_balanced(DSizes<Index, 3>(2, 3, 262144), array<int, 3>{1, 0, 2}, threads);
+    expect_balanced(DSizes<Index, 4>(5, 2, 3, 262144), array<int, 4>{0, 2, 1, 3}, threads);
+    expect_balanced(DSizes<Index, 3>(5, 512, 512), array<int, 3>{0, 2, 1}, threads);
+    expect_balanced(DSizes<Index, 3>(9, 512, 512), array<int, 3>{0, 2, 1}, threads);
+    expect_balanced(DSizes<Index, 4>(5, 1024, 1024, 8), array<int, 4>{0, 3, 2, 1}, threads);
+  }
+
+  // Page-strided rows with several middle-axis slices per cache line are split
+  // across whole middle-axis strips, not across rows or narrow column strips.
+  {
+    internal::TensorTransposePlan<3, Index> strip_plan;
+    strip_plan.build(DSizes<Index, 3>(1024, 1024, 8), array<int, 3>{2, 1, 0}, RowMajor);
+    using StripPartition = internal::TransposeTaskPartition<3, Index>;
+    StripPartition strip_part;
+    strip_part.template init<float>(strip_plan, 8);
+    VERIFY(strip_part.mode == StripPartition::Mode::kBelowB);
+    VERIFY_IS_EQUAL(strip_part.strip_size, internal::transpose_middle_axis_strip<float>(strip_plan));
+
+    internal::TensorTransposePlan<4, Index> batch_strip_plan;
+    batch_strip_plan.build(DSizes<Index, 4>(5, 1024, 1024, 8), array<int, 4>{0, 3, 2, 1}, RowMajor);
+    using BatchStripPartition = internal::TransposeTaskPartition<4, Index>;
+    BatchStripPartition batch_strip_part;
+    batch_strip_part.template init<float>(batch_strip_plan, 4);
+    VERIFY(batch_strip_part.mode == BatchStripPartition::Mode::kBelowB);
+    VERIFY_IS_EQUAL(batch_strip_part.strip_size, internal::transpose_middle_axis_strip<float>(batch_strip_plan));
+  }
+
+  // Large batches of small matrices still keep whole outer slabs per unit.
+  {
+    internal::TensorTransposePlan<3, Index> batch_plan;
+    batch_plan.build(DSizes<Index, 3>(65536, 16, 16), array<int, 3>{0, 2, 1}, RowMajor);
+    using BatchPartition = internal::TransposeTaskPartition<3, Index>;
+    BatchPartition batch_part;
+    batch_part.template init<float>(batch_plan, 8);
+    VERIFY(batch_part.mode == BatchPartition::Mode::kAboveB);
+    VERIFY_IS_EQUAL(batch_part.total_units, 65536);
+  }
+
+  // Ensure 32-bit signed Index partitioning does not overflow on many outer slabs.
+  internal::TensorTransposePlan<3, int> plan;
+  plan.build(DSizes<int, 3>(1 << 28, 2, 2), array<int, 3>{0, 2, 1}, RowMajor);
+  internal::TransposeTaskPartition<3, int> part;
+  part.template init<uint8_t>(plan, 8);
+  VERIFY_IS_EQUAL(part.total_units, 1 << 28);
+
+  // Also verify 32-bit Index execution directly on a ThreadPoolDevice.
+  {
+    PoolDevice pool(4);
+    const DSizes<int, 3> dims(1024, 512, 4);
+    std::vector<uint8_t> in(static_cast<size_t>(dims.TotalSize()));
+    std::vector<uint8_t> out(static_cast<size_t>(dims.TotalSize()), 0);
+    for (int i = 0; i < static_cast<int>(in.size()); ++i) in[static_cast<size_t>(i)] = static_cast<uint8_t>(i * 17 + 3);
+    internal::TensorTransposeExecutor<uint8_t, 3, int, Eigen::ThreadPoolDevice>::run(
+        pool.device, dims, array<int, 3>{0, 2, 1}, RowMajor, in.data(), out.data());
+    for (int i = 0; i < 1024; ++i)
+      for (int j = 0; j < 512; ++j)
+        for (int k = 0; k < 4; ++k)
+          VERIFY_IS_EQUAL(out[static_cast<size_t>((i * 4 + k) * 512 + j)],
+                          in[static_cast<size_t>((i * 512 + j) * 4 + k)]);
+  }
+}
+
 template <typename = void>
 void test_threadpool_allocate(TestAllocator* allocator) {
   const int num_threads = internal::random<int>(2, 11);
@@ -1570,6 +1779,11 @@ EIGEN_DECLARE_TEST(tensor_thread_pool) {
   CALL_SUBTEST_13(test_multithread_shuffle<ColMajor>(nullptr));
   CALL_SUBTEST_13(test_multithread_shuffle<RowMajor>(&test_allocator));
   CALL_SUBTEST_13(test_threadpool_allocate<>(&test_allocator));
+  CALL_SUBTEST_13((test_multithread_shuffle_fast_path<ColMajor, false>()));
+  CALL_SUBTEST_13((test_multithread_shuffle_fast_path<RowMajor, false>()));
+  CALL_SUBTEST_13((test_multithread_shuffle_fast_path<ColMajor, true>()));
+  CALL_SUBTEST_13((test_multithread_shuffle_fast_path<RowMajor, true>()));
+  CALL_SUBTEST_13(test_multithread_shuffle_partitioning<>());
 
   CALL_SUBTEST_14((test_multithread_zero_dim_contraction<ColMajor, false>()));
   CALL_SUBTEST_14((test_multithread_zero_dim_contraction<RowMajor, false>()));

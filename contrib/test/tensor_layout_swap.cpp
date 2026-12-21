@@ -58,11 +58,19 @@ static void test_block_swap_read() {
   tensor.setRandom();
 
   array<ptrdiff_t, 3> shuffle{{2, 0, 1}};
-  Tensor<float, 3, DataLayout> shuffled = tensor.shuffle(shuffle);
+  // Compute the reference via direct indexing so a bug in the raw-buffer
+  // transpose fast path cannot cancel out against itself.
+  Tensor<float, 3, DataLayout> shuffled(tensor.dimension(2), tensor.dimension(0), tensor.dimension(1));
+  for (ptrdiff_t i = 0; i < shuffled.dimension(0); ++i) {
+    for (ptrdiff_t j = 0; j < shuffled.dimension(1); ++j) {
+      for (ptrdiff_t k = 0; k < shuffled.dimension(2); ++k) {
+        shuffled(i, j, k) = tensor(j, k, i);
+      }
+    }
+  }
 
-  // The shuffle prefers block evaluation and serves materialized blocks; the
-  // layout swap forwards the block request and re-wraps the result. This runs
-  // through the tiled executor end to end.
+  // Direct assignment forwards the destination pointer through the layout swap
+  // and runs the shuffle's raw-buffer fast path on CPU.
   Tensor<float, 3, SwappedLayout> result = tensor.shuffle(shuffle).swap_layout();
   VERIFY_IS_EQUAL(result.dimension(0), shuffled.dimension(2));
   VERIFY_IS_EQUAL(result.dimension(1), shuffled.dimension(1));
@@ -71,6 +79,18 @@ static void test_block_swap_read() {
     for (ptrdiff_t j = 0; j < shuffled.dimension(1); ++j) {
       for (ptrdiff_t k = 0; k < shuffled.dimension(2); ++k) {
         VERIFY_IS_EQUAL(result(k, j, i), shuffled(i, j, k));
+      }
+    }
+  }
+
+  // Adding zero passes a null destination pointer through the layout swap so
+  // the shuffle skips its raw-buffer fast path; the layout swap forwards the
+  // block request and re-wraps the materialized shuffle block end to end.
+  Tensor<float, 3, SwappedLayout> result_blocked = tensor.shuffle(shuffle).swap_layout() + result.constant(0.0f);
+  for (ptrdiff_t i = 0; i < shuffled.dimension(0); ++i) {
+    for (ptrdiff_t j = 0; j < shuffled.dimension(1); ++j) {
+      for (ptrdiff_t k = 0; k < shuffled.dimension(2); ++k) {
+        VERIFY_IS_EQUAL(result_blocked(k, j, i), shuffled(i, j, k));
       }
     }
   }
