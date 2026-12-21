@@ -824,25 +824,24 @@ void execute_transpose_2d_range(const TensorTransposePlan<NumDims, Index>& plan,
   // Tile the row and middle axes into 256-byte strips (peeling dst to 64-byte
   // alignment when strides preserve it) to reuse source lines without 4 KiB TLB
   // scatter or split cache-line writes on 16- or 32-byte-aligned tensors.
-  constexpr size_t kLineBytes = 64;
   constexpr size_t kStripBytes = 256;
-  constexpr Index kLineElems = static_cast<Index>(kLineBytes / sizeof(Scalar));
+  constexpr Index kLineElems = static_cast<Index>(Aligned64 / sizeof(Scalar));
   constexpr Index kLineDiv = (kLineElems > 0) ? kLineElems : Index(1);
   const Index r_strip = numext::maxi<Index>(kTile, (static_cast<Index>(kStripBytes / sizeof(Scalar)) / kTile) * kTile);
   const Index b_strip = transpose_middle_axis_strip<Scalar>(plan);
   if (b_strip > 0 && (b_end - b_begin) > 1 && r_count > r_strip) {
-    bool can_peel = (kLineElems > 1) && (kLineBytes % sizeof(Scalar)) == 0 && (r_strip % kLineDiv) == 0 &&
-                    (static_cast<size_t>(dst_rs) * sizeof(Scalar)) % kLineBytes == 0;
+    bool can_peel = (kLineElems > 1) && (Aligned64 % sizeof(Scalar)) == 0 && (r_strip % kLineDiv) == 0 &&
+                    (static_cast<size_t>(dst_rs) * sizeof(Scalar)) % Aligned64 == 0;
     for (int i = 0; can_peel && i < plan.num_below_b; ++i) {
       can_peel =
-          (static_cast<size_t>(plan.below_b[static_cast<size_t>(i)].out_stride) * sizeof(Scalar)) % kLineBytes == 0;
+          (static_cast<size_t>(plan.below_b[static_cast<size_t>(i)].out_stride) * sizeof(Scalar)) % Aligned64 == 0;
     }
     for_each_outer_offset(plan.above_b, plan.num_above_b, a_begin, a_end, [&](Index src_a, Index dst_a) {
       const Scalar* sa = s_base + src_a;
       Scalar* da = d_base + dst_a;
       Index lead = 0;
       if (can_peel) {
-        const Index aligned = first_aligned<static_cast<int>(kLineBytes)>(da, kLineElems);
+        const Index aligned = first_aligned<Aligned64>(da, kLineElems);
         if (aligned > 0 && aligned < kLineElems) lead = aligned;
       }
       for (Index b0 = b_begin; b0 < b_end;) {
