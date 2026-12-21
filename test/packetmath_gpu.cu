@@ -594,8 +594,9 @@ void check_full_mask(const Buffer<typename packet_layout<Packet>::Scalar>& in, b
   VERIFY_OP(test::areFullBitMasks(out.data(), zero_mask.data(), int(in.size())));
 }
 
-// Points where the standard fixes the result exactly, whatever the implementation's accuracy elsewhere. The
-// comparison is bitwise, so the sign of a zero counts; NaN matches NaN whatever the payload.
+// Points where the result is fixed exactly, by the standard or, for the smallest subnormal, by correct rounding,
+// whatever the implementation's accuracy elsewhere. The comparison is bitwise, so the sign of a zero counts; NaN
+// matches NaN whatever the payload.
 template <typename Packet, typename Op>
 void check_special_values(
     const std::vector<std::pair<typename packet_layout<Packet>::Scalar, typename packet_layout<Packet>::Scalar>>&
@@ -660,6 +661,7 @@ void packetmath_gpu_real_math() {
   const Scalar zero(0), one(1), inf = std::numeric_limits<Scalar>::infinity();
   const Scalar nan = std::numeric_limits<Scalar>::quiet_NaN();
   const Scalar lowest = std::numeric_limits<Scalar>::lowest(), largest = (std::numeric_limits<Scalar>::max)();
+  const Scalar denorm = std::numeric_limits<Scalar>::denorm_min();
 
   // Inputs the logarithms accept: positive, plus the special values, which the budgeted comparison tolerates
   // because a NaN reference matches a NaN result.
@@ -697,17 +699,43 @@ void packetmath_gpu_real_math() {
   check_unary<Packet, op_plog>(positive, log_reference<Scalar>, compare_ulps<Scalar>{budget.log});
   check_unary<Packet, op_plog1p>(above_minus_one, log1p_reference<Scalar>, compare_ulps<Scalar>{budget.log1p});
 
+  // For |x| < epsilon / 2, expm1(x) and log1p(x) differ from x by about x^2 / 2, less than half an ulp of x: x itself
+  // is the correctly rounded result, down to the subnormals.
+  const Scalar eps = Eigen::NumTraits<Scalar>::epsilon(), smallest = (std::numeric_limits<Scalar>::min)();
+  Buffer<Scalar> tiny(16);
+  tiny.head(8) << denorm, 5 * denorm, smallest, Scalar(1.5) * smallest, eps * eps, eps * eps * eps, eps / 4,
+      std::nextafter(eps / 2, zero);
+  tiny.tail(8) = -tiny.head(8);
+  check_unary<Packet, op_pexpm1>(
+      tiny, [](Scalar x) { return x; }, compare_ulps<Scalar>{budget.expm1});
+  check_unary<Packet, op_plog1p>(
+      tiny, [](Scalar x) { return x; }, compare_ulps<Scalar>{budget.log1p});
+
   check_special_values<Packet, op_pexp>(
       {{zero, one}, {-zero, one}, {-inf, zero}, {inf, inf}, {nan, nan}, {lowest, zero}, {largest, inf}});
   check_special_values<Packet, op_pexp2>(
       {{zero, one}, {-zero, one}, {one, Scalar(2)}, {-inf, zero}, {inf, inf}, {nan, nan}});
-  // expm1 preserves the sign of a zero, and saturates to -1 at minus infinity.
-  check_special_values<Packet, op_pexpm1>(
-      {{zero, zero}, {-zero, -zero}, {-inf, Scalar(-1)}, {inf, inf}, {nan, nan}, {lowest, Scalar(-1)}});
+  // expm1 and log1p preserve the sign of a zero and return the smallest subnormal unchanged; expm1 saturates to -1 at
+  // minus infinity.
+  check_special_values<Packet, op_pexpm1>({{zero, zero},
+                                           {-zero, -zero},
+                                           {denorm, denorm},
+                                           {-denorm, -denorm},
+                                           {-inf, Scalar(-1)},
+                                           {inf, inf},
+                                           {nan, nan},
+                                           {lowest, Scalar(-1)}});
   check_special_values<Packet, op_plog>(
       {{one, zero}, {zero, -inf}, {-zero, -inf}, {-one, nan}, {-inf, nan}, {inf, inf}, {nan, nan}});
-  check_special_values<Packet, op_plog1p>(
-      {{zero, zero}, {-zero, -zero}, {Scalar(-1), -inf}, {Scalar(-2), nan}, {-inf, nan}, {inf, inf}, {nan, nan}});
+  check_special_values<Packet, op_plog1p>({{zero, zero},
+                                           {-zero, -zero},
+                                           {denorm, denorm},
+                                           {-denorm, -denorm},
+                                           {Scalar(-1), -inf},
+                                           {Scalar(-2), nan},
+                                           {-inf, nan},
+                                           {inf, inf},
+                                           {nan, nan}});
 }
 
 // ------------------------------------------------------------------------------------------------------------------

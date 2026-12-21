@@ -1589,6 +1589,11 @@ EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE float log1p(const float& x) {
 
 template <>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE double log1p(const double& x) {
+#if defined(EIGEN_HIP_DEVICE_COMPILE)
+  // ROCm 7.2's device log1p returns +0 for -0 and for the smallest subnormal of either sign. log1p(x) rounds to x for
+  // |x| < 2^-53.
+  if (x > -0.5 * NumTraits<double>::epsilon() && x < 0.5 * NumTraits<double>::epsilon()) return x;
+#endif
   return ::log1p(x);
 }
 #endif
@@ -2041,13 +2046,20 @@ SYCL_SPECIALIZE_FLOATING_TYPES_UNARY(expm1, expm1)
 #endif
 
 #if defined(EIGEN_GPUCC)
+// ROCm 7.2's device expm1f and expm1 return +0 for -0.
 template <>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE float expm1(const float& x) {
+#if defined(EIGEN_HIP_DEVICE_COMPILE)
+  if (x == 0.0f) return x;
+#endif
   return ::expm1f(x);
 }
 
 template <>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE double expm1(const double& x) {
+#if defined(EIGEN_HIP_DEVICE_COMPILE)
+  if (x == 0.0) return x;
+#endif
   return ::expm1(x);
 }
 #endif

@@ -972,7 +972,7 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE half2 plog1p<half2>(const half2& a) {
 
 template <>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE half2 pexpm1<half2>(const half2& a) {
-  return __floats2half2_rn(expm1f(__low2float(a)), expm1f(__high2float(a)));
+  return __floats2half2_rn(numext::expm1(__low2float(a)), numext::expm1(__high2float(a)));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
