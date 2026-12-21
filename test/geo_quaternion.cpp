@@ -412,8 +412,9 @@ void mapQuaternion(void) {
   VERIFY_IS_APPROX(mq2 * mq4, q2 * q1);
 
   // Bug 1461, compilation issue with Map<const Quat>::w(), and other reference/constness checks:
-  VERIFY_IS_APPROX(mcq3.coeffs().x() + mcq3.coeffs().y() + mcq3.coeffs().z() + mcq3.coeffs().w(), mcq3.coeffs().sum());
-  VERIFY_IS_APPROX(mcq3.x() + mcq3.y() + mcq3.z() + mcq3.w(), mcq3.coeffs().sum());
+  using Vector4 = Matrix<Scalar, 4, 1>;
+  VERIFY_IS_EQUAL(Vector4(mcq3.coeffs().x(), mcq3.coeffs().y(), mcq3.coeffs().z(), mcq3.coeffs().w()), q3.coeffs());
+  VERIFY_IS_EQUAL(Vector4(mcq3.x(), mcq3.y(), mcq3.z(), mcq3.w()), q3.coeffs());
   mq3.w() = 1;
   const Quaternionx& cq3(q3);
   VERIFY(&cq3.x() == &q3.x());
