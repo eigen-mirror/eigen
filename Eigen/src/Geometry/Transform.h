@@ -96,6 +96,128 @@ struct traits<Transform<Scalar_, Dim_, Mode_, Options_> > {
 template <int Mode>
 struct transform_make_affine;
 
+// Stores the four columns of a 4x4 matrix with packets of type StorePacket, the type that a copy of the matrix loads,
+// so that those loads forward from the stores. The value is true if the columns can be stored that way: here if a
+// column is a StorePacket, and in arch/AVX and arch/AVX512 for wider ones.
+template <typename Scalar, typename Packet, typename StorePacket = typename find_best_packet<Scalar, 16>::type>
+struct transform_store_columns : std::false_type {};
+
+template <typename Scalar, typename Packet>
+struct transform_store_columns<Scalar, Packet, Packet> : std::true_type {
+  template <int Alignment>
+  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE void run(Scalar* dst, const Packet& c0, const Packet& c1,
+                                                        const Packet& c2, const Packet& c3) {
+    pstoret<Scalar, Packet, Alignment>(dst, c0);
+    pstoret<Scalar, Packet, Alignment>(dst + 4, c1);
+    pstoret<Scalar, Packet, Alignment>(dst + 8, c2);
+    pstoret<Scalar, Packet, Alignment>(dst + 12, c3);
+  }
+};
+
+// True if transform_packet_columns computes 3D Affine and Isometry transforms that store a MatrixType: a 4x4
+// column-major matrix of float or double, of which one packet holds a column, and which transform_store_columns
+// can store.
+template <typename MatrixType, bool Vectorizable = packet_traits<typename MatrixType::Scalar>::Vectorizable>
+struct transform_has_packet_columns : std::false_type {};
+
+// Only where the kernel was measured to pay: with GCC and clang, on SSE, AVX, AVX512 and NEON packets, but not on
+// Apple's NEON targets. arch/AVX512 also leaves out float with clang.
+#if (EIGEN_COMP_GNUC_STRICT || EIGEN_COMP_CLANG) && \
+    (defined(EIGEN_VECTORIZE_SSE) || (defined(EIGEN_VECTORIZE_NEON) && !EIGEN_OS_MAC))
+template <typename MatrixType>
+struct transform_has_packet_columns<MatrixType, true> {
+  using Scalar = typename MatrixType::Scalar;
+  using Packet = typename find_best_packet<Scalar, 4>::type;
+  using StorePacket = typename find_best_packet<Scalar, 16>::type;
+  static constexpr bool value = int(MatrixType::RowsAtCompileTime) == 4 && int(MatrixType::ColsAtCompileTime) == 4 &&
+                                (int(MatrixType::Flags) & RowMajorBit) == 0 &&
+                                (std::is_same<Scalar, float>::value || std::is_same<Scalar, double>::value) &&
+                                bool(packet_traits<Scalar>::HasCmp) && bool(packet_traits<Scalar>::HasSetLinear) &&
+                                int(unpacket_traits<Packet>::size) == 4 &&
+                                transform_store_columns<Scalar, Packet>::value &&
+                                (bool(EIGEN_UNALIGNED_VECTORIZE) ||
+                                 int(evaluator<MatrixType>::Alignment) >= int(unpacket_traits<StorePacket>::alignment));
+};
+#endif
+
+// Right products of the 3x4 part [L t] of a 3D Affine or Isometry transform, on whole columns of the 4x4 result.
+// The result is stored in whole packets, so a later load of any width forwards from them, which it does not from
+// the stores of a 3-row block followed by those of transform_make_affine.
+template <typename MatrixType>
+struct transform_packet_columns {
+  using Scalar = typename MatrixType::Scalar;
+  using Packet = typename transform_has_packet_columns<MatrixType>::Packet;
+
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE transform_packet_columns() {
+    const Packet row = plset<Packet>(Scalar(0));
+    m_row[0] = pcmp_eq(row, pset1<Packet>(Scalar(0)));
+    m_row[1] = pcmp_eq(row, pset1<Packet>(Scalar(1)));
+    m_row[2] = pcmp_le(pset1<Packet>(Scalar(2)), row);
+    m_row[3] = pcmp_eq(row, pset1<Packet>(Scalar(3)));
+  }
+
+  // Whether the columns of a Derived are loaded whole. Clang then keeps a matrix that was just written in registers.
+  // GCC leaves it in memory, where only a load of one coefficient forwards from whatever stores wrote it.
+  template <typename Derived>
+  using LoadsColumns = bool_constant<(EIGEN_COMP_CLANG != 0 && transform_has_packet_columns<Derived>::value)>;
+
+  // Column col of [L t], with any last coefficient.
+  template <typename Derived>
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet column(const Derived& m, Index col) const {
+    return column(m, col, LoadsColumns<Derived>());
+  }
+
+  // c[0] * m(0, col) + c[1] * m(1, col) + c[2] * m(2, col)
+  template <typename Derived>
+  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE Packet multiply(const Packet* c, const Derived& m, Index col) {
+    return multiply(c, m, col, LoadsColumns<Derived>());
+  }
+
+  // Stores the columns c0, c1, c2 with a zero last coefficient and t with a unit one. The products above leave there
+  // a copy of coefficient 2, or a sum of lhs(3, k) * rhs(k, j), which is -0 or NaN for some rhs even when every
+  // lhs(3, k) is zero.
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void store(MatrixType& res, const Packet& c0, const Packet& c1,
+                                                   const Packet& c2, const Packet& t) const {
+    const Packet unit = pand(pset1<Packet>(Scalar(1)), m_row[3]);
+    transform_store_columns<Scalar, Packet>::template run<evaluator<MatrixType>::Alignment>(
+        res.data(), pandnot(c0, m_row[3]), pandnot(c1, m_row[3]), pandnot(c2, m_row[3]),
+        por(pandnot(t, m_row[3]), unit));
+  }
+
+ private:
+  // Keeps the stored last coefficient, so a product can raise FE_INVALID from 0 * inf in the coefficient that
+  // store() discards.
+  template <typename Derived>
+  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE Packet column(const Derived& m, Index col, std::true_type) {
+    return ploadt<Packet, evaluator<Derived>::Alignment>(m.data() + 4 * col);
+  }
+  // The last coefficient repeats coefficient 2, so the last coefficient of a product repeats the arithmetic of
+  // coefficient 2 and raises no floating-point exception of its own.
+  template <typename Derived>
+  EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet column(const Derived& m, Index col, std::false_type) const {
+    return por(por(pand(pset1<Packet>(m.coeff(0, col)), m_row[0]), pand(pset1<Packet>(m.coeff(1, col)), m_row[1])),
+               pand(pset1<Packet>(m.coeff(2, col)), m_row[2]));
+  }
+
+  template <typename Derived>
+  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE Packet multiply(const Packet* c, const Derived& m, Index col,
+                                                               std::true_type) {
+    // Clang turns the round trip through r into broadcasts of the lanes of the column.
+    Scalar r[4];
+    pstoreu(r, column(m, col, std::true_type()));
+    return pmadd(c[2], pset1<Packet>(r[2]), pmadd(c[1], pset1<Packet>(r[1]), pmul(c[0], pset1<Packet>(r[0]))));
+  }
+  template <typename Derived>
+  EIGEN_DEVICE_FUNC static EIGEN_STRONG_INLINE Packet multiply(const Packet* c, const Derived& m, Index col,
+                                                               std::false_type) {
+    return pmadd(c[2], pset1<Packet>(m.coeff(2, col)),
+                 pmadd(c[1], pset1<Packet>(m.coeff(1, col)), pmul(c[0], pset1<Packet>(m.coeff(0, col)))));
+  }
+
+  // m_row[i] selects coefficient i of a column; m_row[2] also selects coefficient 3.
+  Packet m_row[4];
+};
+
 }  // end namespace internal
 
 /** \geometry_module \ingroup Geometry_Module
@@ -1557,10 +1679,27 @@ struct transform_transform_product_impl<Transform<Scalar, Dim, LhsMode, LhsOptio
   using Rhs = Transform<Scalar, Dim, RhsMode, RhsOptions>;
   using ResultType = Transform<Scalar, Dim, ResultMode, LhsOptions>;
   static EIGEN_DEVICE_FUNC ResultType run(const Lhs& lhs, const Rhs& rhs) {
+    // A non-projective result with a 4x4 matrix is Affine or Isometry.
+    using HasPacketColumns = bool_constant<transform_has_packet_columns<typename ResultType::MatrixType>::value>;
+    return run(lhs, rhs, HasPacketColumns());
+  }
+
+ private:
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE ResultType run(const Lhs& lhs, const Rhs& rhs, std::false_type) {
     ResultType res;
     res.linear().noalias() = lhs.linear() * rhs.linear();
     res.translation().noalias() = lhs.linear() * rhs.translation() + lhs.translation();
     res.makeAffine();
+    return res;
+  }
+  static EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE ResultType run(const Lhs& lhs, const Rhs& rhs, std::true_type) {
+    using Kernel = transform_packet_columns<typename ResultType::MatrixType>;
+    const Kernel kernel;
+    const typename Kernel::Packet c[4] = {kernel.column(lhs.matrix(), 0), kernel.column(lhs.matrix(), 1),
+                                          kernel.column(lhs.matrix(), 2), kernel.column(lhs.matrix(), 3)};
+    ResultType res;
+    kernel.store(res.matrix(), Kernel::multiply(c, rhs.matrix(), 0), Kernel::multiply(c, rhs.matrix(), 1),
+                 Kernel::multiply(c, rhs.matrix(), 2), padd(Kernel::multiply(c, rhs.matrix(), 3), c[3]));
     return res;
   }
 };

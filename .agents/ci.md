@@ -153,10 +153,11 @@ Rows worth knowing before relying on them:
 - A wider x86 configuration also compiles the narrower backends' headers, so the SSE row adds three builds.
   AVX512-FP16 headers are guarded by `EIGEN_VECTORIZE_AVX512FP16`, so an AVX-512DQ build does not parse them. The
   `*FP16*` row is compile-only because no current runner can execute those instructions.
-- The `arch/AVX` and `arch/AVX512` rows also fire on `Eigen/src/Geometry/arch/AVX`, which holds the Geometry module's
-  AVX kernels. No other module's backend directory has a `changes:` entry. When you add such a directory for one ISA,
-  add it to the matching rule sets in [`ci/common.gitlab-ci.yml`](../ci/common.gitlab-ci.yml). A module's
-  `arch/Default` directory needs no entry, because the four unconditional jobs compile it.
+- `Eigen/src/Geometry/arch/AVX` and `Eigen/src/Geometry/arch/AVX512` hold the Geometry module's kernels for those ISAs.
+  They trigger the same configurations as the `arch/AVX` and `arch/AVX512` rows. No other module's backend directory
+  has a `changes:` entry. When you add such a directory for one ISA, add it to the matching rule sets in
+  [`ci/common.gitlab-ci.yml`](../ci/common.gitlab-ci.yml). A module's `arch/Default` directory needs no entry, because
+  the four unconditional jobs compile it.
 - SVE is a fixed-length backend, so each vector length is a separate build with different fold counts and transpose
   networks. `test/sve_vector_length` fails the run when a binary runs at a different length than it was built for.
   Without that test, such a mismatch would compute wrong answers while the suite passes.

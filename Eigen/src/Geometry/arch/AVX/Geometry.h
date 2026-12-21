@@ -13,7 +13,8 @@
 // IWYU pragma: private
 #include "../../InternalHeaderCheck.h"
 
-// Kernels on AVX packets. They specialize the templates that ../Default/Geometry.h selects by packet.
+// Kernels on AVX packets. They specialize the templates that ../Default/Geometry.h selects by packet, and
+// transform_store_columns of ../../Transform.h.
 
 namespace Eigen {
 
@@ -64,6 +65,16 @@ struct quat_conj_double<Derived, Packet4d> {
     pstoret<double, Packet4d, ResAlignment>(&res.x(),
                                             pxor(mask, qe.template packet<traits<Derived>::Alignment, Packet4d>(0)));
     return res;
+  }
+};
+
+template <>
+struct transform_store_columns<float, Packet4f, Packet8f> : std::true_type {
+  template <int Alignment>
+  static EIGEN_STRONG_INLINE void run(float* dst, const Packet4f& c0, const Packet4f& c1, const Packet4f& c2,
+                                      const Packet4f& c3) {
+    pstoret<float, Packet8f, Alignment>(dst, _mm256_insertf128_ps(_mm256_castps128_ps256(c0), c1, 1));
+    pstoret<float, Packet8f, Alignment>(dst + 8, _mm256_insertf128_ps(_mm256_castps128_ps256(c2), c3, 1));
   }
 };
 
