@@ -1269,7 +1269,27 @@ void cholesky_dynamic_preallocated_no_malloc() {
   VERIFY(llt.rcond() > 0);
 }
 
+// Regression for #3427: default construction need not produce zero.
+template <typename Real>
+void cholesky_unspecialized_limits() {
+  struct Scalar {
+    Real value;
+    Scalar(Real x = 4) : value(x) {}
+    operator Real&() { return value; }
+    operator const Real&() const { return value; }
+  };
+  using MatrixType = Matrix<Scalar, 1, 1>;
+  MatrixType a, b;
+  a(0) = 2;
+  b(0) = 1;
+  const MatrixType x = a.ldlt().solve(b);
+  VERIFY_IS_EQUAL(x(0).value, 0.5);
+  const MatrixType y = a.bunchKaufman().solve(b);
+  VERIFY_IS_EQUAL(y(0).value, 0.5);
+}
+
 EIGEN_DECLARE_TEST(cholesky) {
+  CALL_SUBTEST_1(cholesky_unspecialized_limits<double>());
   int s = 0;
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(cholesky(Matrix<double, 1, 1>()));

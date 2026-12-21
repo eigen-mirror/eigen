@@ -89,7 +89,7 @@ template <typename Scalar>
 EIGEN_DEVICE_FUNC bool JacobiRotation<Scalar>::makeJacobi(const RealScalar& x, const Scalar& y, const RealScalar& z) {
   const RealScalar abs_y = numext::abs(y);
   const RealScalar deno = RealScalar(2) * abs_y;
-  if (deno < (std::numeric_limits<RealScalar>::min)()) {
+  if (internal::is_zero_or_below_min(deno)) {
     m_c = Scalar(1);
     m_s = Scalar(0);
     return false;
@@ -600,7 +600,7 @@ EIGEN_DONT_INLINE void real_2x2_jacobi_svd(const MatrixType& matrix, Index p, In
   const RealScalar d = m10 - m01;
 
   RealScalar c1, s1;
-  if (numext::abs(d) < (std::numeric_limits<RealScalar>::min)()) {
+  if (is_zero_or_below_min<RealScalar>(numext::abs(d))) {
     c1 = RealScalar(1);
     s1 = RealScalar(0);
   } else {

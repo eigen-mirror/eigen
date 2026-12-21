@@ -441,7 +441,7 @@ EigenSolver<MatrixType>& EigenSolver<MatrixType>::computeFromSchur(bool computeE
     Index i = 0;
     while (i < n) {
       if (i == n - 1 || matT.coeff(i + 1, i) == Scalar(0)) {
-        m_eivalues.coeffRef(i) = matT.coeff(i, i);
+        m_eivalues.coeffRef(i) = ComplexScalar(matT.coeff(i, i), Scalar(0));
         allFinite = allFinite && (numext::isfinite)(m_eivalues.coeffRef(i));
         ++i;
       } else {

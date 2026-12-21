@@ -51,10 +51,10 @@ EIGEN_DONT_INLINE void conjugate_gradient(const MatrixType& mat, const Rhs& rhs,
     tol_error = 0;
     return;
   }
-  const RealScalar considerAsZero = (std::numeric_limits<RealScalar>::min)();
+  const RealScalar considerAsZero = internal::min_or_zero<RealScalar>();
   RealScalar threshold = numext::maxi(RealScalar(tol * rhsNorm), considerAsZero);
   RealScalar residualNorm = residual.stableNorm();
-  if (residualNorm < threshold) {
+  if (residualNorm == RealScalar(0) || residualNorm < threshold) {
     iters = 0;
     tol_error = residualNorm / rhsNorm;
     return;
@@ -82,7 +82,7 @@ EIGEN_DONT_INLINE void conjugate_gradient(const MatrixType& mat, const Rhs& rhs,
     residual -= alpha * tmp;             // update residual
 
     residualNorm = residual.stableNorm();
-    if (residualNorm < threshold) break;
+    if (residualNorm == RealScalar(0) || residualNorm < threshold) break;
 
     z = precond.solve(residual);  // approximately solve for "A z = residual"
 

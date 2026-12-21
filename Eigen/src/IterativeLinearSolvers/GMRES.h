@@ -65,7 +65,7 @@ bool gmres(const MatrixType& mat, const Rhs& rhs, Dest& x, const Preconditioner&
   using VectorType = Matrix<Scalar, Dynamic, 1>;
   using FMatrixType = Matrix<Scalar, Dynamic, Dynamic, ColMajor>;
 
-  const RealScalar considerAsZero = (std::numeric_limits<RealScalar>::min)();
+  const RealScalar considerAsZero = internal::min_or_zero<RealScalar>();
 
   if (rhs.norm() <= considerAsZero) {
     x.setZero();
@@ -90,11 +90,13 @@ bool gmres(const MatrixType& mat, const Rhs& rhs, Dest& x, const Preconditioner&
   const RealScalar r0Norm = r0.norm();
   // w(k) tracks the residual norm of the left-preconditioned system. Normalize it by the matching right-hand
   // side, not by the initial residual, so solveWithGuess() uses the same relative-residual criterion as solve().
-  const RealScalar rhsNorm = numext::maxi((x.squaredNorm() == 0) ? r0Norm : precond.solve(rhs).norm(), considerAsZero);
+  const bool zeroGuess = x.cwiseAbs().maxCoeff() == RealScalar(0);
+  const RealScalar rhsNorm = numext::maxi(zeroGuess ? r0Norm : precond.solve(rhs).norm(), considerAsZero);
+  if (rhsNorm == RealScalar(0)) return false;
   const RealScalar threshold = numext::maxi(tol * rhsNorm, considerAsZero);
 
   // is initial guess already good enough, or is no iteration allowed?
-  if (r0Norm < threshold || maxIters <= 0) {
+  if (r0Norm == RealScalar(0) || r0Norm < threshold || maxIters <= 0) {
     tol_error = r0Norm / rhsNorm;
     return true;
   }

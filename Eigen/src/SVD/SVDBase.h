@@ -245,7 +245,7 @@ class SVDBase : public SolverBase<SVDBase<Derived> > {
     _check_compute_assertions();
     if (m_singularValues.size() == 0) return 0;
     RealScalar premultiplied_threshold =
-        numext::maxi<RealScalar>(m_singularValues.coeff(0) * threshold(), (std::numeric_limits<RealScalar>::min)());
+        numext::maxi<RealScalar>(m_singularValues.coeff(0) * threshold(), internal::min_or_zero<RealScalar>());
     Index i = m_nonzeroSingularValues - 1;
     while (i >= 0 && m_singularValues.coeff(i) < premultiplied_threshold) --i;
     return i + 1;
