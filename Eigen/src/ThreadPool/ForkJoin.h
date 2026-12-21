@@ -89,9 +89,20 @@ class ForkJoinScheduler {
   static void ParallelFor(Index start, Index end, Index granularity, DoFnType&& do_func,
                           ThreadPoolTempl<ThreadPoolEnv>* thread_pool) {
     if (start >= end) return;
+    std::atomic<bool> finished(false);
     Barrier barrier(1);
-    auto done = [&barrier]() { barrier.Notify(); };
+    auto done = [&finished, &barrier]() {
+      finished.store(true, std::memory_order_release);
+      barrier.Notify();
+    };
+    const std::size_t parked = thread_pool->NumParkedTasks();
     ParallelForAsync(start, end, granularity, std::forward<DoFnType>(do_func), done, thread_pool);
+    // At the limit on nested in-place runs, with every queue full, Schedule() parks the root on this thread's stack,
+    // where no other thread can run it. The pool then has one more task parked here and the root has not finished. A
+    // root that ran in place has finished, whatever it left parked.
+    if (thread_pool->NumParkedTasks() > parked && !finished.load(std::memory_order_acquire)) {
+      thread_pool->PopParkedTask().f();
+    }
     barrier.Wait();
   }
 

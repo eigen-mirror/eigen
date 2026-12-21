@@ -167,6 +167,11 @@ struct ThreadPoolDevice {
 
     // Compute block size and total count of blocks.
     ParallelForBlock block = CalculateParallelForBlock(n, cost, block_align);
+    // A single block schedules nothing, so a throw from it can unwind.
+    if (block.count == 1) {
+      f(0, n);
+      return;
+    }
 
     // Recursively divide size into halves until we reach block_size.
     // Division code rounds mid to block_size, so we are guaranteed to get
@@ -208,6 +213,12 @@ struct ThreadPoolDevice {
 
     // Compute block size and total count of blocks.
     ParallelForBlock block = CalculateParallelForBlock(n, cost, block_align);
+    // A single block schedules nothing, so a throw from it can unwind.
+    if (block.count == 1) {
+      f(0, n);
+      done();
+      return;
+    }
 
     ParallelForAsyncContext* const ctx =
         new ParallelForAsyncContext(block.count, block.size, pool_, std::move(f), std::move(done));
@@ -238,8 +249,11 @@ struct ThreadPoolDevice {
  private:
   using CostModel = TensorCostModel<ThreadPoolDevice>;
 
+  // The calling thread evaluates a block after other blocks are scheduled, and those blocks use `barrier` and `f`. A
+  // throw there cannot unwind safely, so it terminates, as a throw on a worker does. The same holds for
+  // handleRangeAsync(), which would also never call `done`.
   static void handleRange(Index firstIdx, Index lastIdx, Index granularity, Barrier* barrier, ThreadPoolInterface* pool,
-                          const std::function<void(Index, Index)>& f) {
+                          const std::function<void(Index, Index)>& f) noexcept {
     while (lastIdx - firstIdx > granularity) {
       // Split into halves and schedule the second half on a different thread.
       const Index midIdx = firstIdx + numext::div_ceil((lastIdx - firstIdx) / 2, granularity) * granularity;
@@ -268,7 +282,7 @@ struct ThreadPoolDevice {
 
   // Async counterpart of handleRange: no Barrier, deletes the heap-allocated
   // context once the final block has run.
-  static void handleRangeAsync(ParallelForAsyncContext* ctx, Index firstIdx, Index lastIdx) {
+  static void handleRangeAsync(ParallelForAsyncContext* ctx, Index firstIdx, Index lastIdx) noexcept {
     while (lastIdx - firstIdx > ctx->granularity) {
       const Index midIdx = firstIdx + numext::div_ceil((lastIdx - firstIdx) / 2, ctx->granularity) * ctx->granularity;
       ctx->pool->Schedule([ctx, midIdx, lastIdx]() { handleRangeAsync(ctx, midIdx, lastIdx); });

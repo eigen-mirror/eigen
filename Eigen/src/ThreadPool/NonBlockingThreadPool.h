@@ -23,10 +23,38 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
   using Task = typename Environment::Task;
   using Queue = RunQueue<Task, 1024>;
 
+  // The tasks that one pool has parked on a thread's stack, most recent first. A frame belongs to the pool's outermost
+  // in-place run on that thread, which runs what is left when its own task returns, so a pool has no parked task on a
+  // thread that is not inside one of its Schedule() calls. Frames of different pools nest; `prev` is the one below.
+  // Most recent first keeps a recursion that waits by helping depth-first: the task that a waiter gets back is the
+  // one it parked. Used by one thread only.
+  struct DeferredTasks {
+    DeferredTasks(const ThreadPoolTempl* owner, DeferredTasks* below) : pool(owner), prev(below) {}
+    bool Empty() const { return tasks_.empty(); }
+    std::size_t Size() const { return tasks_.size(); }
+    void Push(Task&& t) { tasks_.push_back(std::move(t)); }
+    Task Pop() {
+      Task t = std::move(tasks_.back());
+      tasks_.pop_back();  // A moved-from Task can still own its closure; see RunQueue::PopFront().
+      return t;
+    }
+
+    const ThreadPoolTempl* const pool;
+    DeferredTasks* const prev;
+
+   private:
+    std::vector<Task> tasks_;
+  };
+
+  // Shared by every pool of this environment type: a thread's nesting is a property of its stack, not of one pool.
   struct PerThread {
     ThreadPoolTempl* pool = nullptr;  // Parent pool, or null for normal threads.
     uint64_t rand = 0;                // Random generator state.
     int thread_id = -1;               // Worker thread index in pool.
+    // Tasks that ScheduleWithHint() runs in place because a queue was full, nested on this thread's stack.
+    int inline_depth = 0;
+    // The innermost of the frames where pools park tasks beyond kMaxInlineDepth, or null when inline_depth == 0.
+    DeferredTasks* deferred = nullptr;
   };
 
   struct ThreadData {
@@ -126,10 +154,21 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
     }
   }
 
-  void Schedule(std::function<void()> fn) EIGEN_OVERRIDE { ScheduleWithHint(std::move(fn), 0, num_threads_); }
+  // Goes through the virtual ScheduleWithHint(), so that a derived pool that overrides only that function sees every
+  // task. std::exchange() empties `fn`, which a move alone might not; see ScheduleImpl().
+  void Schedule(std::function<void()> fn) EIGEN_OVERRIDE {
+    ScheduleWithHint(std::exchange(fn, nullptr), 0, num_threads_);
+  }
 
-  void ScheduleWithHint(std::function<void()> fn, int start, int limit) override {
+  void ScheduleWithHint(std::function<void()> fn, int start, int limit) override { ScheduleImpl(fn, start, limit); }
+
+ private:
+  // Takes `fn` by reference to empty it. A moved-from std::function can keep a copy of its closure (libc++ moves a
+  // small one by copying), and an outermost in-place run must have destroyed its closure before it runs the parked
+  // tasks.
+  void ScheduleImpl(std::function<void()>& fn, int start, int limit) {
     Task t = env_.CreateTask(std::move(fn));
+    fn = nullptr;
     PerThread* pt = GetPerThread();
     if (pt->pool == this) {
       // Worker thread of this pool, push onto the thread's queue.
@@ -164,16 +203,34 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
         ec_.Notify(false);
       }
     } else {
-      env_.ExecuteTask(t);  // Push failed, execute directly.
+      ExecuteWhenQueueFull(pt, t);
     }
   }
 
-  // Tries to assign work to the current task.
+ public:
+  // Tries to assign work to the current task. A task parked on this thread's stack comes first: only this thread can
+  // run it, and a caller that helps while it waits may be waiting for it. This pool's parked tasks come before those
+  // of the other pools.
   void MaybeGetTask(Task* t) {
     PerThread* pt = GetPerThread();
+    if (EIGEN_PREDICT_FALSE(pt->deferred != nullptr)) {
+      DeferredTasks* frame = FindDeferred(pt);
+      if (frame == nullptr || frame->Empty()) {
+        frame = pt->deferred;
+        while (frame != nullptr && frame->Empty()) frame = frame->prev;
+      }
+      if (frame != nullptr) {
+        *t = frame->Pop();
+        return;
+      }
+    }
     const int thread_id = pt->thread_id;
-    // If we are not a worker thread of this pool, we can't get any work.
-    if (pt->pool != this) return;
+    // If we are not a worker thread of this pool, we can't get any work. Clear `*t`, which may still hold a parked task
+    // from the previous call.
+    if (pt->pool != this) {
+      *t = Task();
+      return;
+    }
     Queue& q = thread_data_[static_cast<std::size_t>(thread_id)].queue;
     *t = q.PopFront();
     if (t->f) return;
@@ -342,6 +399,95 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
     eigen_assert(num_threads >= 0 && num_threads <= EventCount::kMaxWaiters);
     return num_threads;
   }
+
+  // A task whose push found the queue full runs in place, since a worker cannot wait for its own queue. Chained tasks
+  // would recurse once per link, so nesting is limited per thread: a deeper task goes to another queue of the pool, or
+  // is parked for the pool's outermost in-place run if every queue is full. MaybeGetTask() hands a thread its parked
+  // tasks, so a waiter that helps runs them; one that blocks can wait forever. A level takes 0.7 to 1.1 KiB of stack
+  // for a trivial task, which keeps the limit well inside the 512 KiB of the smallest default thread stacks.
+  static constexpr int kMaxInlineDepth = 128;
+
+  struct InlineDepthGuard {
+    explicit InlineDepthGuard(PerThread* pt) : pt_(pt) { ++pt_->inline_depth; }
+    ~InlineDepthGuard() { --pt_->inline_depth; }
+    PerThread* pt_;
+  };
+
+  // Pushes `*t` to the back of some queue, starting at a random one as an external Schedule does. Returns false, with
+  // `*t` intact, if every queue is full.
+  bool TryPushToAnyQueue(PerThread* pt, Task* t) {
+    unsigned victim = Rand(&pt->rand) % static_cast<unsigned>(num_threads_);
+    for (int i = 0; i < num_threads_; ++i) {
+      *t = thread_data_[victim].queue.PushBack(std::move(*t));
+      if (!t->f) {
+        if (IsNotifyParkedThreadRequired()) ec_.Notify(false);
+        return true;
+      }
+      if (++victim == static_cast<unsigned>(num_threads_)) victim = 0;
+    }
+    return false;
+  }
+
+  // Out of line: inlined, this cold path enlarges ScheduleImpl()'s frame and slows every successful push. Takes the
+  // caller's `t` by reference, so that resetting it destroys the closure, as moving from it might not.
+  EIGEN_DONT_INLINE void ExecuteWhenQueueFull(PerThread* pt, Task& t) {
+#ifndef EIGEN_THREAD_LOCAL
+    // Threads that are not workers of a pool share one PerThread, which cannot hold per-thread state.
+    if (pt->pool != this) {
+      env_.ExecuteTask(t);
+      return;
+    }
+#endif
+    DeferredTasks* own = FindDeferred(pt);
+    if (pt->inline_depth >= kMaxInlineDepth) {
+      if (TryPushToAnyQueue(pt, &t)) return;
+      if (own != nullptr) {
+        own->Push(std::move(t));
+        return;
+      }
+    }
+    if (own != nullptr) {
+      InlineDepthGuard guard(pt);
+      env_.ExecuteTask(t);
+      return;
+    }
+    // This pool's outermost in-place run on the thread: also runs the tasks that the pool parks beyond the depth
+    // limit, before Schedule() returns, so none of them outlives the pool or runs under another pool's environment.
+    // They run one at a time on this frame, so the stack does not grow with the length of a chain. It runs in place
+    // even beyond the limit, which the nesting therefore exceeds by at most one level per pool with a full queue.
+    DeferredTasks deferred(this, pt->deferred);
+    pt->deferred = &deferred;
+    struct Reset {
+      PerThread* pt;
+      ~Reset() { pt->deferred = pt->deferred->prev; }
+    } reset{pt};
+    InlineDepthGuard guard(pt);
+    env_.ExecuteTask(t);
+    // Destroy each closure as soon as it has run: its destructor may signal a task that runs later.
+    t = Task();
+    while (!deferred.Empty()) {
+      Task next = deferred.Pop();
+      env_.ExecuteTask(next);
+    }
+  }
+
+  // The frame of this pool's parked tasks on the calling thread, or null.
+  DeferredTasks* FindDeferred(PerThread* pt) const {
+    DeferredTasks* frame = pt->deferred;
+    while (frame != nullptr && frame->pool != this) frame = frame->prev;
+    return frame;
+  }
+
+  // For ForkJoinScheduler::ParallelFor(), which schedules a task and then blocks until it has run. If Schedule() parked
+  // the task, no other thread can run it; this pool then has one more task parked on the calling thread's stack, and
+  // PopParkedTask() returns that task.
+  friend class ForkJoinScheduler;
+  std::size_t NumParkedTasks() {
+    const DeferredTasks* frame = FindDeferred(GetPerThread());
+    return frame != nullptr ? frame->Size() : 0;
+  }
+  // Requires NumParkedTasks() > 0.
+  Task PopParkedTask() { return FindDeferred(GetPerThread())->Pop(); }
 
   Environment env_;
   const int num_threads_;
