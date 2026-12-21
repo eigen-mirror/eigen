@@ -1401,7 +1401,7 @@ EIGEN_STRONG_INLINE PacketMask64 por(const PacketMask64& a, const PacketMask64& 
 
 template <>
 EIGEN_STRONG_INLINE PacketMask64 pandnot(const PacketMask64& a, const PacketMask64& b) {
-  return __riscv_vmnand_mm_b64(a, b, unpacket_traits<Packet1Xd>::size);
+  return __riscv_vmandn_mm_b64(a, b, unpacket_traits<Packet1Xd>::size);
 }
 
 template <>

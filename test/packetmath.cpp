@@ -2807,6 +2807,23 @@ void packetmath_redux_infinities() {
   VERIFY_IS_EQUAL(internal::predux_max(negative_infinity), -infinity);
 }
 
+#if defined(EIGEN_VECTORIZE_RVV10)
+template <typename Scalar, typename Packet>
+void packetmath_rvv_mask_pandnot() {
+  const Packet one = internal::pset1<Packet>(Scalar(1));
+  const Packet zero = internal::pzero(one);
+  Scalar actual[internal::unpacket_traits<Packet>::size];
+  for (int a = 0; a < 2; ++a) {
+    for (int b = 0; b < 2; ++b) {
+      const auto mask = internal::pandnot(internal::pcmp_eq_mask(internal::pset1<Packet>(Scalar(a)), one),
+                                          internal::pcmp_eq_mask(internal::pset1<Packet>(Scalar(b)), one));
+      internal::pstoreu(actual, internal::pselect(mask, one, zero));
+      for (const Scalar& v : actual) VERIFY_IS_EQUAL(v, Scalar(a && !b));
+    }
+  }
+}
+#endif
+
 #if defined(EIGEN_VECTORIZE_SSE2)
 void packetmath_packet16b_reductions() {
   const internal::Packet16b packet(_mm_setr_epi8(0, 1, -1, 2, 0, -128, 127, 0, 0, 0, 3, -2, 0, 42, 0, -1));
@@ -4511,6 +4528,8 @@ EIGEN_DECLARE_TEST(packetmath) {
   CALL_SUBTEST_2((packetmath_redux_infinities<double, internal::Packet1Xd>()));
   CALL_SUBTEST_2((packetmath_redux_infinities<double, internal::Packet2Xd>()));
   CALL_SUBTEST_2((packetmath_redux_infinities<double, internal::Packet4Xd>()));
+  CALL_SUBTEST_1((packetmath_rvv_mask_pandnot<float, internal::Packet1Xf>()));
+  CALL_SUBTEST_2((packetmath_rvv_mask_pandnot<double, internal::Packet1Xd>()));
 #endif
 
 #if defined(EIGEN_VECTORIZE_RVV10FP16)
