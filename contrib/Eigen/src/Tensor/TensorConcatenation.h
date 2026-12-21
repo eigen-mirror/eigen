@@ -147,12 +147,18 @@ struct TensorEvaluator<const TensorConcatenationOp<Axis, LeftArgType, RightArgTy
       }
       eigen_assert(lhs_dims[i] >= 0);  // Now i == m_axis.
       eigen_assert(rhs_dims[i] >= 0);
-      m_dimensions[i] = lhs_dims[i] + rhs_dims[i];
+      m_dimensions[i] = internal::checked_extent_sum<Index>(lhs_dims[i], rhs_dims[i]);
       for (++i; i < NumDims; ++i) {
         eigen_assert(lhs_dims[i] >= 0);
         eigen_assert(lhs_dims[i] == rhs_dims[i]);
         m_dimensions[i] = lhs_dims[i];
       }
+    }
+
+    // Lazy consumers may never resize a Tensor. Validate the output here, before forming any stride.
+    if (internal::checked_array_prod(m_dimensions) == 0) {
+      for (int j = 0; j < NumDims; ++j) m_leftStrides[j] = m_rightStrides[j] = m_outputStrides[j] = 0;
+      return;
     }
 
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {

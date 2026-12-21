@@ -109,7 +109,15 @@ struct TensorEvaluator<const TensorInflationOp<Strides, ArgType>, Device> {
     m_dimensions = m_impl.dimensions();
     // Expand each dimension to the inflated dimension.
     for (std::size_t i = 0; i < NumDims; ++i) {
-      m_dimensions[i] = m_dimensions[i] > 0 ? (m_dimensions[i] - 1) * op.strides()[i] + 1 : 0;
+      m_dimensions[i] = m_dimensions[i] > 0
+                            ? internal::checked_extent_sum<Index>(
+                                  internal::checked_extent_product<Index>(m_dimensions[i] - 1, op.strides()[i]), 1)
+                            : 0;
+    }
+    // Lazy consumers may never resize a Tensor. Validate the output here, before forming any stride.
+    if (internal::checked_array_prod(m_dimensions) == 0) {
+      for (int i = 0; i < NumDims; ++i) m_outputStrides[i] = m_inputStrides[i] = 0;
+      return;
     }
 
     // Remember the strides for fast division.

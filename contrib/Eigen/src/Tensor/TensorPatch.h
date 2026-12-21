@@ -100,39 +100,50 @@ struct TensorEvaluator<const TensorPatchOp<PatchDim, ArgType>, Device> {
 
   EIGEN_STRONG_INLINE TensorEvaluator(const XprType& op, const Device& device)
       : m_impl(op.expression(), device), m_device(device) {
-    Index num_patches = 1;
     const typename TensorEvaluator<ArgType, Device>::Dimensions& input_dims = m_impl.dimensions();
     const PatchDim& patch_dims = op.patch_dims();
+    // The number of patch positions along each input dimension. A patch larger than the input has no positions.
+    array<Index, NumDims - 1> patch_counts;
+    for (int i = 0; i < NumDims - 1; ++i) {
+      const Index patch_dim = internal::checked_tensor_dimension<Index>(patch_dims[i]);
+      if (patch_dim < 0) internal::throw_std_bad_alloc();
+      patch_counts[i] =
+          input_dims[i] < patch_dim ? Index(0) : internal::checked_extent_sum<Index>(input_dims[i] - patch_dim, 1);
+    }
+    const Index num_patches = internal::checked_array_prod(patch_counts);
     EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
-      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
-        m_dimensions[i] = patch_dims[i];
-        num_patches *= (input_dims[i] - patch_dims[i] + 1);
-      }
+      for (int i = 0; i < NumDims - 1; ++i) m_dimensions[i] = patch_dims[i];
       m_dimensions[NumDims - 1] = num_patches;
+    } else {
+      for (int i = 0; i < NumDims - 1; ++i) m_dimensions[i + 1] = patch_dims[i];
+      m_dimensions[0] = num_patches;
+    }
 
+    // Lazy consumers may never resize a Tensor. Validate the output here, before forming any stride.
+    if (internal::checked_array_prod(m_dimensions) == 0) {
+      for (int i = 0; i < NumDims; ++i) m_outputStrides[i] = 0;
+      for (int i = 0; i < NumDims - 1; ++i) m_inputStrides[i] = m_patchStrides[i] = 0;
+      return;
+    }
+
+    EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
       m_inputStrides[0] = 1;
       m_patchStrides[0] = 1;
       for (std::size_t i = 1; i + 1 < NumDims; ++i) {
         m_inputStrides[i] = m_inputStrides[i - 1] * input_dims[i - 1];
-        m_patchStrides[i] = m_patchStrides[i - 1] * (input_dims[i - 1] - patch_dims[i - 1] + 1);
+        m_patchStrides[i] = m_patchStrides[i - 1] * patch_counts[i - 1];
       }
       m_outputStrides[0] = 1;
       for (std::size_t i = 1; i < NumDims; ++i) {
         m_outputStrides[i] = m_outputStrides[i - 1] * m_dimensions[i - 1];
       }
     } else {
-      for (std::size_t i = 0; i + 1 < NumDims; ++i) {
-        m_dimensions[i + 1] = patch_dims[i];
-        num_patches *= (input_dims[i] - patch_dims[i] + 1);
-      }
-      m_dimensions[0] = num_patches;
-
       m_inputStrides[NumDims - 2] = 1;
       m_patchStrides[NumDims - 2] = 1;
       for (std::size_t i = NumDims - 1; i > 1;) {
         --i;
         m_inputStrides[i - 1] = m_inputStrides[i] * input_dims[i];
-        m_patchStrides[i - 1] = m_patchStrides[i] * (input_dims[i] - patch_dims[i] + 1);
+        m_patchStrides[i - 1] = m_patchStrides[i] * patch_counts[i];
       }
       m_outputStrides[NumDims - 1] = 1;
       for (std::size_t i = NumDims; i > 1;) {

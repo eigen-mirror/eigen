@@ -323,9 +323,10 @@ struct TensorEvaluator<const TensorConvolutionOp<Indices, InputArgType, KernelAr
       const Index index = op.indices()[i];
       const Index input_dim = input_dims[index];
       const Index kernel_dim = kernel_dims[i];
-      const Index result_dim = input_dim - kernel_dim + 1;
-      m_dimensions[index] = result_dim;
+      m_dimensions[index] = internal::checked_window_count<Index>(input_dim, kernel_dim, Index(1));
     }
+    // Throws if the number of output coefficients does not fit an Index.
+    internal::checked_array_prod(m_dimensions);
   }
 
   EIGEN_DEVICE_FUNC const Dimensions &dimensions() const { return m_dimensions; }
@@ -383,6 +384,8 @@ struct TensorEvaluator<const TensorConvolutionOp<Indices, InputArgType, KernelAr
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void executeEval(EvaluatorPointerType data) const {
     using InputEvaluator = TensorEvaluator<InputArgType, Eigen::SyclDevice>;
     using InputDims = typename InputEvaluator::Dimensions;
+    // Nothing to compute, and the ranges below divide by the output extents.
+    if (dimensions().TotalSize() == 0) return;
     switch (NumKernelDims) {
       case 1: {
         const size_t numX = dimensions()[m_indices[0]];

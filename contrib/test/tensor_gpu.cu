@@ -772,6 +772,79 @@ void test_gpu_convolution_3d() {
   gpuFree(d_out);
 }
 
+// Convolves a 4x2x3 input on the GPU and compares the result with the CPU's. The output buffer holds one coefficient
+// more than the result, and that coefficient must keep its value.
+template <int DataLayout, int KernelRank>
+void check_gpu_convolution(const Eigen::array<Eigen::DenseIndex, KernelRank>& kernel_dims,
+                           const Eigen::array<Eigen::DenseIndex, KernelRank>& dims,
+                           const Eigen::array<Eigen::DenseIndex, 3>& out_dims) {
+  const Eigen::array<Eigen::DenseIndex, 3> input_dims{4, 2, 3};
+  Tensor<float, 3, DataLayout> input(input_dims);
+  Tensor<float, KernelRank, DataLayout> kernel(kernel_dims);
+  input.setRandom();
+  kernel.setRandom();
+
+  const Tensor<float, 3, DataLayout> expected = input.convolve(kernel, dims);
+  for (int i = 0; i < 3; ++i) VERIFY_IS_EQUAL(expected.dimension(i), out_dims[i]);
+  const std::size_t expected_size = static_cast<std::size_t>(expected.size());
+  const float untouched = -7.0f;
+  std::vector<float> out(expected_size + 1, untouched);
+
+  const std::size_t input_bytes = input.size() * sizeof(float);
+  const std::size_t kernel_bytes = kernel.size() * sizeof(float);
+  const std::size_t out_bytes = out.size() * sizeof(float);
+
+  float* d_input;
+  float* d_kernel;
+  float* d_out;
+  gpuMalloc((void**)(&d_input), input_bytes);
+  gpuMalloc((void**)(&d_kernel), kernel_bytes);
+  gpuMalloc((void**)(&d_out), out_bytes);
+
+  gpuMemcpy(d_input, input.data(), input_bytes, gpuMemcpyHostToDevice);
+  gpuMemcpy(d_kernel, kernel.data(), kernel_bytes, gpuMemcpyHostToDevice);
+  gpuMemcpy(d_out, out.data(), out_bytes, gpuMemcpyHostToDevice);
+
+  Eigen::GpuStreamDevice stream;
+  Eigen::GpuDevice gpu_device(&stream);
+
+  Eigen::TensorMap<Eigen::Tensor<float, 3, DataLayout> > gpu_input(d_input, input_dims);
+  Eigen::TensorMap<Eigen::Tensor<float, KernelRank, DataLayout> > gpu_kernel(d_kernel, kernel_dims);
+  Eigen::TensorMap<Eigen::Tensor<float, 3, DataLayout> > gpu_out(d_out, out_dims);
+
+  gpu_out.device(gpu_device) = gpu_input.convolve(gpu_kernel, dims);
+
+  VERIFY(gpuMemcpyAsync(out.data(), d_out, out_bytes, gpuMemcpyDeviceToHost, gpu_device.stream()) == gpuSuccess);
+  VERIFY(gpuStreamSynchronize(gpu_device.stream()) == gpuSuccess);
+
+  for (std::size_t i = 0; i < expected_size; ++i) VERIFY_IS_APPROX(out[i], expected.data()[i]);
+  VERIFY_IS_EQUAL(out[expected_size], untouched);
+
+  gpuFree(d_input);
+  gpuFree(d_kernel);
+  gpuFree(d_out);
+}
+
+// A kernel longer than the input along a convolved dimension has no position there, so the result is empty and
+// executeEval() must return before it divides by an output extent.
+template <int DataLayout>
+void test_gpu_convolution_kernel_larger_than_input() {
+  check_gpu_convolution<DataLayout, 1>({{5}}, {{0}}, {{0, 2, 3}});
+  check_gpu_convolution<DataLayout, 1>({{3}}, {{1}}, {{4, 0, 3}});
+  check_gpu_convolution<DataLayout, 1>({{4}}, {{2}}, {{4, 2, 0}});
+
+  check_gpu_convolution<DataLayout, 2>({{2, 5}}, {{0, 1}}, {{3, 0, 3}});
+  check_gpu_convolution<DataLayout, 2>({{5, 2}}, {{0, 1}}, {{0, 1, 3}});
+  check_gpu_convolution<DataLayout, 2>({{5, 4}}, {{0, 2}}, {{0, 2, 0}});
+
+  check_gpu_convolution<DataLayout, 3>({{4, 2, 4}}, {{0, 1, 2}}, {{1, 1, 0}});
+  check_gpu_convolution<DataLayout, 3>({{5, 3, 4}}, {{0, 1, 2}}, {{0, 0, 0}});
+
+  // A kernel as long as the input has one position.
+  check_gpu_convolution<DataLayout, 1>({{2}}, {{1}}, {{4, 1, 3}});
+  check_gpu_convolution<DataLayout, 2>({{4, 2}}, {{0, 1}}, {{1, 1, 3}});
+}
+
 template <typename Scalar>
 void test_gpu_lgamma(const Scalar stddev) {
   Tensor<Scalar, 2> in(72, 97);
@@ -1596,6 +1669,8 @@ EIGEN_DECLARE_TEST(tensor_gpu) {
   CALL_SUBTEST_4(test_gpu_convolution_1d<RowMajor>());
   CALL_SUBTEST_4(test_gpu_convolution_inner_dim_col_major_1d());
   CALL_SUBTEST_4(test_gpu_convolution_inner_dim_row_major_1d());
+  CALL_SUBTEST_4(test_gpu_convolution_kernel_larger_than_input<ColMajor>());
+  CALL_SUBTEST_4(test_gpu_convolution_kernel_larger_than_input<RowMajor>());
   CALL_SUBTEST_5(test_gpu_convolution_2d<ColMajor>());
   CALL_SUBTEST_5(test_gpu_convolution_2d<RowMajor>());
 #if !defined(EIGEN_USE_HIP)

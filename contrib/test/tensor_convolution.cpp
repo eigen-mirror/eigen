@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "tensor_overflow_test_helpers.h"
 
 #include <Eigen/Tensor>
 
@@ -160,6 +161,76 @@ static void test_rank0_kernel() {
   VERIFY_IS_APPROX(scaled(), scalar() * kernel());
 }
 
+// Checks that input.convolve(kernel, dims) has the extents `expected`, one of them 0, and reads nothing: assigned to
+// a tensor, and reduced, where no consumer resizes anything.
+template <typename Input, typename Kernel, std::size_t NumKernelDims, std::size_t Rank>
+static void check_empty_convolution(const Input& input, const Kernel& kernel,
+                                    const Eigen::array<ptrdiff_t, NumKernelDims>& dims,
+                                    const Eigen::array<ptrdiff_t, Rank>& expected) {
+  constexpr int Layout = internal::traits<Input>::Layout;
+  const Tensor<float, static_cast<int>(Rank), Layout> result = input.convolve(kernel, dims);
+  for (std::size_t d = 0; d < Rank; ++d) VERIFY_IS_EQUAL(result.dimension(d), expected[d]);
+  VERIFY_IS_EQUAL(result.size(), ptrdiff_t(0));
+  const Tensor<float, 0, Layout> sum = input.convolve(kernel, dims).sum();
+  VERIFY_IS_EQUAL(sum(), 0.0f);
+}
+
+// A kernel longer than the input along a convolved dimension has no position there, so the result is empty.
+template <int DataLayout>
+static void test_kernel_larger_than_input() {
+  // The inputs map the middle of a buffer of ones, and the kernels hold ones: a read past an input adds a nonzero
+  // term without leaving the buffer.
+  std::vector<float> buffer(512, 1.0f);
+  float* const data = buffer.data() + 128;
+  using Dims1 = Eigen::array<ptrdiff_t, 1>;
+  using Dims2 = Eigen::array<ptrdiff_t, 2>;
+  using Dims3 = Eigen::array<ptrdiff_t, 3>;
+  const auto ones = [](auto kernel) {
+    kernel.setConstant(1.0f);
+    return kernel;
+  };
+
+  const TensorMap<Tensor<float, 1, DataLayout>> vector(data, 2);
+  check_empty_convolution(vector, ones(Tensor<float, 1, DataLayout>(3)), Dims1{{0}}, Dims1{{0}});
+
+  const TensorMap<Tensor<float, 2, DataLayout>> matrix(data, 2, 5);
+  check_empty_convolution(matrix, ones(Tensor<float, 1, DataLayout>(3)), Dims1{{0}}, Dims2{{0, 5}});
+  check_empty_convolution(matrix, ones(Tensor<float, 1, DataLayout>(6)), Dims1{{1}}, Dims2{{2, 0}});
+  check_empty_convolution(matrix, ones(Tensor<float, 2, DataLayout>(3, 6)), Dims2{{0, 1}}, Dims2{{0, 0}});
+  // Longer along one of the two convolved dimensions only.
+  check_empty_convolution(matrix, ones(Tensor<float, 2, DataLayout>(2, 6)), Dims2{{0, 1}}, Dims2{{1, 0}});
+  check_empty_convolution(matrix, ones(Tensor<float, 2, DataLayout>(3, 4)), Dims2{{0, 1}}, Dims2{{0, 2}});
+
+  const TensorMap<Tensor<float, 2, DataLayout>> single(data, 1, 1);
+  check_empty_convolution(single, ones(Tensor<float, 2, DataLayout>(3, 3)), Dims2{{0, 1}}, Dims2{{0, 0}});
+
+  const TensorMap<Tensor<float, 3, DataLayout>> cube(data, 4, 2, 3);
+  check_empty_convolution(cube, ones(Tensor<float, 2, DataLayout>(2, 5)), Dims2{{0, 1}}, Dims3{{3, 0, 3}});
+  check_empty_convolution(cube, ones(Tensor<float, 2, DataLayout>(5, 4)), Dims2{{0, 2}}, Dims3{{0, 2, 0}});
+  check_empty_convolution(cube, ones(Tensor<float, 3, DataLayout>(5, 3, 4)), Dims3{{0, 1, 2}}, Dims3{{0, 0, 0}});
+
+  // Reducing the empty dimension away leaves a tensor of empty sums.
+  const Tensor<float, 1, DataLayout> column_sums =
+      matrix.convolve(ones(Tensor<float, 1, DataLayout>(3)), Dims1{{0}}).sum(Dims1{{0}});
+  VERIFY_IS_EQUAL(column_sums.dimension(0), 5);
+  for (int j = 0; j < 5; ++j) VERIFY_IS_EQUAL(column_sums(j), 0.0f);
+
+  // A kernel as long as the input has one position.
+  const Tensor<float, 2, DataLayout> full = matrix.convolve(ones(Tensor<float, 2, DataLayout>(2, 5)), Dims2{{0, 1}});
+  VERIFY_IS_EQUAL(full.dimension(0), 1);
+  VERIFY_IS_EQUAL(full.dimension(1), 1);
+  VERIFY_IS_EQUAL(full(0, 0), 10.0f);
+
+#ifdef EIGEN_EXCEPTIONS
+  // An empty kernel gives input + 1 positions, whose product has to fit the index type like any other extents.
+  using IntTensor = Tensor<float, 2, DataLayout, int>;
+  const IntTensor empty_kernel(0, 0);
+  const Eigen::array<int, 2> both{{0, 1}};
+  VERIFY(!evaluator_rejects_extents(TensorMap<IntTensor>(data, 46339, 46339).convolve(empty_kernel, both)));
+  VERIFY(evaluator_rejects_extents(TensorMap<IntTensor>(data, 46340, 46340).convolve(empty_kernel, both)));
+#endif
+}
+
 EIGEN_DECLARE_TEST(tensor_convolution) {
   CALL_SUBTEST(test_evals<ColMajor>());
   CALL_SUBTEST(test_evals<RowMajor>());
@@ -171,4 +242,6 @@ EIGEN_DECLARE_TEST(tensor_convolution) {
   CALL_SUBTEST(test_strides<RowMajor>());
   CALL_SUBTEST(test_rank0_kernel<ColMajor>());
   CALL_SUBTEST(test_rank0_kernel<RowMajor>());
+  CALL_SUBTEST(test_kernel_larger_than_input<ColMajor>());
+  CALL_SUBTEST(test_kernel_larger_than_input<RowMajor>());
 }

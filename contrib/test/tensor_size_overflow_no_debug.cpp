@@ -6,6 +6,8 @@
 
 #include <Eigen/Tensor>
 
+#include "tensor_overflow_test_helpers.h"
+
 #ifndef EIGEN_NO_DEBUG
 #error This test requires EIGEN_NO_DEBUG.
 #endif
@@ -24,10 +26,11 @@ static void check_tensor_workspace_sizes() {
   TensorMap<Tensor<float, 1, ColMajor, std::ptrdiff_t>> large(nullptr, too_many);
   check_workspace_overflow(large.eval());
 
-  // A reshape can describe more coefficients than the evaluator's index type.
+  // A reshape can describe more coefficients than the evaluator's index type. Its evaluator's constructor rejects
+  // that, before the forced evaluation sizes a workspace.
   Tensor<float, 1, ColMajor, int> small(1);
   const array<long long, 2> shape{{65536, 65536}};
-  check_workspace_overflow(small.reshape(shape).eval());
+  VERIFY(evaluator_rejects_extents(small.reshape(shape).eval()));
 
   const array<int, 1> axis{{0}};
   // The real input fits, but its complex workspace does not.
@@ -144,5 +147,26 @@ EIGEN_DECLARE_TEST(tensor_size_overflow_no_debug) {
     TensorEvaluator<const decltype(expr), DefaultDevice> evaluator(expr, device);
     EIGEN_UNUSED_VARIABLE(evaluator);
   }));
+
+  // These evaluators used to check their output extents with eigen_assert only, or not at all.
+  using IntTensor = Tensor<float, 2, ColMajor, int>;
+  const IntTensor padded(2, 2);
+  const array<std::pair<int, int>, 2> paddings{{{1 << 30, 1 << 30}, {0, 0}}};
+  VERIFY(evaluator_rejects_extents(padded.pad(paddings)));
+  using IntImage = Tensor<float, 4, ColMajor, int>;
+  const IntImage image(1, 3, 3, 1);
+  VERIFY(evaluator_rejects_extents(
+      image.extract_image_patches(1, 1, 1, 1, 1, 1, 1, 1, 1 << 29, 1 << 29, 1 << 29, 1 << 29, 0.0f)));
+  VERIFY(evaluator_rejects_extents(image.reshape(array<int, 4>{{1, 1 << 16, 1 << 16, 1}})));
+
+  // A crop larger than the extent would wrap to a huge extent instead of going negative.
+  using UnsignedVector = Tensor<float, 1, ColMajor, unsigned>;
+  using Crop = array<std::pair<int, int>, 1>;
+  const UnsignedVector unsigned_vector(2);
+  VERIFY(evaluator_rejects_extents(unsigned_vector.pad(Crop{{{-5, 0}}})));
+  VERIFY(evaluator_rejects_extents(unsigned_vector.pad(Crop{{{0, -5}}})));
+  VERIFY(evaluator_rejects_extents(unsigned_vector.pad(Crop{{{-4, 1}}})));
+  VERIFY(!evaluator_rejects_extents(unsigned_vector.pad(Crop{{{-2, 0}}})));
+  VERIFY(!evaluator_rejects_extents(unsigned_vector.pad(Crop{{{-1, 1}}})));
 #endif
 }
