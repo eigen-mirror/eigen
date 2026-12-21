@@ -4180,6 +4180,28 @@ void packetmath_with_flushed_inputs(Test test) {
   test();
 }
 
+#if defined(EIGEN_VECTORIZE_SSE2)
+// A lane counts when any bit is set, except that the sign bit alone is -0 in a floating-point lane.
+template <typename Packet>
+void packetmath_predux_count_single_bits() {
+  using Scalar = typename internal::unpacket_traits<Packet>::type;
+  using Bits = typename numext::get_integer_by_size<sizeof(Scalar)>::unsigned_type;
+  constexpr int packet_size = internal::unpacket_traits<Packet>::size;
+  constexpr int num_bits = int(sizeof(Scalar)) * 8;
+  EIGEN_ALIGN_MAX Scalar input[packet_size];
+  for (int bit = 0; bit < num_bits; ++bit) {
+    Scalar value = numext::bit_cast<Scalar>(static_cast<Bits>(Bits(1) << bit));
+    bool nonzero = NumTraits<Scalar>::IsInteger || bit != num_bits - 1;
+    for (int lane = 0; lane < packet_size; ++lane) {
+      for (int i = 0; i < packet_size; ++i) input[i] = i == lane ? value : Scalar(0);
+      VERIFY_IS_EQUAL(internal::predux_count(internal::pload<Packet>(input)), Index(nonzero));
+      for (int i = 0; i < packet_size; ++i) input[i] = i == lane ? Scalar(0) : value;
+      VERIFY_IS_EQUAL(internal::predux_count(internal::pload<Packet>(input)), Index(nonzero ? packet_size - 1 : 0));
+    }
+  }
+}
+#endif
+
 #if defined(EIGEN_VECTORIZE_AVX) || defined(EIGEN_VECTORIZE_AVX512) || defined(EIGEN_VECTORIZE_NEON) || \
     defined(EIGEN_VECTORIZE_ALTIVEC) || defined(EIGEN_VECTORIZE_VSX)
 void packetmath_bfloat16_sign_bits() {
@@ -4441,6 +4463,18 @@ EIGEN_DECLARE_TEST(packetmath) {
 #if EIGEN_ARCH_i386_OR_x86_64
   CALL_SUBTEST_1(packetmath_with_flushed_inputs(packetmath_sqrt_flushed_subnormals<float>));
   CALL_SUBTEST_2(packetmath_with_flushed_inputs(packetmath_sqrt_flushed_subnormals<double>));
+#endif
+
+#if defined(EIGEN_VECTORIZE_SSE2)
+  CALL_SUBTEST_7(packetmath_predux_count_single_bits<internal::Packet4i>());
+  CALL_SUBTEST_8(packetmath_predux_count_single_bits<internal::Packet4ui>());
+#endif
+#if defined(EIGEN_VECTORIZE_AVX)
+  CALL_SUBTEST_7(packetmath_predux_count_single_bits<internal::Packet8i>());
+  CALL_SUBTEST_8(packetmath_predux_count_single_bits<internal::Packet8ui>());
+  CALL_SUBTEST_13(packetmath_predux_count_single_bits<internal::Packet8h>());
+  CALL_SUBTEST_15(packetmath_predux_count_single_bits<internal::Packet8bf>());
+  CALL_SUBTEST_15(packetmath_with_flushed_inputs(packetmath_predux_count_single_bits<internal::Packet8bf>));
 #endif
 
 #if defined(EIGEN_VECTORIZE_AVX) || defined(EIGEN_VECTORIZE_AVX512) || defined(EIGEN_VECTORIZE_NEON) || \

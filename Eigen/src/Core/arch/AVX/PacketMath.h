@@ -1530,6 +1530,10 @@ EIGEN_STRONG_INLINE Packet8f ploadu<Packet8f>(const float* from, uint8_t umask) 
 // Loads 4 floats from memory a returns the packet {a0, a0, a1, a1, a2, a2, a3, a3}
 template <>
 EIGEN_STRONG_INLINE Packet8f ploaddup<Packet8f>(const float* from) {
+#ifdef EIGEN_VECTORIZE_AVX2
+  return _mm256_permutevar8x32_ps(_mm256_castps128_ps256(_mm_loadu_ps(from)),
+                                  _mm256_setr_epi32(0, 0, 1, 1, 2, 2, 3, 3));
+#else
   // TODO try to find a way to avoid the need of a temporary register
   //   Packet8f tmp  = _mm256_castps128_ps256(_mm_loadu_ps(from));
   //   tmp = _mm256_insertf128_ps(tmp, _mm_movehl_ps(_mm256_castps256_ps128(tmp),_mm256_castps256_ps128(tmp)), 1);
@@ -1542,6 +1546,7 @@ EIGEN_STRONG_INLINE Packet8f ploaddup<Packet8f>(const float* from) {
       tmp, _mm256_castps128_ps256(_mm_permute_ps(_mm256_castps256_ps128(tmp), _MM_SHUFFLE(1, 0, 1, 0))), 15);
   // then we can perform a consistent permutation on the global register to get everything in shape:
   return _mm256_permute_ps(tmp, _MM_SHUFFLE(3, 3, 2, 2));
+#endif
 }
 // Loads 2 doubles from memory a returns the packet {a0, a0, a1, a1}
 template <>
@@ -1792,13 +1797,21 @@ EIGEN_STRONG_INLINE uint32_t pfirst<Packet8ui>(const Packet8ui& a) {
 
 template <>
 EIGEN_STRONG_INLINE Packet8f preverse(const Packet8f& a) {
+#ifdef EIGEN_VECTORIZE_AVX2
+  return _mm256_permutevar8x32_ps(a, _mm256_setr_epi32(7, 6, 5, 4, 3, 2, 1, 0));
+#else
   __m256 tmp = _mm256_shuffle_ps(a, a, 0x1b);
   return _mm256_permute2f128_ps(tmp, tmp, 1);
+#endif
 }
 template <>
 EIGEN_STRONG_INLINE Packet4d preverse(const Packet4d& a) {
+#ifdef EIGEN_VECTORIZE_AVX2
+  return _mm256_permute4x64_pd(a, _MM_SHUFFLE(0, 1, 2, 3));
+#else
   __m256d tmp = _mm256_shuffle_pd(a, a, 5);
   return _mm256_permute2f128_pd(tmp, tmp, 1);
+#endif
 }
 template <>
 EIGEN_STRONG_INLINE Packet8i preverse(const Packet8i& a) {
@@ -2105,6 +2118,24 @@ EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet4d, 4>& kernel) {
   kernel.packet[3] = _mm256_permute2f128_pd(T0, T2, 49);
   kernel.packet[0] = _mm256_permute2f128_pd(T1, T3, 32);
   kernel.packet[2] = _mm256_permute2f128_pd(T1, T3, 49);
+}
+
+template <typename Packet>
+EIGEN_STRONG_INLINE void ptranspose_epi16(PacketBlock<Packet, 4>& kernel) {
+  __m128i a = kernel.packet[0];
+  __m128i b = kernel.packet[1];
+  __m128i c = kernel.packet[2];
+  __m128i d = kernel.packet[3];
+
+  __m128i ab_03 = _mm_unpacklo_epi16(a, b);
+  __m128i cd_03 = _mm_unpacklo_epi16(c, d);
+  __m128i ab_47 = _mm_unpackhi_epi16(a, b);
+  __m128i cd_47 = _mm_unpackhi_epi16(c, d);
+
+  kernel.packet[0] = _mm_unpacklo_epi32(ab_03, cd_03);
+  kernel.packet[1] = _mm_unpackhi_epi32(ab_03, cd_03);
+  kernel.packet[2] = _mm_unpacklo_epi32(ab_47, cd_47);
+  kernel.packet[3] = _mm_unpackhi_epi32(ab_47, cd_47);
 }
 
 // Packet math for Eigen::half
@@ -2463,29 +2494,7 @@ EIGEN_STRONG_INLINE void ptranspose(PacketBlock<Packet8h, 8>& kernel) {
   kernel.packet[7] = a7b7c7d7e7f7g7h7;
 }
 
-EIGEN_STRONG_INLINE void ptranspose(PacketBlock<Packet8h, 4>& kernel) {
-  EIGEN_ALIGN32 Eigen::half in[4][8];
-  pstore<Eigen::half>(in[0], kernel.packet[0]);
-  pstore<Eigen::half>(in[1], kernel.packet[1]);
-  pstore<Eigen::half>(in[2], kernel.packet[2]);
-  pstore<Eigen::half>(in[3], kernel.packet[3]);
-
-  EIGEN_ALIGN32 Eigen::half out[4][8];
-
-  for (int i = 0; i < 4; ++i) {
-    for (int j = 0; j < 4; ++j) {
-      out[i][j] = in[j][2 * i];
-    }
-    for (int j = 0; j < 4; ++j) {
-      out[i][j + 4] = in[j][2 * i + 1];
-    }
-  }
-
-  kernel.packet[0] = pload<Packet8h>(out[0]);
-  kernel.packet[1] = pload<Packet8h>(out[1]);
-  kernel.packet[2] = pload<Packet8h>(out[2]);
-  kernel.packet[3] = pload<Packet8h>(out[3]);
-}
+EIGEN_STRONG_INLINE void ptranspose(PacketBlock<Packet8h, 4>& kernel) { ptranspose_epi16(kernel); }
 
 #endif
 
@@ -2853,22 +2862,7 @@ EIGEN_STRONG_INLINE void ptranspose(PacketBlock<Packet8bf, 8>& kernel) {
   kernel.packet[7] = _mm_unpackhi_epi64(a67b67c67d67, e67f67g67h67);
 }
 
-EIGEN_STRONG_INLINE void ptranspose(PacketBlock<Packet8bf, 4>& kernel) {
-  __m128i a = kernel.packet[0];
-  __m128i b = kernel.packet[1];
-  __m128i c = kernel.packet[2];
-  __m128i d = kernel.packet[3];
-
-  __m128i ab_03 = _mm_unpacklo_epi16(a, b);
-  __m128i cd_03 = _mm_unpacklo_epi16(c, d);
-  __m128i ab_47 = _mm_unpackhi_epi16(a, b);
-  __m128i cd_47 = _mm_unpackhi_epi16(c, d);
-
-  kernel.packet[0] = _mm_unpacklo_epi32(ab_03, cd_03);
-  kernel.packet[1] = _mm_unpackhi_epi32(ab_03, cd_03);
-  kernel.packet[2] = _mm_unpacklo_epi32(ab_47, cd_47);
-  kernel.packet[3] = _mm_unpackhi_epi32(ab_47, cd_47);
-}
+EIGEN_STRONG_INLINE void ptranspose(PacketBlock<Packet8bf, 4>& kernel) { ptranspose_epi16(kernel); }
 
 /*---------------- load/store segment support ----------------*/
 

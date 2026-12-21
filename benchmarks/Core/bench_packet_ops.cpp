@@ -256,8 +256,8 @@ BENCHMARK(BM_ComplexRedux<std::complex<double>, false>)->Name("Redux_complex_dou
 BENCHMARK(BM_ComplexRedux<std::complex<double>, true>)->Name("Redux_complex_double_half");
 
 // ---- ptranspose ----
-// Benchmarked at N == the type's packet width, i.e. a full square transpose,
-// so the expected result is simply new_packet[i][k] == old_packet[k][i].
+// Transposes N packets of width W, so the concatenation of the resulting
+// packets holds the W x N transpose: result[i * N + j] == in[j * W + i].
 // Correctness is checked once on a scratch kernel -- ptranspose applied
 // repeatedly toggles between the original and transposed state, so checking
 // after the timed loop would depend on the (unpredictable) iteration count.
@@ -267,21 +267,22 @@ BENCHMARK(BM_ComplexRedux<std::complex<double>, true>)->Name("Redux_complex_doub
 // through memory, so this benchmark understates the win; transposeInPlace is
 // the macro benchmark for the inlined case.
 
-template <typename Scalar>
+template <typename Scalar, int N = packet_traits<Scalar>::size>
 void BM_Ptranspose(benchmark::State& state) {
   using Packet = typename packet_traits<Scalar>::type;
-  constexpr int N = packet_traits<Scalar>::size;
-  Scalar in[N * N];
-  for (int i = 0; i < N * N; ++i) in[i] = static_cast<Scalar>(i);
+  constexpr int W = packet_traits<Scalar>::size;
+  Scalar in[N * W];
+  for (int i = 0; i < N * W; ++i) in[i] = static_cast<Scalar>(i);
 
   PacketBlock<Packet, N> check;
-  for (int i = 0; i < N; ++i) check.packet[i] = ploadu<Packet>(in + i * N);
+  for (int i = 0; i < N; ++i) check.packet[i] = ploadu<Packet>(in + i * W);
   call_ptranspose<Packet, N>(check);
   for (int i = 0; i < N; ++i) {
-    Scalar row[N];
+    Scalar row[W];
     pstoreu(row, check.packet[i]);
-    for (int k = 0; k < N; ++k) {
-      if (row[k] != in[k * N + i]) {
+    for (int k = 0; k < W; ++k) {
+      int index = i * W + k;
+      if (row[k] != in[(index % N) * W + index / N]) {
         state.SkipWithError("Ptranspose: materialized result does not match scalar reference");
         return;
       }
@@ -289,7 +290,7 @@ void BM_Ptranspose(benchmark::State& state) {
   }
 
   PacketBlock<Packet, N> kernel;
-  for (int i = 0; i < N; ++i) kernel.packet[i] = ploadu<Packet>(in + i * N);
+  for (int i = 0; i < N; ++i) kernel.packet[i] = ploadu<Packet>(in + i * W);
   for (auto _ : state) {
     call_ptranspose<Packet, N>(kernel);
     benchmark::DoNotOptimize(pfirst<Packet>(kernel.packet[0]));
@@ -298,6 +299,9 @@ void BM_Ptranspose(benchmark::State& state) {
 BENCHMARK(BM_Ptranspose<numext::int32_t>)->Name("Ptranspose_int32");
 BENCHMARK(BM_Ptranspose<float>)->Name("Ptranspose_float");
 BENCHMARK(BM_Ptranspose<double>)->Name("Ptranspose_double");
+#ifdef EIGEN_VECTORIZE_AVX
+BENCHMARK(BM_Ptranspose<half, 4>)->Name("Ptranspose_half_4");
+#endif
 
 // ---- pldexp ----
 

@@ -29,6 +29,8 @@ void BM_Count(benchmark::State& state) {
 
 BENCHMARK_TEMPLATE(BM_Count, half)->Arg(16)->Arg(256)->Arg(4099);
 BENCHMARK_TEMPLATE(BM_Count, bfloat16)->Arg(16)->Arg(256)->Arg(4099);
+BENCHMARK_TEMPLATE(BM_Count, numext::int32_t)->Arg(16)->Arg(256)->Arg(4099);
+BENCHMARK_TEMPLATE(BM_Count, numext::uint32_t)->Arg(16)->Arg(256)->Arg(4099);
 
 }  // namespace
 }  // namespace Eigen

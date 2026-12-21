@@ -209,16 +209,7 @@ EIGEN_STRONG_INLINE std::complex<float> pfirst<Packet4cf>(const Packet4cf& a) {
 
 template <>
 EIGEN_STRONG_INLINE Packet4cf preverse(const Packet4cf& a) {
-  __m128 low = _mm256_extractf128_ps(a.v, 0);
-  __m128 high = _mm256_extractf128_ps(a.v, 1);
-  __m128d lowd = _mm_castps_pd(low);
-  __m128d highd = _mm_castps_pd(high);
-  low = _mm_castpd_ps(_mm_shuffle_pd(lowd, lowd, 0x1));
-  high = _mm_castpd_ps(_mm_shuffle_pd(highd, highd, 0x1));
-  __m256 result = _mm256_setzero_ps();
-  result = _mm256_insertf128_ps(result, low, 1);
-  result = _mm256_insertf128_ps(result, high, 0);
-  return Packet4cf(result);
+  return Packet4cf(_mm256_castpd_ps(preverse(Packet4d(_mm256_castps_pd(a.v)))));
 }
 
 template <>
