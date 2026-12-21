@@ -147,9 +147,10 @@ class MultifrontalLDLT : public SparseSolverBase<MultifrontalLDLT<MatrixType_, U
    * \returns \c Success if every pivot was finite and nonzero, \c NumericalIssue if a pivot is zero (the matrix is
    *          singular to working precision) or not finite (from a non-finite entry, a complex entry whose magnitude
    *          overflows, or an update overflowing on finite input), and \c InvalidInput if no factorization was
-   *          computed. The imaginary part of a diagonal entry isn't read, so it doesn't affect the result. A zero
-   *          pivot gets a zero solution, so solve() still returns the solution of the remaining blocks if every pivot
-   *          is finite. If a pivot isn't finite, the result of solve() isn't meaningful.
+   *          computed or the previous computation threw. The imaginary part of a diagonal entry isn't read, so it
+   *          doesn't affect the result. A zero pivot gets a zero solution, so solve() still returns the solution of
+   *          the remaining blocks if every pivot is finite. If a pivot isn't finite, the result of solve() isn't
+   *          meaningful. On \c InvalidInput, solve() asserts, and where assertions are off the solution is zero.
    */
   ComputationInfo info() const {
     eigen_assert(m_isInitialized && "Decomposition is not initialized.");
@@ -533,6 +534,7 @@ class MultifrontalLDLT : public SparseSolverBase<MultifrontalLDLT<MatrixType_, U
   RealScalar m_threshold = RealScalar(0.01);
 
   ComputationInfo m_info = InvalidInput;
+  bool m_analysisIsOk = false;
 
   // Symbolic analysis
 
@@ -708,6 +710,11 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::mergeRelaxedFronts(const s
 template <typename MatrixType_, int UpLo_, typename Ordering_>
 void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::analyzePattern(const MatrixType& matrix) {
   eigen_assert(matrix.rows() == matrix.cols() && "The matrix must be square.");
+
+  // The previous analysis and factorization end here, also if an allocation below throws.
+  m_isInitialized = true;
+  m_analysisIsOk = false;
+  m_info = InvalidInput;
 
   const Index size = matrix.rows();
   const std::size_t numColumns = toOffset(size);
@@ -986,17 +993,22 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::analyzePattern(const Matri
   m_P.resize(size);
   m_Pinv.resize(size);
 
-  m_info = InvalidInput;
-  m_isInitialized = true;
+  m_analysisIsOk = true;
 }
 
 template <typename MatrixType_, int UpLo_, typename Ordering_>
 void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::factorize(const MatrixType& matrix) {
-  eigen_assert(m_isInitialized && "analyzePattern() must be called first.");
+  eigen_assert(m_analysisIsOk && "analyzePattern() must be called first.");
   eigen_assert(matrix.rows() == rows() && matrix.cols() == rows());
 
   eigen_assert(static_cast<std::size_t>(matrix.nonZeros()) == m_numValues &&
                "The matrix must have the analyzed sparsity pattern.");
+
+  // The previous factorization ends here, also if an allocation below throws.
+  m_info = InvalidInput;
+  // Where assertions are off: an analysis that threw leaves nothing consistent to factorize with.
+  if (!m_analysisIsOk) return;
+
   // A compressed matrix is read in place.
   const Scalar* values = matrix.valuePtr();
   if (!matrix.isCompressed()) {
@@ -1649,6 +1661,11 @@ void MultifrontalLDLT<MatrixType_, UpLo_, Ordering_>::_solve_impl(const MatrixBa
   eigen_assert(m_isInitialized && "Decomposition is not initialized.");
   eigen_assert(m_info != InvalidInput && "factorize() must be called before solve().");
   eigen_assert(rhs.rows() == rows());
+  // Where assertions are off: the factors of a computation that threw can disagree in size with the permutation.
+  if (m_info == InvalidInput) {
+    dest.setZero();
+    return;
+  }
 
   const typename internal::nested_eval<Rhs, Dynamic>::type actualRhs(rhs.derived());
   const Index numRhs = rhs.cols();

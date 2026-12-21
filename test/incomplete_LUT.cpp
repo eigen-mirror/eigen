@@ -8,7 +8,7 @@
 // with this file, You can obtain one at http://mozilla.org/MPL/2.0/.
 // SPDX-License-Identifier: MPL-2.0
 
-#include "sparse_solver.h"
+#include "failing_allocation.h"
 #include <Eigen/IterativeLinearSolvers>
 
 template <typename T, typename I_>
@@ -330,6 +330,22 @@ void test_incompleteLU() {
   VERIFY_IS_APPROX(A * x, b);
 }
 
+template <typename Scalar>
+void test_failed_allocation() {
+  using SpMat = SparseMatrix<Scalar>;
+  // analyzePattern() alone left info() unset.
+  SpMat identity(3, 3);
+  identity.setIdentity();
+  IncompleteLUT<Scalar> solver;
+  solver.analyzePattern(identity);
+  VERIFY_IS_EQUAL(solver.info(), Success);
+  VERIFY_RAISES_ASSERT((solver.solve(Matrix<Scalar, Dynamic, 1>::Ones(3)).eval()));
+#ifdef EIGEN_EXCEPTIONS
+  verify_status_after_failed_allocation<IncompleteLUT<Scalar>>(banded_spd_matrix<SpMat>(40),
+                                                               banded_spd_matrix<SpMat>(25), NumericalIssue);
+#endif
+}
+
 EIGEN_DECLARE_TEST(incomplete_LUT) {
   CALL_SUBTEST_1((test_incompleteLUT_T<double, int>()));
   CALL_SUBTEST_1((test_incompleteLUT_T<float, int>()));
@@ -350,4 +366,6 @@ EIGEN_DECLARE_TEST(incomplete_LUT) {
   CALL_SUBTEST_5(test_repeated_column<double>());
   CALL_SUBTEST_5(test_empty<double>());
   CALL_SUBTEST_5(test_incompleteLU<double>());
+  CALL_SUBTEST_5(test_failed_allocation<double>());
+  CALL_SUBTEST_5(test_failed_allocation<std::complex<double>>());
 }

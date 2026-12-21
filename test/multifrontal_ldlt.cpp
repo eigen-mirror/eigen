@@ -9,7 +9,7 @@
 
 #define EIGEN_TEST_ANNOYING_SCALAR_DONT_THROW
 
-#include "sparse_solver.h"
+#include "failing_allocation.h"
 #include "AnnoyingScalar.h"
 
 #include <Eigen/Eigenvalues>
@@ -1248,6 +1248,18 @@ void test_custom_scalar() {
   VERIFY_IS_EQUAL(AnnoyingScalar::instances, 0);
 }
 
+template <typename Scalar>
+void test_failed_allocation() {
+#ifdef EIGEN_EXCEPTIONS
+  using SpMat = SparseMatrix<Scalar>;
+  using Solver = MultifrontalLDLT<SpMat>;
+  const SpMat other = banded_spd_matrix<SpMat>(25);
+  verify_status_after_failed_allocation<Solver>(banded_spd_matrix<SpMat>(40), other, InvalidInput);
+  // Its zero pivots are delayed, which grows the buffers during the factorization.
+  verify_status_after_failed_allocation<Solver>(kktChain<SpMat>(20, Scalar(0.25)), other, InvalidInput);
+#endif
+}
+
 EIGEN_DECLARE_TEST(multifrontal_ldlt) {
   CALL_SUBTEST_1((test_positive_definite<double, int, ColMajor>()));
   CALL_SUBTEST_2((test_positive_definite<std::complex<double>, int, ColMajor>()));
@@ -1313,4 +1325,7 @@ EIGEN_DECLARE_TEST(multifrontal_ldlt) {
   CALL_SUBTEST_25(test_pivot_acceptance<float>());
   CALL_SUBTEST_25(test_pivot_acceptance<double>());
   CALL_SUBTEST_25(test_pivot_acceptance<std::complex<double>>());
+
+  CALL_SUBTEST_26(test_failed_allocation<double>());
+  CALL_SUBTEST_26(test_failed_allocation<std::complex<double>>());
 }

@@ -19,7 +19,12 @@ static void on_allocation();
 #include <new>
 
 #include "main.h"
+#include <Eigen/IterativeLinearSolvers>
+#include <Eigen/SparseCholesky>
 #include <Eigen/SparseLU>
+#ifdef EIGEN_SPQR_SUPPORT
+#include <Eigen/SPQRSupport>
+#endif
 
 // When nonnegative, the number of counted allocations that succeed before one fails.
 static Index allocations_before_failure = -1;
@@ -52,12 +57,12 @@ void verify_factorization(const Solver& solver, const SpMat& a, const VectorXd& 
 }
 
 // Each counted allocation fails in turn: in compute() on a fresh solver and on one that holds the factorization of a
-// matrix of another size, in factorize() and in analyzePattern(). The solver must report NumericalIssue, refuse to
-// solve, and recover on the next call. factorize() after an analysis that failed must report InvalidInput rather than
-// factorize with it (#3268). SparseLU absorbs a failure to size its factor storage and retries with a smaller estimate;
-// the factorization must then be complete.
+// matrix of another size, in factorize() and in analyzePattern(). The solver must report failed, refuse to solve, and
+// recover on the next call. factorize() after an analysis that failed must report InvalidInput rather than factorize
+// with it (#3268). SparseLU absorbs a failure to size its factor storage and retries with a smaller estimate; the
+// factorization must then be complete.
 template <typename Solver>
-void verify_failed_allocation() {
+void verify_failed_allocation(ComputationInfo failed = NumericalIssue) {
   const Index n = 20;
   SpMat a(n, n);
   for (Index i = 0; i < n; ++i) {
@@ -90,7 +95,7 @@ void verify_failed_allocation() {
     };
     const auto recover = [&](Solver& solver, bool threw) {
       if (threw) {
-        verify_refused_solve(solver, NumericalIssue, b);
+        verify_refused_solve(solver, failed, b);
         solver.compute(a);
       }
       verify_factorization(solver, a, b);
@@ -107,7 +112,7 @@ void verify_failed_allocation() {
     Solver refactorized;
     refactorized.compute(a);
     if (attempt(refactorized, [&](Solver& s) { s.factorize(uncompressed); })) {
-      verify_refused_solve(refactorized, NumericalIssue, b);
+      verify_refused_solve(refactorized, failed, b);
       refactorized.factorize(a);
     }
     verify_factorization(refactorized, a, b);
@@ -153,7 +158,48 @@ void test_sparselu_singular() {
   VERIFY_IS_EQUAL(unanalyzed.info(), InvalidInput);
 }
 
+#ifdef EIGEN_SPQR_SUPPORT
+// SPQR has only compute(), which frees the factors before it copies the matrix; solve() and matrixQ() then read them.
+void verify_spqr_failed_allocation() {
+  using Solver = SPQR<SpMat>;
+  const SpMat a = (4.0 * MatrixXd::Identity(20, 20) + MatrixXd::Constant(20, 20, -0.1)).sparseView();
+  const SpMat other = (2.0 * MatrixXd::Identity(25, 25)).sparseView();
+  const VectorXd b = a * VectorXd::Random(a.cols());
+  for (Index k = 0;; ++k) {
+    bool anyFailed = false;
+    for (bool reuse : {false, true}) {
+      Solver solver;
+      if (reuse) solver.compute(other);
+      bool threw = false;
+      allocations_before_failure = k;
+      try {
+        solver.compute(a);
+      } catch (const std::bad_alloc&) {
+        threw = true;
+      }
+      anyFailed = anyFailed || allocations_before_failure < 0;
+      allocations_before_failure = -1;
+      if (threw) {
+        verify_refused_solve(solver, NumericalIssue, b);
+        solver.compute(a);
+      }
+      verify_factorization(solver, a, b);
+    }
+    if (!anyFailed) {
+      VERIFY(k > 0);
+      break;
+    }
+  }
+}
+#endif
+
 EIGEN_DECLARE_TEST(sparse_solver_failure_no_debug) {
   CALL_SUBTEST(test_sparselu_singular());
   CALL_SUBTEST(verify_failed_allocation<SparseLU<SpMat>>());
+  CALL_SUBTEST(verify_failed_allocation<IncompleteLUT<double>>());
+  CALL_SUBTEST(verify_failed_allocation<IncompleteCholesky<double>>());
+  CALL_SUBTEST(verify_failed_allocation<MultifrontalLDLT<SpMat>>(InvalidInput));
+#ifdef EIGEN_SPQR_SUPPORT
+  CALL_SUBTEST(verify_spqr_failed_allocation());
+#endif
 }
