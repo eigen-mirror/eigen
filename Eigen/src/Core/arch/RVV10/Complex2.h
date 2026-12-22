@@ -883,7 +883,9 @@ EIGEN_STRONG_INLINE Packet4Xcd pexp<Packet4Xcd>(const Packet4Xcd& a) {
 }
 
 template <typename Packet = Packet4Xcd>
-EIGEN_STRONG_INLINE Packet2Xcd predux_half(const Packet4Xcd& a) {
+EIGEN_STRONG_INLINE std::enable_if_t<
+    std::is_same<Packet, Packet4Xcd>::value && (unpacket_traits<Packet4Xcd>::size % 8) == 0, Packet2Xcd>
+predux_half(const Packet4Xcd& a) {
   return Packet2Xcd(__riscv_vfadd_vv_f64m2(__riscv_vget_v_f64m4_f64m2(a.v, 0), __riscv_vget_v_f64m4_f64m2(a.v, 1),
                                            unpacket_traits<Packet2Xd>::size));
 }

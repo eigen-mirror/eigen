@@ -229,7 +229,7 @@ EIGEN_STRONG_INLINE void prealimag2(const Packet2Xcf& a, Packet2Xf& real, Packet
 
 template <>
 EIGEN_STRONG_INLINE Packet2Xcf pset1<Packet2Xcf>(const std::complex<float>& from) {
-  const numext::int64_t from2 = *reinterpret_cast<const numext::int64_t*>(reinterpret_cast<const void*>(&from));
+  const numext::int64_t from2 = numext::bit_cast<numext::int64_t>(from);
   Packet2Xf res = __riscv_vreinterpret_v_i64m2_f32m2(pset1<Packet2Xl>(from2));
   return Packet2Xcf(res);
 }
@@ -468,7 +468,9 @@ EIGEN_STRONG_INLINE Packet2Xcf pexp<Packet2Xcf>(const Packet2Xcf& a) {
 }
 
 template <typename Packet = Packet2Xcf>
-EIGEN_STRONG_INLINE Packet1Xcf predux_half(const Packet2Xcf& a) {
+EIGEN_STRONG_INLINE std::enable_if_t<
+    std::is_same<Packet, Packet2Xcf>::value && (unpacket_traits<Packet2Xcf>::size % 8) == 0, Packet1Xcf>
+predux_half(const Packet2Xcf& a) {
   return Packet1Xcf(__riscv_vfadd_vv_f32m1(__riscv_vget_v_f32m2_f32m1(a.v, 0), __riscv_vget_v_f32m2_f32m1(a.v, 1),
                                            unpacket_traits<Packet1Xf>::size));
 }
@@ -900,7 +902,9 @@ EIGEN_STRONG_INLINE Packet2Xcd pexp<Packet2Xcd>(const Packet2Xcd& a) {
 }
 
 template <typename Packet = Packet2Xcd>
-EIGEN_STRONG_INLINE Packet1Xcd predux_half(const Packet2Xcd& a) {
+EIGEN_STRONG_INLINE std::enable_if_t<
+    std::is_same<Packet, Packet2Xcd>::value && (unpacket_traits<Packet2Xcd>::size % 8) == 0, Packet1Xcd>
+predux_half(const Packet2Xcd& a) {
   return Packet1Xcd(__riscv_vfadd_vv_f64m1(__riscv_vget_v_f64m2_f64m1(a.v, 0), __riscv_vget_v_f64m2_f64m1(a.v, 1),
                                            unpacket_traits<Packet1Xd>::size));
 }
