@@ -18,7 +18,6 @@
 #include <stdexcept>
 #include <thread>
 #include <Eigen/Tensor>
-#include "tensor_contraction_test_helpers.h"
 
 #include "tensor_contraction_test_helpers.h"
 
