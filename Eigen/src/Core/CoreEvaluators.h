@@ -599,9 +599,9 @@ struct unary_evaluator<CwiseUnaryOp<core_cast_op<SrcType, DstType>, ArgType>, In
   template <typename DstPacketType>
   using SrcPacketArgs8 = std::enable_if_t<(unpacket_traits<DstPacketType>::size) == (8 * SrcPacketSize), bool>;
 
-  // Load mode of source packets srcBytes apart. LoadMode aligns index * sizeof(DstType), and the linear vectorized
-  // assignment of an under-aligned destination starts at an index that need not be a multiple of the packet size:
-  // index * sizeof(SrcType) is then only a multiple of LoadMode * sizeof(SrcType) / sizeof(DstType).
+  // Load mode of source packets srcBytes apart. LoadMode aligns index * sizeof(DstType). A loop that peels coefficients
+  // to align its destination starts at an index that need not be a multiple of the packet size, and passes its LoadMode
+  // unchanged: index * sizeof(SrcType) is then only a multiple of LoadMode * sizeof(SrcType) / sizeof(DstType).
   static constexpr int src_load_mode(int loadMode, int srcBytes) {
     return plain_enum_min(srcBytes, plain_enum_min(loadMode, loadMode * int(sizeof(SrcType)) / int(sizeof(DstType))));
   }
