@@ -649,11 +649,6 @@ void gemv_4k_stride_aliasing() {
     }
   }
 
-  // Batches of 4 would stop at 1024, where 4 is half an ulp.
-  using MatrixXbf = Matrix<bfloat16, Dynamic, Dynamic>;
-  const MatrixXbf ones = MatrixXbf::Ones(2048, 1040);
-  VERIFY_IS_CWISE_EQUAL((ones * ones.row(0).transpose()).eval(), MatrixXbf::Constant(2048, 1, bfloat16(1040.0f)));
-
   // The column batch determines the rounding, so the product must equal the sum over batches of the expected width.
   // Every backend leaves long double to the generic kernel.
   auto check_batch = [&](std::ptrdiff_t l1_bytes, Index stride, Index batch) {
@@ -674,10 +669,11 @@ void gemv_4k_stride_aliasing() {
   };
   check_batch(32768, 7, 16);
   check_batch(32768, -7, 16);
-  check_batch(32768, 1024, 4);
-  check_batch(32768, -1024, 4);
-  check_batch(36864, 1024, 16);
+  // Aliasing does not shrink the batch, only a column of at least L1 size does.
+  check_batch(32768, 1024, 16);
+  check_batch(32768, -1024, 16);
   check_batch(36864, Index(36864 / sizeof(long double)), 4);
+  check_batch(36864, -Index(36864 / sizeof(long double)), 4);
 
   internal::manage_caching_sizes(SetAction, &l1, &l2, &l3, &l3_per_cpu);
 

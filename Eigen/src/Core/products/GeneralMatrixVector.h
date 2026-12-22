@@ -416,13 +416,11 @@ general_matrix_vector_product<Index, LhsScalar, LhsMapper, ColMajor, ConjugateLh
   const Index n_quarter = rows - 1 * ResPacketSizeQuarter + 1;
 
   // Choose block_cols so that one column slice of the LHS roughly fits in L1.
-  // When it does not, or when the column stride aliases all columns on <= 32 KiB L1D caches, use a smaller batch.
-  // A slice of exactly l1 bytes counts as too long, hence l1 - 1. Smaller batches round the result more often, so
-  // aliasing does not shrink them for scalars as narrow as half and bfloat16.
+  // When it does not, fall back to a smaller batch to keep cache pressure down.
+  // A slice of exactly l1 bytes counts as too long, hence l1 - 1.
   std::ptrdiff_t l1, l2, l3;
   manage_caching_sizes(GetAction, &l1, &l2, &l3);
-  const bool check_aliasing = sizeof(typename NumTraits<ResScalar>::Real) > 2;
-  const bool stride_conflicts = gemv_stride_conflicts_l1<LhsScalar>(lhsStride, l1 - 1, check_aliasing);
+  const bool stride_conflicts = gemv_stride_conflicts_l1<LhsScalar>(lhsStride, l1 - 1, /*check_aliasing=*/false);
   const Index block_cols = cols < 128 ? cols : (stride_conflicts ? Index(4) : Index(16));
   ResPacket palpha = pset1<ResPacket>(alpha);
   ResPacketHalf palpha_half = pset1<ResPacketHalf>(alpha);
