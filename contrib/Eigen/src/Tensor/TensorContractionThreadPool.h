@@ -319,7 +319,7 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
     const bool matrix_is_right = (m == 1);
     const Index rows = matrix_is_right ? n : m;
     const bool col_major = matrix_is_right ? this->m_rhs_contracted_dims_trailing : this->m_lhs_inner_dim_contiguous;
-    const bool row_major = matrix_is_right ? this->m_rhs_contracted_dims_leading : this->m_lhs_contracted_dims_leading;
+    const bool row_major = matrix_is_right ? this->m_rhs_inner_dim_contiguous : this->m_lhs_contracted_dims_leading;
     if ((!col_major && !row_major) || (!matrix_is_right && this->m_rhs_inner_dim_reordered)) return false;
 
     const Index chunk_align = gemvChunkAlign(col_major);
