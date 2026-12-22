@@ -313,6 +313,9 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
 
   bool tryEvalParallelGemv(internal::bool_constant<true>, Index m, Index n, Index k, Scalar* buffer) const {
     if (this->m_device.numThreads() <= 1) return false;
+    // evalParallelGemv() blocks until the pool has run its chunks. If every worker of the pool blocked there, no thread
+    // would be left to run them.
+    if (this->m_device.currentThreadId() != -1) return false;
     const bool matrix_is_right = (m == 1);
     const Index rows = matrix_is_right ? n : m;
     const bool col_major = matrix_is_right ? this->m_rhs_contracted_dims_trailing : this->m_lhs_inner_dim_contiguous;

@@ -12,6 +12,8 @@
 
 #include "main.h"
 #include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -1645,6 +1647,83 @@ void test_parallel_gemv_contraction() {
   }
 }
 
+// Counts its calls. A parallel GEMV applies the output kernel once per chunk, a sequential one once.
+struct CallCountingKernel {
+  std::atomic<int>& calls;
+  template <typename Idx, typename ResScalar>
+  void operator()(const internal::blas_data_mapper<ResScalar, Idx, ColMajor>&, const TensorContractionParams&, Idx, Idx,
+                  Idx, Idx) const {
+    ++calls;
+  }
+};
+
+// Operands of a matrix-vector contraction. The evaluator swaps the operands of a RowMajor contraction; with
+// `single_column` the vector is its right operand, so that n == 1, and otherwise its left one, so that m == 1.
+template <int DataLayout>
+struct GemvOperands {
+  GemvOperands(bool single_column, Index rows, Index depth) {
+    const bool vector_is_rhs = single_column == (DataLayout == ColMajor);
+    lhs.resize(vector_is_rhs ? rows : 1, depth);
+    rhs.resize(depth, vector_is_rhs ? 1 : rows);
+    lhs.setRandom();
+    rhs.setRandom();
+    ref = contraction(NoOpOutputKernel());
+  }
+
+  template <typename OutputKernel>
+  auto contraction(const OutputKernel& kernel) const {
+    using DimPair = Tensor<float, 2>::DimensionPair;
+    return lhs.contract(rhs, Eigen::array<DimPair, 1>{{DimPair(1, 0)}}, kernel);
+  }
+
+  void verify(const Tensor<float, 2, DataLayout>& result) const {
+    for (Index i = 0; i < ref.size(); ++i) VERIFY_IS_APPROX(result.data()[i], ref.data()[i]);
+  }
+
+  Tensor<float, 2, DataLayout> lhs, rhs, ref;
+};
+
+// A contraction issued from a pool worker must not block that worker on chunks that only the pool can run. Every worker
+// starts its contraction before any finishes its own, so a contraction that enqueues chunks and waits leaves no thread
+// to run them. The deadline turns that hang into a failure.
+template <int DataLayout>
+void test_parallel_gemv_from_pool_workers(int pool_threads, int device_threads) {
+  PoolDevice pool(pool_threads, device_threads);
+  const GemvOperands<DataLayout> operands(/*single_column=*/true, 1025, 1025);
+  std::vector<Tensor<float, 2, DataLayout>> results(static_cast<std::size_t>(pool_threads));
+  for (auto& result : results) result.resize(operands.ref.dimensions());
+  std::atomic<int> started(0), finished(0);
+  for (auto& result : results) {
+    pool.pool.Schedule([&]() {
+      ++started;
+      while (started.load() < pool_threads) std::this_thread::yield();
+      result.device(pool.device) = operands.contraction(NoOpOutputKernel());
+      ++finished;
+    });
+  }
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while (finished.load() < pool_threads) {
+    if (std::chrono::steady_clock::now() > deadline) {
+      std::cerr << "Contractions issued from every worker of the pool deadlocked" << std::endl;
+      std::_Exit(EXIT_FAILURE);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  for (const auto& result : results) operands.verify(result);
+
+  // From a worker of another pool, the contraction runs in parallel.
+  Eigen::ThreadPool other_pool(1);
+  Eigen::Barrier barrier(1);
+  std::atomic<int> calls(0);
+  other_pool.Schedule([&]() {
+    results[0].device(pool.device) = operands.contraction(CallCountingKernel{calls});
+    barrier.Notify();
+  });
+  barrier.Wait();
+  VERIFY(calls.load() > 1);
+  operands.verify(results[0]);
+}
+
 EIGEN_DECLARE_TEST(tensor_thread_pool) {
   CALL_SUBTEST_1(test_multithread_elementwise<false>());
   CALL_SUBTEST_1(test_multithread_elementwise<true>());
@@ -1745,6 +1824,12 @@ EIGEN_DECLARE_TEST(tensor_thread_pool) {
   CALL_SUBTEST_14((test_multithread_zero_dim_contraction<ColMajor, true>()));
   CALL_SUBTEST_14((test_multithread_zero_dim_contraction<RowMajor, true>()));
 
+  // As many device threads as the pool has, fewer, and more.
+  CALL_SUBTEST_15(test_parallel_gemv_from_pool_workers<ColMajor>(4, 4));
+  CALL_SUBTEST_15(test_parallel_gemv_from_pool_workers<RowMajor>(4, 4));
+  CALL_SUBTEST_15(test_parallel_gemv_from_pool_workers<ColMajor>(4, 2));
+  CALL_SUBTEST_15(test_parallel_gemv_from_pool_workers<RowMajor>(2, 4));
+
   // Force CMake to split this test.
-  // EIGEN_SUFFIXES;1;2;3;4;5;6;7;8;9;10;11;12;13;14
+  // EIGEN_SUFFIXES;1;2;3;4;5;6;7;8;9;10;11;12;13;14;15
 }
