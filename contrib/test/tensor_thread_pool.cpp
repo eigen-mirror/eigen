@@ -343,11 +343,11 @@ void test_multithread_contraction() {
   }
 }
 
-// Issue #1648: lock the threaded dispatch of gemv-shape contractions
-// (TensorContractionThreadPool forces num_threads = 1 for n == 1 and routes
-// through evalProductSequential, which now selects one of four direct GEMV
-// fast paths). Covers y = A^T * x where the LHS contracted dim is the
-// contiguous one — the path that motivated the fix.
+// Issue #1648: lock the threaded dispatch of gemv-shape contractions. These
+// shapes are below the cost threshold of the parallel GEMV, so they route
+// through evalProductSequential, which selects one of four direct GEMV fast
+// paths. Covers y = A^T * x where the LHS contracted dim is the contiguous
+// one — the path that motivated the fix.
 template <int DataLayout>
 void test_multithread_gemv_transpose() {
   for (int M : {17, 64, 129}) {
@@ -1702,6 +1702,57 @@ struct GemvOperands {
   Tensor<float, 2, DataLayout> lhs, rhs, ref;
 };
 
+// With several contracted and several free dimensions, the row and depth of the parallel GEMV are linearized tensor
+// indices. The reference sums over the tensor indices.
+template <typename Scalar, int DataLayout>
+void test_parallel_gemv_multiple_dims() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using DimPair = typename Tensor<Scalar, 4, DataLayout>::DimensionPair;
+  using DimPairs = Eigen::array<DimPair, 2>;
+  const Index f0 = 32, f1 = 33, c0 = 17, c1 = 65;
+  Tensor<Scalar, 4, DataLayout> free_first(f0, f1, c0, c1), contracted_first(c0, c1, f0, f1);
+  Tensor<Scalar, 2, DataLayout> x(c0, c1), ref(f0, f1);
+  Tensor<RealScalar, 2, DataLayout> abs_ref(f0, f1);
+  free_first.setRandom();
+  x.setRandom();
+  ref.setZero();
+  abs_ref.setZero();
+  for (Index i = 0; i < f0; ++i) {
+    for (Index j = 0; j < f1; ++j) {
+      for (Index p = 0; p < c0; ++p) {
+        for (Index q = 0; q < c1; ++q) {
+          contracted_first(p, q, i, j) = free_first(i, j, p, q);
+          ref(i, j) += free_first(i, j, p, q) * x(p, q);
+          abs_ref(i, j) += numext::abs(free_first(i, j, p, q)) * numext::abs(x(p, q));
+        }
+      }
+    }
+  }
+
+  PoolDevice pool(4);
+  Tensor<Scalar, 3, DataLayout> got_right(f0, f1, 1), got_left(1, f0, f1);
+  std::atomic<int> calls(0);
+  const auto verify = [&](Tensor<Scalar, 3, DataLayout>& got) {
+    VERIFY(calls.exchange(0) > 1);
+    // Both sums have an error of at most gamma_n * sum |a| |x|, n = c0 * c1 + 2 (complex products add 2).
+    const RealScalar factor = RealScalar(2 * (c0 * c1 + 4)) * NumTraits<RealScalar>::epsilon();
+    for (Index i = 0; i < ref.size(); ++i) {
+      VERIFY(numext::abs(got.data()[i] - ref.data()[i]) <= factor * abs_ref.data()[i]);
+      got.data()[i] = Scalar(NumTraits<RealScalar>::quiet_NaN());
+    }
+  };
+  const TensorMap<Tensor<const Scalar, 3, DataLayout>> x_right(x.data(), c0, c1, 1), x_left(x.data(), 1, c0, c1);
+  const CallCountingKernel kernel{calls};
+  got_right.device(pool.device) = free_first.contract(x_right, DimPairs{{DimPair(2, 0), DimPair(3, 1)}}, kernel);
+  verify(got_right);
+  got_right.device(pool.device) = contracted_first.contract(x_right, DimPairs{{DimPair(0, 0), DimPair(1, 1)}}, kernel);
+  verify(got_right);
+  got_left.device(pool.device) = x_left.contract(free_first, DimPairs{{DimPair(1, 2), DimPair(2, 3)}}, kernel);
+  verify(got_left);
+  got_left.device(pool.device) = x_left.contract(contracted_first, DimPairs{{DimPair(1, 0), DimPair(2, 1)}}, kernel);
+  verify(got_left);
+}
+
 // A contraction issued from a pool worker must not block that worker on chunks that only the pool can run. Every worker
 // starts its contraction before any finishes its own, so a contraction that enqueues chunks and waits leaves no thread
 // to run them. The deadline turns that hang into a failure.
@@ -1898,6 +1949,10 @@ EIGEN_DECLARE_TEST(tensor_thread_pool) {
   CALL_SUBTEST_14((test_multithread_zero_dim_contraction<ColMajor, true>()));
   CALL_SUBTEST_14((test_multithread_zero_dim_contraction<RowMajor, true>()));
 
+  CALL_SUBTEST_15((test_parallel_gemv_multiple_dims<float, ColMajor>()));
+  CALL_SUBTEST_15((test_parallel_gemv_multiple_dims<float, RowMajor>()));
+  CALL_SUBTEST_15((test_parallel_gemv_multiple_dims<std::complex<float>, ColMajor>()));
+  CALL_SUBTEST_15((test_parallel_gemv_multiple_dims<double, RowMajor>()));
   // As many device threads as the pool has, fewer, and more.
   CALL_SUBTEST_15(test_parallel_gemv_from_pool_workers<ColMajor>(4, 4));
   CALL_SUBTEST_15(test_parallel_gemv_from_pool_workers<RowMajor>(4, 4));
