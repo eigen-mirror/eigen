@@ -131,6 +131,7 @@ BENCHMARK_TEMPLATE(BM_AxpyLayout, double, false) AXPY_LAYOUT_SIZES ->Name("AxpyL
 BENCHMARK_TEMPLATE(BM_AxpyLayout, float, true) AXPY_LAYOUT_SIZES ->Name("AxpyMixed_float");
 BENCHMARK_TEMPLATE(BM_AxpyLayout, double, true) AXPY_LAYOUT_SIZES ->Name("AxpyMixed_double");
 #undef AXPY_LAYOUT_SIZES
+// clang-format on
 
 template <typename Scalar, bool UseMadd>
 static void BM_MulAdd(benchmark::State& state) {
@@ -202,6 +203,7 @@ static void BM_WideMulAdd(benchmark::State& state) {
   state.SetItemsProcessed(state.iterations() * n);
 }
 
+// clang-format off
 #define MADD_SIZES ->Arg(64)->Arg(256)->Arg(1024)->Arg(4096)->Arg(65536)
 #define WIDE_MADD_SIZES ->Arg(64)->Arg(256)->Arg(1024)->Arg(4096)
 BENCHMARK_TEMPLATE(BM_MulAdd, float, false) MADD_SIZES ->Name("MulAdd_unfused_float");
