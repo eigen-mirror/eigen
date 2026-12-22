@@ -1540,8 +1540,8 @@ void test_parallel_gemv_contraction() {
     Tensor<float, 2, DataLayout> got_bias(ref.dimensions());
     got_bias.setConstant(nan);
     const int alloc_before_bias = test_allocator.alloc_count();
-    got_bias.device(device) = c1_map.contract(
-        c2_map, dims, CountingCoordinateKernel{bias, rows, DataLayout == RowMajor, calls, metadata_ok});
+    got_bias.device(device) =
+        c1_map.contract(c2_map, dims, CountingCoordinateKernel{bias, rows, DataLayout == RowMajor, calls, metadata_ok});
     VERIFY(calls.load() > 1);
     VERIFY(metadata_ok.load());
     VERIFY_IS_EQUAL(test_allocator.alloc_count(), alloc_before_bias);

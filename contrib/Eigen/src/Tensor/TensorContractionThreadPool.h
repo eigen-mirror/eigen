@@ -316,8 +316,7 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
     const bool matrix_is_right = (m == 1);
     const Index rows = matrix_is_right ? n : m;
     const bool col_major = matrix_is_right ? this->m_rhs_contracted_dims_trailing : this->m_lhs_inner_dim_contiguous;
-    const bool row_major =
-        matrix_is_right ? this->m_rhs_contracted_dims_leading : this->m_lhs_contracted_dims_leading;
+    const bool row_major = matrix_is_right ? this->m_rhs_contracted_dims_leading : this->m_lhs_contracted_dims_leading;
     if ((!col_major && !row_major) || (!matrix_is_right && this->m_rhs_inner_dim_reordered)) return false;
 
     const Index chunk_align = gemvChunkAlign(col_major);
@@ -365,9 +364,8 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
     auto run_chunk = [&](int t) {
       const Index t_idx = static_cast<Index>(t);
       const Index r0 = t_idx * base_rows + numext::mini<Index>(t_idx, rem_blocks) * chunk_align;
-      const Index r1 = (t + 1 == num_chunks)
-                           ? rows
-                           : r0 + base_rows + (t_idx < rem_blocks ? chunk_align : static_cast<Index>(0));
+      const Index r1 =
+          (t + 1 == num_chunks) ? rows : r0 + base_rows + (t_idx < rem_blocks ? chunk_align : static_cast<Index>(0));
       const Index chunk_rows = r1 - r0;
       std::fill(buffer + r0, buffer + r1, Scalar(0));
       // BuiltIn avoids dispatching into a potentially multi-threaded external BLAS backend from pool workers.
@@ -383,8 +381,7 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
                                                               rhs, buffer + r0, /*resIncr=*/1, Scalar(1));
       }
       const OutputMapper out_mapper(buffer + r0, out_stride);
-      this->m_output_kernel(out_mapper, this->m_tensor_contraction_params,
-                            matrix_is_right ? static_cast<Index>(0) : r0,
+      this->m_output_kernel(out_mapper, this->m_tensor_contraction_params, matrix_is_right ? static_cast<Index>(0) : r0,
                             matrix_is_right ? r0 : static_cast<Index>(0),
                             matrix_is_right ? static_cast<Index>(1) : chunk_rows,
                             matrix_is_right ? chunk_rows : static_cast<Index>(1));
