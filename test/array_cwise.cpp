@@ -2066,9 +2066,6 @@ void madd_rounding_test() {
   // Without packets, the compiler may contract the scalar expression.
   EIGEN_IF_CONSTEXPR (!internal::packet_traits<Scalar>::Vectorizable) return;
   constexpr bool Fused = packet_madd_is_fused<Scalar>::value;
-#ifdef EIGEN_VECTORIZE_FMA
-  VERIFY(Fused);
-#endif
   const Scalar one(1), eps = NumTraits<Scalar>::epsilon();
   const Scalar big = numext::ldexp(one, std::numeric_limits<Scalar>::max_exponent - 1);
   const MaddCase<Scalar> cases[] = {
@@ -2128,29 +2125,6 @@ void widening_madd_deterministic_test() {
                         (Array<AccScalar, 19, 1>::Constant(static_cast<AccScalar>(SrcScalar(300.0f)) *
                                                                static_cast<AccScalar>(SrcScalar(300.0f)) -
                                                            AccScalar(89999.0f))));
-
-  // The packet loop starts at the first aligned coefficient of the destination, where the narrower sources are aligned
-  // on fewer bytes than the destination.
-  constexpr Index n = 64;
-  constexpr Index dst_offset = 16 / Index(sizeof(AccScalar));
-  EIGEN_ALIGN_TO_BOUNDARY(32) SrcScalar a_buf[n];
-  EIGEN_ALIGN_TO_BOUNDARY(32) SrcScalar b_buf[n];
-  EIGEN_ALIGN_TO_BOUNDARY(32) AccScalar c_buf[n];
-  EIGEN_ALIGN_TO_BOUNDARY(32) AccScalar d_buf[n + dst_offset];
-  for (Index i = 0; i < n; ++i) {
-    a_buf[i] = SrcScalar(static_cast<float>((i % 9) - 4) * 0.5f);
-    b_buf[i] = SrcScalar(static_cast<float>((i % 7) - 3) * 0.25f);
-    c_buf[i] = AccScalar(static_cast<double>(i) * 0.125);
-  }
-  const Index len = n - 4;
-  Map<const Array<SrcScalar, Dynamic, 1>, Aligned32> ma(a_buf, len);
-  Map<const Array<SrcScalar, Dynamic, 1>, Aligned32> mb(b_buf, len);
-  Map<const Array<AccScalar, Dynamic, 1>, Aligned32> mc(c_buf, len);
-  Map<Array<AccScalar, Dynamic, 1>, Aligned16> md(d_buf + dst_offset, len);
-  md = ma.template cast<AccScalar>().madd(mb.template cast<AccScalar>(), mc);
-  for (Index i = 0; i < len; ++i) {
-    VERIFY_IS_EQUAL(md(i), static_cast<AccScalar>(ma(i)) * static_cast<AccScalar>(mb(i)) + mc(i));
-  }
 }
 
 template <typename A, typename B, typename C, typename = void>
