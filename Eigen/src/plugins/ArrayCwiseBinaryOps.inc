@@ -362,10 +362,21 @@ zeta(const EIGEN_CURRENT_STORAGE_BASE_CLASS<DerivedQ> &q) const {
   return CwiseBinaryOp<internal::scalar_zeta_op<Scalar>, const Derived, const DerivedQ>(this->derived(), q.derived());
 }
 
-/** \returns an expression of the coefficient-wise multiply-add \c (*this) * b + c.
+/** \returns an expression of the coefficient-wise multiply-add <tt>*this * b + c</tt>.
  *
- * Requires matching scalar types; use \c cast() on the operands to accumulate in wider precision.
- * Evaluated through \c internal::pmadd(), so rounding follows the active FMA configuration.
+ * The three arrays must have the same scalar type. Use cast() on the operands to accumulate in a wider one.
+ *
+ * How often a real coefficient is rounded depends on the scalar type and on the target, but not on its position:
+ *  - \c float and \c double: once if Eigen vectorizes with fused multiply-add instructions, as on AArch64 or on x86-64
+ *    with FMA enabled. Otherwise the result is that of <tt>*this * b + c</tt>, with two roundings.
+ *  - \c half: once if the target has vector arithmetic on \c half. Otherwise the product is exact, and the sum is
+ *    rounded to \c float and then to \c half.
+ *  - \c bfloat16: computed in \c float as above, and then rounded to \c bfloat16.
+ *  - <tt>long double</tt>: twice, except where it has a fused multiply-add instruction.
+ *
+ * A complex coefficient is rounded several times, in an unspecified way that may also depend on its position.
+ *
+ * <tt>a.madd(b, -p)</tt> is the rounding error of the product \c p only where the result is rounded once.
  *
  * \sa Eigen::madd()
  */
@@ -381,9 +392,10 @@ madd(const EIGEN_CURRENT_STORAGE_BASE_CLASS<Arg2Derived> &b,
       derived(), b.derived(), c.derived());
 }
 
-/** \returns an expression of the coefficient-wise multiply-add \c (*this) * b + c for scalar \a b.
+/** \returns an expression of the coefficient-wise multiply-add <tt>*this * b + c</tt> for a scalar \a b.
  *
- * Requires matching scalar types; use \c cast() to accumulate in wider precision.
+ * The two arrays must have the same scalar type, to which \a b is converted. The result is rounded as in the overload
+ * that takes two arrays.
  *
  * \sa Eigen::madd()
  */

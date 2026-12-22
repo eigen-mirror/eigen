@@ -233,9 +233,12 @@ atan2(const Eigen::ArrayBase<LhsDerived>& x, const Eigen::ArrayBase<RhsDerived>&
       const RhsDerived>(x.derived(), exponents.derived());
 }
 
-/** \returns an expression of the coefficient-wise multiply-add \c a * b + c.
+/** \returns an expression of the coefficient-wise multiply-add <tt>a * b + c</tt>.
  *
- * Requires matching scalar types; use \c cast() on the operands to accumulate in wider precision.
+ * The three arrays must have the same scalar type. Use cast() on the operands to accumulate in a wider one.
+ *
+ * A \c float or \c double result is rounded once if Eigen vectorizes with fused multiply-add instructions. Otherwise it
+ * is that of <tt>a * b + c</tt>, with two roundings. ArrayBase::madd() documents the other scalar types.
  *
  * \sa ArrayBase::madd()
  *
@@ -244,6 +247,22 @@ atan2(const Eigen::ArrayBase<LhsDerived>& x, const Eigen::ArrayBase<RhsDerived>&
 template <typename Arg1Derived, typename Arg2Derived, typename Arg3Derived>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE auto madd(const Eigen::ArrayBase<Arg1Derived>& a,
                                                 const Eigen::ArrayBase<Arg2Derived>& b,
+                                                const Eigen::ArrayBase<Arg3Derived>& c) -> decltype(a.madd(b, c)) {
+  return a.madd(b, c);
+}
+
+/** \returns an expression of the coefficient-wise multiply-add <tt>a * b + c</tt> for a scalar \a b.
+ *
+ * The two arrays must have the same scalar type, to which \a b is converted. The result is rounded as in the overload
+ * that takes three arrays.
+ *
+ * \sa ArrayBase::madd()
+ *
+ * \relates ArrayBase
+ */
+template <typename Arg1Derived, typename Arg3Derived>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE auto madd(const Eigen::ArrayBase<Arg1Derived>& a,
+                                                const typename Arg1Derived::Scalar& b,
                                                 const Eigen::ArrayBase<Arg3Derived>& c) -> decltype(a.madd(b, c)) {
   return a.madd(b, c);
 }
