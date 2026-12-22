@@ -4197,6 +4197,45 @@ void packetmath_with_flushed_inputs(Test test) {
   test();
 }
 
+#if defined(EIGEN_VECTORIZE_AVX)
+// Every encoding of a 16-bit float against representative right-hand sides. The reference orders the encodings as
+// sign-magnitude integers, so it does not depend on the denormal mode.
+template <typename Packet>
+void packetmath_float16_compare_bits() {
+  using Scalar = typename internal::unpacket_traits<Packet>::type;
+  using numext::uint16_t;
+  constexpr int packet_size = internal::unpacket_traits<Packet>::size;
+  int infinity = numext::bit_cast<uint16_t>(NumTraits<Scalar>::infinity());
+  int one = numext::bit_cast<uint16_t>(Scalar(1));
+  int min_normal = numext::bit_cast<uint16_t>((std::numeric_limits<Scalar>::min)());
+  const int magnitudes[] = {0, 1, 2, min_normal - 1, min_normal, one, infinity - 1, infinity, infinity + 1, 0x7fff};
+  auto is_nan = [infinity](int bits) { return (bits & 0x7fff) > infinity; };
+  auto order = [](int bits) { return bits & 0x8000 ? -(bits & 0x7fff) : bits; };
+  EIGEN_ALIGN_MAX Scalar input[packet_size], output[packet_size];
+  for (int magnitude : magnitudes) {
+    for (int b : {magnitude, magnitude | 0x8000}) {
+      Packet rhs = internal::pset1<Packet>(numext::bit_cast<Scalar>(static_cast<uint16_t>(b)));
+      for (int first = 0; first < 65536; first += packet_size) {
+        for (int i = 0; i < packet_size; ++i) input[i] = numext::bit_cast<Scalar>(static_cast<uint16_t>(first + i));
+        Packet lhs = internal::pload<Packet>(input);
+        auto check = [&](const Packet& mask, auto expected) {
+          internal::pstore(output, mask);
+          for (int i = 0; i < packet_size; ++i) {
+            int a = first + i;
+            int lane = expected(order(a), order(b), is_nan(a) || is_nan(b)) ? 0xffff : 0;
+            VERIFY_IS_EQUAL(int(numext::bit_cast<uint16_t>(output[i])), lane);
+          }
+        };
+        check(internal::pcmp_eq(lhs, rhs), [](int x, int y, bool unordered) { return !unordered && x == y; });
+        check(internal::pcmp_le(lhs, rhs), [](int x, int y, bool unordered) { return !unordered && x <= y; });
+        check(internal::pcmp_lt(lhs, rhs), [](int x, int y, bool unordered) { return !unordered && x < y; });
+        check(internal::pcmp_lt_or_nan(lhs, rhs), [](int x, int y, bool unordered) { return unordered || x < y; });
+      }
+    }
+  }
+}
+#endif
+
 #if defined(EIGEN_VECTORIZE_SSE2)
 // A lane counts when any bit is set, except that the sign bit alone is -0 in a floating-point lane.
 template <typename Packet>
@@ -4482,6 +4521,18 @@ EIGEN_DECLARE_TEST(packetmath) {
   CALL_SUBTEST_2(packetmath_with_flushed_inputs(packetmath_sqrt_flushed_subnormals<double>));
 #endif
 
+#if defined(EIGEN_VECTORIZE_AVX)
+  CALL_SUBTEST_13(packetmath_float16_compare_bits<internal::Packet8h>());
+  CALL_SUBTEST_13(packetmath_with_flushed_inputs(packetmath_float16_compare_bits<internal::Packet8h>));
+  CALL_SUBTEST_15(packetmath_float16_compare_bits<internal::Packet8bf>());
+  CALL_SUBTEST_15(packetmath_with_flushed_inputs(packetmath_float16_compare_bits<internal::Packet8bf>));
+#endif
+#if defined(EIGEN_VECTORIZE_AVX512)
+  CALL_SUBTEST_13(packetmath_float16_compare_bits<internal::Packet16h>());
+  CALL_SUBTEST_13(packetmath_with_flushed_inputs(packetmath_float16_compare_bits<internal::Packet16h>));
+  CALL_SUBTEST_15(packetmath_float16_compare_bits<internal::Packet16bf>());
+  CALL_SUBTEST_15(packetmath_with_flushed_inputs(packetmath_float16_compare_bits<internal::Packet16bf>));
+#endif
 #if defined(EIGEN_VECTORIZE_SSE2)
   CALL_SUBTEST_7(packetmath_predux_count_single_bits<internal::Packet4i>());
   CALL_SUBTEST_8(packetmath_predux_count_single_bits<internal::Packet4ui>());
