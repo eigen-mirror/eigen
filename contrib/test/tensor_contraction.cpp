@@ -784,9 +784,10 @@ static void test_load_packet_partial() {
   }
 }
 
-// Matrix-vector contractions reach the matrix-vector kernels with the matrix behind a mapper that returns coefficients
-// by value, so a kernel must not read the neighbor of a coefficient through its address. The real matrix times
-// complex vector case is the one where the matrix and the result scalar differ.
+// A matrix without direct memory reaches the matrix-vector kernels behind a mapper that returns coefficients by value,
+// so a kernel must not read the neighbor of a coefficient through its address. A direct matrix takes the same path if
+// the scalars differ, and a pointer-based mapper if they match. The real matrix times complex vector case is the one
+// where the matrix and the result scalar differ.
 template <typename LhsScalar, typename RhsScalar>
 static void test_column_major_matrix_vector() {
   using ResScalar = decltype(LhsScalar() * RhsScalar());
@@ -797,13 +798,19 @@ static void test_column_major_matrix_vector() {
       Tensor<RhsScalar, 1, ColMajor> vector(cols);
       matrix.setRandom();
       vector.setRandom();
-      Tensor<ResScalar, 1, ColMajor> result = matrix.contract(vector, dims);
-      VERIFY_IS_EQUAL(result.dimension(0), rows);
-      for (Index i = 0; i < rows; ++i) {
-        ResScalar expected(0);
-        for (Index j = 0; j < cols; ++j) expected += matrix(i, j) * vector(j);
-        VERIFY_IS_APPROX(result(i), expected);
-      }
+      const auto verify_product = [&](const auto& lhs, bool direct) {
+        using LhsEvaluator = TensorEvaluator<const std::decay_t<decltype(lhs)>, DefaultDevice>;
+        VERIFY_IS_EQUAL(LhsEvaluator(lhs, DefaultDevice()).data() != nullptr, direct);
+        Tensor<ResScalar, 1, ColMajor> result = lhs.contract(vector, dims);
+        VERIFY_IS_EQUAL(result.dimension(0), rows);
+        for (Index i = 0; i < rows; ++i) {
+          ResScalar expected(0);
+          for (Index j = 0; j < cols; ++j) expected += matrix(i, j) * vector(j);
+          VERIFY_IS_APPROX(result(i), expected);
+        }
+      };
+      verify_product(matrix, /*direct=*/true);
+      verify_product(matrix + matrix.constant(LhsScalar(0)), /*direct=*/false);
     }
   }
 }
