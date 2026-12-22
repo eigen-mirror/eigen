@@ -649,14 +649,35 @@ void gemv_4k_stride_aliasing() {
     }
   }
 
-  // The same matrix stored back to front takes the same column batches, so the sums round alike. Every backend leaves
-  // long double to the generic kernel.
-  using LongDoubleMatrix = Matrix<long double, Dynamic, Dynamic>;
-  const LongDoubleMatrix forward = LongDoubleMatrix::Random(7, 131);
-  const LongDoubleMatrix reversed = forward.rowwise().reverse();
-  const Map<const LongDoubleMatrix, Unaligned, OuterStride<>> backward(&reversed(0, 130), 7, 131, OuterStride<>(-7));
-  const Matrix<long double, Dynamic, 1> x = Matrix<long double, Dynamic, 1>::Random(131);
-  VERIFY_IS_CWISE_EQUAL((backward * x).eval(), (forward * x).eval());
+  // Batches of 4 would stop at 1024, where 4 is half an ulp.
+  using MatrixXbf = Matrix<bfloat16, Dynamic, Dynamic>;
+  const MatrixXbf ones = MatrixXbf::Ones(2048, 1040);
+  VERIFY_IS_CWISE_EQUAL((ones * ones.row(0).transpose()).eval(), MatrixXbf::Constant(2048, 1, bfloat16(1040.0f)));
+
+  // The column batch determines the rounding, so the product must equal the sum over batches of the expected width.
+  // Every backend leaves long double to the generic kernel.
+  auto check_batch = [&](std::ptrdiff_t l1_bytes, Index stride, Index batch) {
+    using LongDoubleMatrix = Matrix<long double, Dynamic, Dynamic>;
+    using LongDoubleVector = Matrix<long double, Dynamic, 1>;
+    setCpuCacheSizes(l1_bytes, l2, l3);
+    const Index cols = 131;
+    const LongDoubleMatrix storage = LongDoubleMatrix::Random(numext::abs(stride), cols);
+    const Map<const LongDoubleMatrix, Unaligned, OuterStride<>> A(&storage(0, stride < 0 ? cols - 1 : 0), 7, cols,
+                                                                  OuterStride<>(stride));
+    const LongDoubleVector x = LongDoubleVector::Random(cols);
+    LongDoubleVector expected = LongDoubleVector::Zero(7);
+    for (Index j = 0; j < cols; j += batch) {
+      const Index n = numext::mini(batch, cols - j);
+      expected.noalias() += A.middleCols(j, n) * x.segment(j, n);
+    }
+    VERIFY_IS_CWISE_EQUAL((A * x).eval(), expected);
+  };
+  check_batch(32768, 7, 16);
+  check_batch(32768, -7, 16);
+  check_batch(32768, 1024, 4);
+  check_batch(32768, -1024, 4);
+  check_batch(36864, 1024, 16);
+  check_batch(36864, Index(36864 / sizeof(long double)), 4);
 
   internal::manage_caching_sizes(SetAction, &l1, &l2, &l3, &l3_per_cpu);
 
@@ -709,7 +730,7 @@ void gemv_4k_stride_aliasing() {
   VERIFY(!internal::gemv_stride_conflicts_l1<float>(Index(-12288), 49152));
   VERIFY(internal::gemv_stride_conflicts_l1<float>(Index(-12289), 49152));
   VERIFY(internal::gemv_stride_conflicts_l1<float>(min_stride, 32768));
-  VERIFY(internal::gemv_stride_conflicts_l1<char>(min_stride, max_l1));
+  VERIFY(internal::gemv_stride_conflicts_l1<char>((std::numeric_limits<std::ptrdiff_t>::min)(), max_l1));
   const short min_short = (std::numeric_limits<short>::min)();
   VERIFY(!internal::gemv_stride_conflicts_l1<char>(short(-1), 32768));
   VERIFY(internal::gemv_stride_conflicts_l1<char>(min_short, 32768));
