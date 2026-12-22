@@ -16,6 +16,8 @@
 
 namespace Eigen {
 
+class ForkJoinScheduler;
+
 template <typename Environment>
 class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
  public:
@@ -76,6 +78,7 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
             // threads and number of spinning threads. The constant was picked based on a fair dice roll, tune it.
             allow_spinning && num_threads_ > 0 ? kSpinCount / kMaxSpinningThreads / num_threads_ : 0),
         thread_data_(static_cast<std::size_t>(num_threads_)),
+        fork_stacks_(static_cast<std::size_t>(num_threads_)),
         all_coprimes_(static_cast<std::size_t>(num_threads_)),
         waiters_(static_cast<std::size_t>(num_threads_)),
         global_steal_partition_(EncodePartition(0, static_cast<unsigned>(num_threads_))),
@@ -85,6 +88,8 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
         cancelled_(false),
         ec_(waiters_) {
     waiters_.resize(static_cast<std::size_t>(num_threads_));
+    fork_stacks_.resize(static_cast<std::size_t>(num_threads_));
+    for (int i = 0; i < num_threads_; ++i) fork_stacks_[static_cast<std::size_t>(i)].pool = this;
     // Calculate coprimes of all numbers [1, num_threads].
     // Coprimes are used for random walks over all threads in Steal
     // and NonEmptyQueueIndex. Iteration is based on the fact that if we take
@@ -478,10 +483,9 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
     return frame;
   }
 
-  // For ForkJoinScheduler::ParallelFor(), which schedules a task and then blocks until it has run. If Schedule() parked
-  // the task, no other thread can run it; this pool then has one more task parked on the calling thread's stack, and
-  // PopParkedTask() returns that task.
-  friend class ForkJoinScheduler;
+  // For ForkJoinScheduler::ParallelFor(), which, called from outside the pool, schedules a task and then blocks until
+  // it has run. If Schedule() parked the task, no other thread can run it; this pool then has one more task parked on
+  // the calling thread's stack, and PopParkedTask() returns that task.
   std::size_t NumParkedTasks() {
     const DeferredTasks* frame = FindDeferred(GetPerThread());
     return frame != nullptr ? frame->Size() : 0;
@@ -489,11 +493,165 @@ class ThreadPoolTempl : public Eigen::ThreadPoolInterface {
   // Requires NumParkedTasks() > 0.
   Task PopParkedTask() { return FindDeferred(GetPerThread())->Pop(); }
 
+  // Hooks for ForkJoinScheduler. A fork offers its right half to the pool through a task that names a ForkRecord and a
+  // generation. The record belongs to the pool and outlives the task: if the forking thread runs the half itself,
+  // and returns, the task still sitting in a queue finds a newer generation and does nothing. Each worker keeps a
+  // stack of records, one per fork that is active on its thread.
+  friend class ForkJoinScheduler;
+
+  struct ForkStack;
+
+  struct ForkRecord {
+    // (generation << 1) | claimed. The generation grows by one with each fork that uses the record. A record that no
+    // fork uses is claimed.
+    std::atomic<uint64_t> state{1};
+    ForkStack* stack = nullptr;  // The stack that owns this record.
+    // The stack of the worker running the claimed right half, and that stack's depth when it claimed it: the offers it
+    // made since lie inside the half. Null until the claimer has published it, and for a claimer that is not a worker.
+    std::atomic<ForkStack*> claimer{nullptr};
+    std::atomic<size_t> claimer_depth{0};
+    // Identifies the loop that made the offer. Written before `state` is published, but read before the claim.
+    std::atomic<const void*> loop{nullptr};
+    // Written before `state` is published, read only after winning the claim.
+    void* ctx = nullptr;
+    void (*run)(void*) = nullptr;
+  };
+
+  struct ForkStack {
+    // Fixed, so that other threads can scan the records while the owner forks. A deeper fork runs both halves itself.
+    static constexpr size_t kMaxDepth = 128;
+    ForkStack() {
+      for (ForkRecord& r : records) r.stack = this;
+    }
+    ThreadPoolTempl* pool = nullptr;
+    ForkRecord records[kMaxDepth];
+    // Records in use. Written only by the owner, which also writes `outstanding` at every fork. The alignment puts
+    // both, and `watchers`, on a cache line apart from `pool` and the records, which other threads read, and from the
+    // next worker's stack.
+    EIGEN_ALIGN_TO_AVOID_FALSE_SHARING std::atomic<size_t> depth{0};
+    // Offers scheduled from this worker whose task has not started yet, claimed or not. A worker that forks faster
+    // than it pops leaves claimed offers in its own queue as no-ops. Unbounded, they fill the queue, and every later
+    // Schedule() from the worker, a user's included, then runs its task in place.
+    std::atomic<int> outstanding{0};
+    // Threads that wait for a right half this worker claimed, and scan this stack for offers meanwhile.
+    std::atomic<int> watchers{0};
+  };
+
+  // Bound on ForkStack::outstanding, well below the queue capacity. See EnterFork() for a fork past it.
+  static constexpr int kMaxOutstandingForks = 64;
+
+  // Returns the next free record of the calling worker's stack, or null if the caller should not offer the right half
+  // of a fork: it is not a worker of this pool, its stack is full, or it already has kMaxOutstandingForks offers that
+  // have not started and no thread is scanning its stack. Each non-null result must be paired with ExitFork() on the
+  // same thread. If `*schedule` is true, it must also be paired with one task that calls StartForkTask() when it
+  // starts. Otherwise the offer stays on the stack, where only the threads scanning it find it.
+  ForkRecord* EnterFork(ForkStack** stack, bool* schedule) {
+    PerThread* pt = GetPerThread();
+    if (pt->pool != this) return nullptr;
+    ForkStack* st = &fork_stacks_[static_cast<std::size_t>(pt->thread_id)];
+    const size_t depth = st->depth.load(std::memory_order_relaxed);
+    if (depth == ForkStack::kMaxDepth) return nullptr;
+    *schedule = st->outstanding.load(std::memory_order_relaxed) < kMaxOutstandingForks;
+    if (*schedule) {
+      st->outstanding.fetch_add(1, std::memory_order_relaxed);
+    } else if (st->watchers.load(std::memory_order_relaxed) == 0) {
+      return nullptr;
+    }
+    st->depth.store(depth + 1, std::memory_order_relaxed);
+    *stack = st;
+    return &st->records[depth];
+  }
+
+  static void StartForkTask(ForkRecord* record) { record->stack->outstanding.fetch_sub(1, std::memory_order_relaxed); }
+
+  void ExitFork(ForkStack* stack) {
+    stack->depth.store(stack->depth.load(std::memory_order_relaxed) - 1, std::memory_order_relaxed);
+  }
+
+  // Claims the right half that `record` offers in `generation` for a queued task or a waiting thread, and publishes the
+  // claimer for the forker's wait. On success, the caller must run the half.
+  static bool ClaimFork(ForkRecord* record, uint64_t generation) {
+    uint64_t unclaimed = generation << 1;
+    if (!record->state.compare_exchange_strong(unclaimed, unclaimed | 1, std::memory_order_acq_rel,
+                                               std::memory_order_relaxed)) {
+      return false;
+    }
+    ThreadPoolTempl* pool = record->stack->pool;
+    PerThread* pt = pool->GetPerThread();
+    if (pt->pool == pool) {
+      ForkStack* st = &pool->fork_stacks_[static_cast<std::size_t>(pt->thread_id)];
+      record->claimer_depth.store(st->depth.load(std::memory_order_relaxed), std::memory_order_relaxed);
+      record->claimer.store(st, std::memory_order_release);
+    }
+    return true;
+  }
+
+  // For the forker of `record`, waiting for its claimed right half: returns the claimer's stack once the claimer has
+  // published it, after registering the caller as a thread that scans it, and null before. The caller must pass a
+  // non-null result to UnwatchClaimer() when it stops waiting.
+  static ForkStack* WatchClaimer(ForkRecord* record) {
+    ForkStack* st = record->claimer.load(std::memory_order_acquire);
+    if (st != nullptr) st->watchers.fetch_add(1, std::memory_order_relaxed);
+    return st;
+  }
+
+  static void UnwatchClaimer(ForkStack* stack) { stack->watchers.fetch_sub(1, std::memory_order_relaxed); }
+
+  // For the forker of `record`, waiting for its claimed right half: claims an unclaimed offer on the claimer's stack
+  // above the depth at which the claimer took the half, which the caller must run, or returns null. Until the half
+  // sets `done`, those offers lie inside it. An offer runs only the right half of a loop, never another kind of task.
+  static ForkRecord* ClaimOfferInside(ForkRecord* record, const std::atomic<bool>& done) {
+    ForkStack* st = record->claimer.load(std::memory_order_acquire);
+    if (st == nullptr) return nullptr;
+    const size_t end = st->depth.load(std::memory_order_relaxed);
+    for (size_t d = record->claimer_depth.load(std::memory_order_relaxed); d < end; ++d) {
+      ForkRecord* offer = &st->records[d];
+      const uint64_t state = offer->state.load(std::memory_order_acquire);
+      if ((state & 1) != 0) continue;
+      // An offer the claimer publishes after the half belongs to another loop. It stores `done` first, so the acquire
+      // load of `state` that read such an offer makes this load return true.
+      if (done.load(std::memory_order_acquire)) return nullptr;
+      if (ClaimFork(offer, state >> 1)) return offer;
+    }
+    return nullptr;
+  }
+
+  // Claims the half that `offer` offers if it is unclaimed and belongs to the running loop `loop`.
+  static bool ClaimIfOfLoop(ForkRecord* offer, const void* loop) {
+    const uint64_t state = offer->state.load(std::memory_order_acquire);
+    if ((state & 1) != 0 || offer->loop.load(std::memory_order_relaxed) != loop) return false;
+    // The tag just read can be that of a later generation, but then this claim fails.
+    return ClaimFork(offer, state >> 1);
+  }
+
+  // For a waiting worker, whose stack is `own`: claims an unclaimed offer of the running loop `loop` on any stack,
+  // which the caller must run, or returns null. Like the queues, it takes the worker's own newest offer first, which
+  // nests the least work on its stack, and another worker's oldest, which is the largest.
+  ForkRecord* ClaimOfferOfLoop(ForkStack* own, const void* loop) {
+    for (size_t d = own->depth.load(std::memory_order_relaxed); d > 0; --d) {
+      ForkRecord* offer = &own->records[d - 1];
+      if (ClaimIfOfLoop(offer, loop)) return offer;
+    }
+    const std::size_t size = fork_stacks_.size();
+    std::size_t victim = static_cast<std::size_t>(own - fork_stacks_.data());
+    for (std::size_t i = 1; i < size; ++i) {
+      if (++victim == size) victim = 0;
+      ForkStack* st = &fork_stacks_[victim];
+      const size_t end = st->depth.load(std::memory_order_relaxed);
+      for (size_t d = 0; d < end; ++d) {
+        ForkRecord* offer = &st->records[d];
+        if (ClaimIfOfLoop(offer, loop)) return offer;
+      }
+    }
+    return nullptr;
+  }
+
   Environment env_;
   const int num_threads_;
   const bool allow_spinning_;
   const int spin_count_;
   MaxSizeVector<ThreadData> thread_data_;
+  MaxSizeVector<ForkStack> fork_stacks_;
   MaxSizeVector<MaxSizeVector<unsigned>> all_coprimes_;
   MaxSizeVector<EventCount::Waiter> waiters_;
   unsigned global_steal_partition_;

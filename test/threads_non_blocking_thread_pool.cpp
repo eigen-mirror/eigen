@@ -543,7 +543,7 @@ static void test_wait_for_child_at_depth(int depth) {
   VERIFY(waited.load());
 }
 
-// Waits for `done` while running what MaybeGetTask() hands out, as ForkJoin does.
+// Waits for `done` while running what MaybeGetTask() hands out.
 static void help_until(ThreadPool* tp, const std::atomic<bool>& done) {
   ThreadPool::Task task;
   while (!done.load(std::memory_order_acquire)) {
@@ -624,7 +624,8 @@ static void test_parked_tasks_do_not_outlive_their_pool() {
 }
 #endif
 
-// ParallelFor over a large range, from a thread outside the pool, nests the right halves 20 deep in place.
+// ParallelFor over a large range, from a thread outside the pool. The full queue runs the root in place on that thread,
+// which is not a worker, so each fork runs both of its halves there, 20 deep.
 static void test_parallel_for_on_full_queue() {
   FullPool pool;
   const Index n = Index(1) << 20;
@@ -636,11 +637,9 @@ static void test_parallel_for_on_full_queue() {
   VERIFY_IS_EQUAL(sum.load(), n);
 }
 
-// ParallelFor started `nesting` in-place runs deep. From one level below the nesting limit on, the right half of every
-// fork is parked. A waiter must get back the task that it parked: when it gets an older one, a larger part of the
-// range, each wait stacks another part of the loop on top of it and the stack grows with the number of iterations
-// instead of their logarithm. At a multiple of the limit the root of the loop is parked too, and ParallelFor must run
-// it before it blocks.
+// ParallelFor started `nesting` in-place runs deep. The loop runs on the calling thread, which is not a worker, so each
+// fork runs both of its halves itself and the stack grows with the logarithm of the number of iterations. At a
+// multiple of the limit the root of the loop is parked, and ParallelFor must run it before it blocks.
 static void test_parallel_for_at_inline_limit(int nesting) {
   FullPool pool;
   const Index n = 1024;
@@ -663,7 +662,8 @@ static void test_parallel_for_at_inline_limit(int nesting) {
   };
   run_with_watchdog([&]() { deep(nesting); });
   VERIFY_IS_EQUAL(sum.load(), n);
-  // Depth first, the frames of the loop take a few KiB; oldest first they took about 200 bytes per iteration.
+  // The frames of the loop take a few KiB; a loop that stacked another part of the range per iteration would take
+  // about 200 bytes per iteration.
   // AddressSanitizer's stack-use-after-return detection moves `start` to a fake stack, off the call stack.
 #if !defined(__SANITIZE_ADDRESS__) && !__has_feature(address_sanitizer)
   VERIFY_LE(highest.load() - lowest.load(), std::uintptr_t(64) << 10);
@@ -751,7 +751,7 @@ static void test_closure_destroyed_before_parked_tasks_run(bool in_place_closure
 }
 
 // A thread that is not a worker gets its parked tasks from MaybeGetTask(), then nothing: a waiter that reuses its task
-// variable, as ForkJoin's does, must not run the last parked task again.
+// variable, as help_until() does, must not run the last parked task again.
 static void test_maybe_get_task_empty_after_parked_tasks() {
   FullPool pool;
   std::atomic<int> runs(0);
