@@ -345,16 +345,26 @@ EIGEN_STRONG_INLINE Packet2Xcf ploadu<Packet2Xcf>(const std::complex<float>* fro
   EIGEN_DEBUG_UNALIGNED_LOAD return Packet2Xcf(res);
 }
 
+// std::complex<float> may be only 4-byte aligned, and RVV may fault on a misaligned 64-bit element (RVV 1.0, "Vector
+// Memory Alignment Constraints"). The loads below read 32-bit elements and move a complex pair as one 64-bit lane only
+// in registers. The gathers and scatters use 64-bit elements only from an 8-byte aligned base, which aligns every
+// element, and otherwise access the real and imaginary parts separately.
 template <>
 EIGEN_STRONG_INLINE Packet2Xcf ploaddup<Packet2Xcf>(const std::complex<float>* from) {
-  Packet2Xl res = ploaddup<Packet2Xl>(reinterpret_cast<const numext::int64_t*>(reinterpret_cast<const void*>(from)));
-  return Packet2Xcf(__riscv_vreinterpret_v_i64m2_f32m2(res));
+  constexpr int n = unpacket_traits<Packet2Xcf>::size;
+  const Packet2Xl pairs =
+      __riscv_vreinterpret_v_f32m2_i64m2(__riscv_vle32_v_f32m2(reinterpret_cast<const float*>(from), 2 * (n / 2)));
+  const Packet2Xul idx = __riscv_vsrl_vx_u64m2(__riscv_vid_v_u64m2(n), 1, n);
+  return Packet2Xcf(__riscv_vreinterpret_v_i64m2_f32m2(__riscv_vrgather_vv_i64m2(pairs, idx, n)));
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet2Xcf ploadquad<Packet2Xcf>(const std::complex<float>* from) {
-  Packet2Xl res = ploadquad<Packet2Xl>(reinterpret_cast<const numext::int64_t*>(reinterpret_cast<const void*>(from)));
-  return Packet2Xcf(__riscv_vreinterpret_v_i64m2_f32m2(res));
+  constexpr int n = unpacket_traits<Packet2Xcf>::size;
+  const Packet2Xl pairs = __riscv_vreinterpret_v_f32m2_i64m2(
+      __riscv_vle32_v_f32m2(reinterpret_cast<const float*>(from), 2 * numext::div_ceil<int>(n, 4)));
+  const Packet2Xul idx = __riscv_vsrl_vx_u64m2(__riscv_vid_v_u64m2(n), 2, n);
+  return Packet2Xcf(__riscv_vreinterpret_v_i64m2_f32m2(__riscv_vrgather_vv_i64m2(pairs, idx, n)));
 }
 
 template <>
@@ -370,16 +380,35 @@ EIGEN_STRONG_INLINE void pstoreu<std::complex<float>>(std::complex<float>* to, c
 template <>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Packet2Xcf
 pgather<std::complex<float>, Packet2Xcf>(const std::complex<float>* from, Index stride) {
-  return Packet2Xcf(__riscv_vreinterpret_v_i64m2_f32m2(pgather<int64_t, Packet2Xl>(
-      reinterpret_cast<const numext::int64_t*>(reinterpret_cast<const void*>(from)), stride)));
+  if (reinterpret_cast<std::uintptr_t>(from) % 8 == 0) {
+    return Packet2Xcf(__riscv_vreinterpret_v_i64m2_f32m2(pgather<numext::int64_t, Packet2Xl>(
+        reinterpret_cast<const numext::int64_t*>(reinterpret_cast<const void*>(from)), stride)));
+  }
+  constexpr int n = unpacket_traits<Packet2Xcf>::size;
+  const float* parts = reinterpret_cast<const float*>(from);
+  const std::ptrdiff_t byte_stride = std::ptrdiff_t(stride) * std::ptrdiff_t(sizeof(std::complex<float>));
+  const Packet1Xu re = __riscv_vreinterpret_v_f32m1_u32m1(__riscv_vlse32_v_f32m1(parts, byte_stride, n));
+  const Packet1Xu im = __riscv_vreinterpret_v_f32m1_u32m1(__riscv_vlse32_v_f32m1(parts + 1, byte_stride, n));
+  // re + im + (2^32 - 1) * im = re + 2^32 * im: the 64-bit lane (re, im).
+  const Packet2Xul pairs = __riscv_vwmaccu_vx_u64m2(__riscv_vwaddu_vv_u64m2(re, im, n), 0xffffffffu, im, n);
+  return Packet2Xcf(__riscv_vreinterpret_v_u32m2_f32m2(__riscv_vreinterpret_v_u64m2_u32m2(pairs)));
 }
 
 template <>
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE void pscatter<std::complex<float>, Packet2Xcf>(std::complex<float>* to,
                                                                                      const Packet2Xcf& from,
                                                                                      Index stride) {
-  pscatter<int64_t, Packet2Xl>(reinterpret_cast<numext::int64_t*>(reinterpret_cast<void*>(to)),
-                               __riscv_vreinterpret_v_f32m2_i64m2(from.v), stride);
+  if (reinterpret_cast<std::uintptr_t>(to) % 8 == 0) {
+    pscatter<numext::int64_t, Packet2Xl>(reinterpret_cast<numext::int64_t*>(reinterpret_cast<void*>(to)),
+                                         __riscv_vreinterpret_v_f32m2_i64m2(from.v), stride);
+    return;
+  }
+  constexpr int n = unpacket_traits<Packet2Xcf>::size;
+  float* parts = reinterpret_cast<float*>(to);
+  const std::ptrdiff_t byte_stride = std::ptrdiff_t(stride) * std::ptrdiff_t(sizeof(std::complex<float>));
+  const Packet2Xul pairs = __riscv_vreinterpret_v_f32m2_u64m2(from.v);
+  __riscv_vsse32(parts, byte_stride, __riscv_vreinterpret_v_u32m1_f32m1(__riscv_vnsrl_wx_u32m1(pairs, 0, n)), n);
+  __riscv_vsse32(parts + 1, byte_stride, __riscv_vreinterpret_v_u32m1_f32m1(__riscv_vnsrl_wx_u32m1(pairs, 32, n)), n);
 }
 
 template <>
