@@ -237,8 +237,8 @@ atan2(const Eigen::ArrayBase<LhsDerived>& x, const Eigen::ArrayBase<RhsDerived>&
  *
  * The three arrays must have the same scalar type. Use cast() on the operands to accumulate in a wider one.
  *
- * A \c float or \c double result is rounded once if Eigen vectorizes with fused multiply-add instructions. Otherwise it
- * is that of <tt>a * b + c</tt>, with two roundings. ArrayBase::madd() documents the other scalar types.
+ * A \c float or \c double result is rounded once where Eigen uses fused multiply-add instructions. Elsewhere it is that
+ * of <tt>a * b + c</tt>: two roundings, unless the compiler contracts it. ArrayBase::madd() documents the other types.
  *
  * \sa ArrayBase::madd()
  *

@@ -367,14 +367,14 @@ zeta(const EIGEN_CURRENT_STORAGE_BASE_CLASS<DerivedQ> &q) const {
  * The three arrays must have the same scalar type. Use cast() on the operands to accumulate in a wider one.
  *
  * How often a real coefficient is rounded depends on the scalar type and on the target, but not on its position:
- *  - \c float and \c double: once if Eigen vectorizes with fused multiply-add instructions, as on AArch64 or on x86-64
- *    with FMA enabled. Otherwise the result is that of <tt>*this * b + c</tt>, with two roundings.
- *  - \c half: once if the target has vector arithmetic on \c half. Otherwise the product is exact, and the sum is
- *    rounded to \c float and then to \c half.
+ *  - \c float and \c double: once where Eigen uses fused multiply-add instructions, as on AArch64 or on x86-64 with FMA
+ *    enabled. Elsewhere the result is that of <tt>*this * b + c</tt>: two roundings, unless the compiler contracts it.
+ *  - \c half: once where Eigen vectorizes with native \c half arithmetic. Elsewhere the product is exact, and the sum
+ *    is rounded to \c float and then to \c half.
  *  - \c bfloat16: computed in \c float as above, and then rounded to \c bfloat16.
- *  - <tt>long double</tt>: twice, except where it has a fused multiply-add instruction.
+ *  - <tt>long double</tt>: once only where it has a fused multiply-add instruction, else twice.
  *
- * A complex coefficient is rounded several times, in an unspecified way that may also depend on its position.
+ * The rounding is unspecified, and may also depend on the position, for complex types and in SYCL device code.
  *
  * <tt>a.madd(b, -p)</tt> is the rounding error of the product \c p only where the result is rounded once.
  *

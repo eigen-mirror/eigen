@@ -57,7 +57,7 @@ struct scalar_madd_impl {
   }
 };
 
-// is_fused_madd<Packet> on half marks native half arithmetic. Other packets compute in float, as pmadd<half> does.
+// half packets without is_fused_madd compute in float, as pmadd<half> does.
 template <typename Scalar, typename Packet>
 struct scalar_madd_impl<Scalar, Packet,
                         std::enable_if_t<is_fused_madd<Packet>::value && (std::is_floating_point<Scalar>::value ||
