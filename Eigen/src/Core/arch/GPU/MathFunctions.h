@@ -40,7 +40,7 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE float4 plog1p<float4>(const float4& a) {
 
 template <>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE double2 plog1p<double2>(const double2& a) {
-  return make_double2(log1p(a.x), log1p(a.y));
+  return make_double2(numext::log1p(a.x), numext::log1p(a.y));
 }
 
 template <>
@@ -67,12 +67,12 @@ EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE double2 pexp2<double2>(const double2& a) {
 
 template <>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE float4 pexpm1<float4>(const float4& a) {
-  return make_float4(expm1f(a.x), expm1f(a.y), expm1f(a.z), expm1f(a.w));
+  return make_float4(numext::expm1(a.x), numext::expm1(a.y), numext::expm1(a.z), numext::expm1(a.w));
 }
 
 template <>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE double2 pexpm1<double2>(const double2& a) {
-  return make_double2(expm1(a.x), expm1(a.y));
+  return make_double2(numext::expm1(a.x), numext::expm1(a.y));
 }
 
 template <>

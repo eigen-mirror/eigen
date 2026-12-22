@@ -395,9 +395,26 @@ void mapQuaternion(void) {
   VERIFY_IS_APPROX(mcq1 * mq2, q1 * q2);
   VERIFY_IS_APPROX(mcq3 * mq2, q3 * q2);
 
+  // An aligned Map promises 16 bytes, and this one is aligned to no more. A kernel that loads a whole quaternion
+  // must not assume the alignment of a plain one, so the Map's traits must not report it.
+  VERIFY_IS_EQUAL(int(internal::traits<MQuaternionA>::Alignment), int(Aligned));
+  VERIFY_IS_EQUAL(int(internal::traits<MCQuaternionA>::Alignment), int(Aligned));
+  VERIFY_IS_EQUAL(int(internal::traits<MQuaternionUA>::Alignment), 0);
+  VERIFY_IS_EQUAL(int(internal::traits<MCQuaternionUA>::Alignment), 0);
+  VERIFY_IS_EQUAL(int(internal::traits<Map<Quaternion<Scalar>, Aligned32>>::Alignment), int(Aligned32));
+  VERIFY_IS_EQUAL(int(internal::traits<Map<const Quaternion<Scalar>, Aligned32>>::Alignment), int(Aligned32));
+  EIGEN_ALIGN_TO_BOUNDARY(64) Scalar array4[16];
+  MQuaternionA mq4(array4 + 16 / sizeof(Scalar));
+  mq4 = mq1;
+  VERIFY_IS_APPROX(mq4.conjugate().coeffs(), q1.conjugate().coeffs());
+  VERIFY_IS_APPROX(mq4.inverse().coeffs(), q1.inverse().coeffs());
+  VERIFY_IS_APPROX(mq4 * mq2, q1 * q2);
+  VERIFY_IS_APPROX(mq2 * mq4, q2 * q1);
+
   // Bug 1461, compilation issue with Map<const Quat>::w(), and other reference/constness checks:
-  VERIFY_IS_APPROX(mcq3.coeffs().x() + mcq3.coeffs().y() + mcq3.coeffs().z() + mcq3.coeffs().w(), mcq3.coeffs().sum());
-  VERIFY_IS_APPROX(mcq3.x() + mcq3.y() + mcq3.z() + mcq3.w(), mcq3.coeffs().sum());
+  using Vector4 = Matrix<Scalar, 4, 1>;
+  VERIFY_IS_EQUAL(Vector4(mcq3.coeffs().x(), mcq3.coeffs().y(), mcq3.coeffs().z(), mcq3.coeffs().w()), q3.coeffs());
+  VERIFY_IS_EQUAL(Vector4(mcq3.x(), mcq3.y(), mcq3.z(), mcq3.w()), q3.coeffs());
   mq3.w() = 1;
   const Quaternionx& cq3(q3);
   VERIFY(&cq3.x() == &q3.x());
@@ -482,6 +499,32 @@ void quaternion_product_fma() {
   const Quaternionf difference_float = e * f;
   VERIFY_IS_EQUAL(difference_float.x(), NumTraits<float>::highest());
 #endif
+}
+
+// Products of aligned, unaligned and mapped operands against the scalar formula. Each coefficient is a sum of four
+// products that uses every coefficient of a and of b once, so both evaluations are within 2 eps |a| |b| of it.
+template <typename Scalar>
+void quaternion_product_reference() {
+  using Vector4 = Matrix<Scalar, 4, 1>;
+  const Vector4 a = Vector4::Random(), b = Vector4::Random();
+  const Scalar ax = a[0], ay = a[1], az = a[2], aw = a[3], bx = b[0], by = b[1], bz = b[2], bw = b[3];
+  const Vector4 expected(aw * bx + ax * bw + ay * bz - az * by, aw * by + ay * bw + az * bx - ax * bz,
+                         aw * bz + az * bw + ax * by - ay * bx, aw * bw - ax * bx - ay * by - az * bz);
+  const Scalar tolerance = 4 * NumTraits<Scalar>::epsilon() * a.norm() * b.norm();
+
+  const Quaternion<Scalar, AutoAlign> qa(a), qb(b);
+  const Quaternion<Scalar, DontAlign> ua(a), ub(b);
+  EIGEN_ALIGN_MAX Scalar buffer_a[4 + 1], buffer_b[4 + 1];
+  Map<Quaternion<Scalar>> ma(buffer_a + 1), mb(buffer_b + 1);
+  ma.coeffs() = a;
+  mb.coeffs() = b;
+
+  const Quaternion<Scalar> products[] = {qa * qb, qa * ub, qa * mb, ua * qb, ua * ub,
+                                         ua * mb, ma * qb, ma * ub, ma * mb};
+  for (const Quaternion<Scalar>& product : products) {
+    // A coefficient-wise comparison, so that a NaN in any coefficient fails.
+    VERIFY(((product.coeffs() - expected).array().abs() <= tolerance).all());
+  }
 }
 
 // Checks that Quaternion::FromTwoVectors(a, b) is a unit quaternion that rotates the direction of a to the direction of
@@ -673,6 +716,7 @@ EIGEN_DECLARE_TEST(geo_quaternion) {
     CALL_SUBTEST_1((quaternion<float, DontAlign>()));
     CALL_SUBTEST_1((quaternionAlignment<float>()));
     CALL_SUBTEST_1(mapQuaternion<float>());
+    CALL_SUBTEST_1(quaternion_product_reference<float>());
     CALL_SUBTEST_1(quaternion_two_vectors_accuracy<float>());
     EIGEN_TEST_OVERFLOW_HANDLING(CALL_SUBTEST_1(quaternion_two_vectors_extreme_scale<float>()));
     EIGEN_TEST_OVERFLOW_HANDLING(CALL_SUBTEST_1(quaternion_scaled_axis_extreme_norm<float>()));
@@ -682,6 +726,7 @@ EIGEN_DECLARE_TEST(geo_quaternion) {
     CALL_SUBTEST_2((quaternion<double, DontAlign>()));
     CALL_SUBTEST_2((quaternionAlignment<double>()));
     CALL_SUBTEST_2(mapQuaternion<double>());
+    CALL_SUBTEST_2(quaternion_product_reference<double>());
     CALL_SUBTEST_2(quaternion_two_vectors_accuracy<double>());
     EIGEN_TEST_OVERFLOW_HANDLING(CALL_SUBTEST_2(quaternion_two_vectors_extreme_scale<double>()));
     EIGEN_TEST_OVERFLOW_HANDLING(CALL_SUBTEST_2(quaternion_scaled_axis_extreme_norm<double>()));

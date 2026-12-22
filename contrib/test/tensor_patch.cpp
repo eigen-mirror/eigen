@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "tensor_overflow_test_helpers.h"
 
 #include <Eigen/Tensor>
 
@@ -250,7 +251,28 @@ static void test_patch_packet_path_3d() {
   }
 }
 
+template <int DataLayout>
+static void test_patch_extent_overflow() {
+#ifdef EIGEN_EXCEPTIONS
+  using IntMap = TensorMap<Tensor<float, 2, DataLayout, int>>;
+  float dummy = 0.0f;  // Only the evaluator's constructor runs; nothing is read.
+  const IntMap input(&dummy, 30000, 30000);
+  const auto rejected = [&](int rows, int cols) {
+    const array<int, 2> patch_dims{{rows, cols}};
+    return evaluator_rejects_extents(input.extract_patches(patch_dims));
+  };
+  VERIFY(!rejected(1, 1));  // 9e8 patches of one coefficient
+  VERIFY(!rejected(1, 2));  // 2 * (30000 * 29999) coefficients
+  // Each extent fits, but patch size times number of patches does not.
+  VERIFY(rejected(2, 2));
+  VERIFY(rejected(20000, 20000));
+  VERIFY(!rejected(30001, 1));  // A patch larger than the input has no positions.
+#endif
+}
+
 EIGEN_DECLARE_TEST(tensor_patch) {
+  CALL_SUBTEST(test_patch_extent_overflow<ColMajor>());
+  CALL_SUBTEST(test_patch_extent_overflow<RowMajor>());
   CALL_SUBTEST(test_simple_patch<ColMajor>());
   CALL_SUBTEST(test_simple_patch<RowMajor>());
   CALL_SUBTEST(test_patch_packet_path<ColMajor>());

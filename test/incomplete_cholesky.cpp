@@ -9,7 +9,7 @@
 // #define EIGEN_DONT_VECTORIZE
 // #define EIGEN_MAX_ALIGN_BYTES 0
 // SPDX-License-Identifier: MPL-2.0
-#include "sparse_solver.h"
+#include "failing_allocation.h"
 #include <Eigen/IterativeLinearSolvers>
 
 template <typename T, typename I_>
@@ -80,6 +80,32 @@ void test_empty() {
   VERIFY_IS_EQUAL(x.size(), 0);
 }
 
+template <typename Scalar>
+void test_failed_allocation() {
+#ifdef EIGEN_EXCEPTIONS
+  using SpMat = SparseMatrix<Scalar>;
+  const SpMat a = banded_spd_matrix<SpMat>(40), other = banded_spd_matrix<SpMat>(25);
+  verify_status_after_failed_allocation<IncompleteCholesky<Scalar>>(a, other, NumericalIssue);
+  verify_status_after_failed_allocation<IncompleteCholesky<Scalar, Lower, NaturalOrdering<int>>>(a, other,
+                                                                                                 NumericalIssue);
+#endif
+}
+
+// A factorization that gives up ends the previous one, like a solver that never had one.
+void test_refactorize_non_spd() {
+  SparseMatrix<double> spd(2, 2), indefinite(2, 2);
+  spd.insert(0, 0) = spd.insert(1, 1) = 2.0;
+  spd.insert(1, 0) = 1.0;
+  indefinite.insert(0, 0) = indefinite.insert(1, 1) = 0.0;
+  indefinite.insert(1, 0) = 1e30;
+  IncompleteCholesky<double> ic(spd);
+  VERIFY_IS_EQUAL(ic.info(), Success);
+  ic.setInitialShift(1e-30);
+  ic.factorize(indefinite);
+  VERIFY_IS_EQUAL(ic.info(), NumericalIssue);
+  VERIFY_RAISES_ASSERT(ic.solve(VectorXd::Ones(2)).eval());
+}
+
 EIGEN_DECLARE_TEST(incomplete_cholesky) {
   CALL_SUBTEST_1((test_incomplete_cholesky_T<double, int>()));
   CALL_SUBTEST_2((test_incomplete_cholesky_T<std::complex<double>, int>()));
@@ -88,4 +114,7 @@ EIGEN_DECLARE_TEST(incomplete_cholesky) {
   CALL_SUBTEST_4((bug1150<0>()));
   CALL_SUBTEST_4(test_non_spd());
   CALL_SUBTEST_4(test_empty());
+  CALL_SUBTEST_4(test_failed_allocation<double>());
+  CALL_SUBTEST_4(test_failed_allocation<std::complex<double>>());
+  CALL_SUBTEST_4(test_refactorize_non_spd());
 }

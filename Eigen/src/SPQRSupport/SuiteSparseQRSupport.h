@@ -136,7 +136,13 @@ class SPQR : public SparseSolverBase<SPQR<MatrixType_> > {
   }
 
   void compute(const MatrixType_& matrix) {
-    if (m_isInitialized) SPQR_free();
+    // The previous factorization ends here, also if the copy of the matrix throws.
+    m_isInitialized = true;
+    m_factorizationIsOk = false;
+    m_info = NumericalIssue;
+    m_rows = matrix.rows();
+    m_cols = matrix.cols();
+    SPQR_free();
 
     MatrixType mat(matrix);
 
@@ -153,23 +159,16 @@ class SPQR : public SparseSolverBase<SPQR<MatrixType_> > {
     }
     cholmod_sparse A;
     A = viewAsCholmod(mat);
-    m_rows = matrix.rows();
     m_rank = SuiteSparseQR<Scalar>(m_ordering, pivotThreshold, internal::convert_index<StorageIndex>(matrix.cols()), &A,
                                    &m_cR, &m_E, &m_H, &m_HPinv, &m_HTau, &m_cc);
 
-    if (!m_cR) {
-      m_info = NumericalIssue;
-      m_isInitialized = false;
-      return;
-    }
+    if (!m_cR) return;
     if (!m_E && !initIdentityPermutation(m_cR->ncol)) {
       SPQR_free();
-      m_info = NumericalIssue;
-      m_isInitialized = false;
       return;
     }
     m_info = Success;
-    m_isInitialized = true;
+    m_factorizationIsOk = true;
     m_isRUpToDate = false;
   }
   /**
@@ -180,12 +179,17 @@ class SPQR : public SparseSolverBase<SPQR<MatrixType_> > {
   /**
    * Get the number of columns of the input matrix.
    */
-  inline Index cols() const { return m_cR->ncol; }
+  inline Index cols() const { return m_cols; }
 
   template <typename Rhs, typename Dest>
   void _solve_impl(const MatrixBase<Rhs>& b, MatrixBase<Dest>& dest) const {
-    eigen_assert(m_isInitialized && " The QR factorization should be computed first, call compute()");
+    eigen_assert(m_factorizationIsOk && " The QR factorization should be computed first, call compute()");
     eigen_assert(b.cols() == 1 && "This method is for vectors only");
+    // Where assertions are off: a compute() that threw has freed the factors.
+    if (!m_factorizationIsOk) {
+      dest.setZero();
+      return;
+    }
 
     // A dead column can precede a live pivot (fixed ordering, or SPQR_NO_TOL with other orderings). The leading
     // block then cannot be used for triangular substitution, even if the reported rank is correct.
@@ -219,7 +223,7 @@ class SPQR : public SparseSolverBase<SPQR<MatrixType_> > {
   /** \returns the sparse triangular factor R. It is a sparse matrix
    */
   const MatrixType& matrixR() const {
-    eigen_assert(m_isInitialized && " The QR factorization should be computed first, call compute()");
+    eigen_assert(m_factorizationIsOk && " The QR factorization should be computed first, call compute()");
     if (!m_isRUpToDate) {
       m_R = viewAsEigen<Scalar, StorageIndex>(*m_cR);
       m_isRUpToDate = true;
@@ -227,10 +231,13 @@ class SPQR : public SparseSolverBase<SPQR<MatrixType_> > {
     return m_R;
   }
   /// Get an expression of the matrix Q
-  SPQRMatrixQReturnType<SPQR> matrixQ() const { return SPQRMatrixQReturnType<SPQR>(*this); }
+  SPQRMatrixQReturnType<SPQR> matrixQ() const {
+    eigen_assert(m_factorizationIsOk && "The QR factorization should be computed first, call compute()");
+    return SPQRMatrixQReturnType<SPQR>(*this);
+  }
   /// Get the permutation that was applied to columns of A
   PermutationType colsPermutation() const {
-    eigen_assert(m_isInitialized && "Decomposition is not initialized.");
+    eigen_assert(m_factorizationIsOk && "The QR factorization should be computed first, call compute()");
     return PermutationType(m_E, m_cR->ncol);
   }
   /**
@@ -239,7 +246,7 @@ class SPQR : public SparseSolverBase<SPQR<MatrixType_> > {
    * columns of the input matrix.
    */
   Index rank() const {
-    eigen_assert(m_isInitialized && "Decomposition is not initialized.");
+    eigen_assert(m_factorizationIsOk && "The QR factorization should be computed first, call compute()");
     return m_cc.SPQR_istat[4];
   }
   /// Set the fill-reducing ordering method to be used
@@ -256,7 +263,9 @@ class SPQR : public SparseSolverBase<SPQR<MatrixType_> > {
   /** \brief Reports whether previous computation was successful.
    *
    * \returns \c Success if computation was successful,
-   *          \c NumericalIssue if the sparse QR can not be computed
+   *          \c NumericalIssue if the sparse QR can not be computed, or if the previous compute() threw
+   *
+   * Unless compute() reported \c Success, solve() asserts, and where assertions are off the solution is zero.
    */
   ComputationInfo info() const {
     eigen_assert(m_isInitialized && "Decomposition is not initialized.");
@@ -280,7 +289,8 @@ class SPQR : public SparseSolverBase<SPQR<MatrixType_> > {
   mutable Index m_rank;                     // The rank of the matrix
   mutable cholmod_common m_cc;              // Workspace and parameters
   bool m_useDefaultThreshold;               // Use default threshold
-  Index m_rows;
+  Index m_rows = 0;
+  Index m_cols = 0;
 
   bool initIdentityPermutation(StorageIndex size) {
     if (m_E || size == 0) return true;

@@ -598,12 +598,14 @@ struct TensorContractionEvaluatorBase {
       }
     }
 
-    const DSizes<Index, LDims> lhs_strides = internal::strides<ColMajor>(eval_left_dims);
-    const DSizes<Index, RDims> rhs_strides = internal::strides<ColMajor>(eval_right_dims);
-
-    m_i_size = 1;
-    m_j_size = 1;
-    m_k_size = 1;
+    // An operand without coefficients is never read, and the partial products of its extents can overflow, as for
+    // the extents (65536, 65536, 0) and a 32-bit Index. Its strides stay zero.
+    const bool lhs_empty = eval_left_dims.TotalSize() == 0;
+    const bool rhs_empty = eval_right_dims.TotalSize() == 0;
+    const DSizes<Index, LDims> lhs_strides =
+        lhs_empty ? DSizes<Index, LDims>() : internal::strides<ColMajor>(eval_left_dims);
+    const DSizes<Index, RDims> rhs_strides =
+        rhs_empty ? DSizes<Index, RDims>() : internal::strides<ColMajor>(eval_right_dims);
 
     // To compute the dimension, we simply concatenate the non-contracting
     // dimensions of the left and then the right tensor. Additionally, we also
@@ -630,12 +632,11 @@ struct TensorContractionEvaluatorBase {
         if (dim_idx != i_idx) {
           m_lhs_inner_dim_contiguous = false;
         }
-        m_i_strides[nocontract_idx] = m_i_size;
-        m_i_size *= eval_left_dims[i_idx];
         dim_idx++;
         nocontract_idx++;
       }
     }
+    const std::size_t num_left_dims = dim_idx;
 
     nocontract_idx = 0;
     for (int i = 0; i < RDims; i++) {
@@ -650,13 +651,29 @@ struct TensorContractionEvaluatorBase {
       }
       if (!contracting) {
         m_dimensions[dim_idx] = eval_right_dims[i_idx];
-        m_j_strides[nocontract_idx] = m_j_size;
-        m_j_size *= eval_right_dims[i_idx];
         m_right_nocontract_strides[nocontract_idx] = rhs_strides[i_idx];
         dim_idx++;
         nocontract_idx++;
       }
     }
+
+    // The output has m_i_size * m_j_size coefficients, which can exceed the Index range even when both operands fit.
+    // Validate it before forming a product of extents: with an empty operand, the partial products of m_i_size,
+    // m_j_size and m_k_size can overflow although the output fits, or is empty and never evaluated.
+    const bool output_empty = internal::checked_array_prod(m_dimensions) == 0;
+    // An empty output has an empty operand. Its sizes and strides are all set to 0: m_i_size or m_j_size is 0, and
+    // the other one need not fit in an Index.
+    m_i_size = m_j_size = output_empty ? 0 : 1;
+    for (std::size_t i = 0; i < num_left_dims; ++i) {
+      m_i_strides[i] = m_i_size;
+      m_i_size *= m_dimensions[i];
+    }
+    for (std::size_t i = num_left_dims; i < dim_idx; ++i) {
+      m_j_strides[i - num_left_dims] = m_j_size;
+      m_j_size *= m_dimensions[i];
+    }
+    // A non-empty output with an empty operand contracts over an extent of 0.
+    m_k_size = lhs_empty || rhs_empty ? 0 : 1;
 
     // Now compute the strides corresponding to the contracting dimensions. We
     // assumed above that non-contracting axes are represented in the same order

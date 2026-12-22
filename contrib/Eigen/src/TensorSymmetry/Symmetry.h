@@ -138,20 +138,12 @@ class SGroup : public internal::tensor_symmetry_pre_analysis<internal::tensor_sy
   constexpr static std::size_t NumIndices = internal::tensor_symmetry_num_indices<Gen...>::value;
   using Base = typename internal::tensor_symmetry_pre_analysis<NumIndices, Gen...>::root_type;
 
-  // make standard constructors + assignment operators public
-  inline SGroup() = default;
-  inline SGroup(const SGroup<Gen...>& other) = default;
-  inline SGroup(SGroup<Gen...>&& other) : Base(other) {}
-  inline SGroup<Gen...>& operator=(const SGroup<Gen...>& other) {
-    Base::operator=(other);
-    return *this;
-  }
-  inline SGroup<Gen...>& operator=(SGroup<Gen...>&& other) {
-    Base::operator=(other);
-    return *this;
-  }
-
-  // all else is defined in the base class
+  SGroup() = default;
+  SGroup(const SGroup&) = default;
+  // Keep the move constructor non-trivial even for a static base to preserve the calling convention.
+  SGroup(SGroup&& other) noexcept(std::is_nothrow_move_constructible<Base>::value) : Base(std::move(other)) {}
+  SGroup& operator=(const SGroup&) = default;
+  SGroup& operator=(SGroup&&) = default;
 };
 
 namespace internal {

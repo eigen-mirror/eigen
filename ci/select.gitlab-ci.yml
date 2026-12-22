@@ -17,10 +17,14 @@ select:tests:
     - python3 scripts/affected_tests.py
         --base-sha "${CI_MERGE_REQUEST_DIFF_BASE_SHA}"
         --output-dir affected
-    - echo "Build target selection:" && cat affected/targets.txt
-    # A NONE selection compiles nothing, so its build jobs skip downloading the
-    # ccache pool: `push` never restores, and nothing is left to push.
-    - if [ "$(cat affected/targets.txt)" = "NONE" ]; then policy=push; else policy=pull-push; fi
+    - echo "Portable selection:" && cat affected/targets.txt
+    # A compiler probe can find a dependency the portable graph missed.
+    # Skip the cache download only when neither step can select a build.
+    - |
+      policy=pull-push
+      if [ "$(cat affected/targets.txt)" = "NONE" ] && [ "$(cat affected/changes.json)" = "[]" ]; then
+        policy=push
+      fi
     - echo "EIGEN_CI_CCACHE_POLICY=${policy}" > affected/ccache.env
   artifacts:
     when: always

@@ -284,6 +284,16 @@ test:linux:x86-64:clang-19:cxx20:nightly:contrib:
     UBSAN_OPTIONS: print_stacktrace=1
     ASAN_SYMBOLIZER_PATH: /usr/lib/llvm-19/bin/llvm-symbolizer
     EIGEN_CI_CTEST_ARGS: --timeout 2000
+    # A sanitizer report, crash or failed assertion is a bug even when another
+    # seed passes, so these jobs do not retry: a failed first attempt fails the
+    # job, instead of exiting 42 behind .test:linux's allow_failure.
+    EIGEN_CI_CTEST_REPEAT: "0"
+    # Nor do they keep a pass cache. Otherwise a manual retry of a failed job
+    # would record a later seed's pass, and later pipelines would skip the
+    # test. cache: [] also drops the inherited stanza.
+    EIGEN_CI_TEST_CACHE: "off"
+  cache: []
+  allow_failure: false
   # An uncached Official run sums to ~2300 s of test time: 130 s wall here,
   # ~280 s on the large runner.
   tags:
@@ -1124,9 +1134,8 @@ test:linux:blas:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_PROJECT_NAMESPACE == "libeigen" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
 ##### MR Affected Tests ########################################################
-# Paired with the affected build jobs.  No CTest label is set: the regex from
-# select:tests is the only filter, so a selection spanning Official and
-# Contrib tests runs in one job.
+# Each build publishes the filter for its configured targets. The regex
+# can span both Official and Contrib tests in one job.
 #
 # Each job shares its trigger rule with the build job it needs; see
 # .rules:libeigen:affected-tests:* in ci/common.gitlab-ci.yml.

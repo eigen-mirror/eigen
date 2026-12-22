@@ -44,6 +44,51 @@ void loaddup_loadquad_boundary() {
   loadquad_boundary<Scalar, Packet>();
 }
 
+template <typename Packet, int Stride, int Count>
+void complex_float_access_at(std::complex<float>* data) {
+  using Scalar = std::complex<float>;
+  constexpr int Size = internal::unpacket_traits<Packet>::size;
+  for (int i = 0; i < Count; ++i) data[i] = Scalar(float(i + 1), float(-2 * (i + 1)));
+
+  Scalar actual[Size];
+  internal::pstoreu(actual, internal::ploaddup<Packet>(data));
+  for (int i = 0; i < Size; ++i) VERIFY_IS_EQUAL(actual[i], data[i / 2]);
+  internal::pstoreu(actual, internal::ploadquad<Packet>(data));
+  for (int i = 0; i < Size; ++i) VERIFY_IS_EQUAL(actual[i], data[i / 4]);
+  const Index strides[] = {Stride, -Stride};
+  for (const Index stride : strides) {
+    const Index first = stride > 0 ? 0 : Count - 1;
+    internal::pstoreu(actual, internal::pgather<Scalar, Packet>(data + first, stride));
+    for (int i = 0; i < Size; ++i) VERIFY_IS_EQUAL(actual[i], data[first + i * stride]);
+  }
+
+  Scalar values[Size];
+  for (int i = 0; i < Size; ++i) values[i] = Scalar(float(-i - 1), float(3 * (i + 1)));
+  for (const Index stride : strides) {
+    const Index first = stride > 0 ? 0 : Count - 1;
+    for (int i = 0; i < Count; ++i) data[i] = Scalar(0);
+    internal::pscatter<Scalar, Packet>(data + first, internal::ploadu<Packet>(values), stride);
+    for (Index i = 0; i < Count; ++i) {
+      VERIFY_IS_EQUAL(data[i], (i - first) % stride == 0 ? values[(i - first) / stride] : Scalar(0));
+    }
+  }
+}
+
+// std::complex<float> needs only 4-byte alignment, so its packet loads, gathers and scatters must not assume 8.
+template <typename Packet>
+void complex_float_access() {
+  constexpr int Stride = 3;
+  constexpr int Count = Stride * (internal::unpacket_traits<Packet>::size - 1) + 1;
+  struct alignas(16) Storage {
+    float pad;
+    std::complex<float> data[Count];
+  } misaligned;
+  VERIFY_IS_EQUAL(reinterpret_cast<std::uintptr_t>(misaligned.data) % 8, std::uintptr_t(4));
+  complex_float_access_at<Packet, Stride, Count>(misaligned.data);
+  EIGEN_ALIGN_MAX std::complex<float> aligned[Count];
+  complex_float_access_at<Packet, Stride, Count>(aligned);
+}
+
 template <typename Scalar>
 void loaddup_packet_boundaries() {
   using Packet = typename internal::packet_traits<Scalar>::type;
@@ -123,6 +168,9 @@ EIGEN_DECLARE_TEST(packetmath_loaddup) {
   CALL_SUBTEST_2((EIGEN_TEST_RVV_DUP(std::complex<double>, Packet1Xcd)));
   CALL_SUBTEST_2((EIGEN_TEST_RVV_DUP(std::complex<double>, Packet2Xcd)));
   CALL_SUBTEST_2((EIGEN_TEST_RVV_DUP(std::complex<double>, Packet4Xcd)));
+  CALL_SUBTEST_1((complex_float_access<internal::Packet1Xcf>()));
+  CALL_SUBTEST_1((complex_float_access<internal::Packet2Xcf>()));
+  CALL_SUBTEST_1((complex_float_access<internal::Packet4Xcf>()));
 #endif
   CALL_SUBTEST_3((EIGEN_TEST_RVV_DUP(numext::int32_t, Packet1Xi)));
   CALL_SUBTEST_3((EIGEN_TEST_RVV_DUP(numext::int32_t, Packet2Xi)));

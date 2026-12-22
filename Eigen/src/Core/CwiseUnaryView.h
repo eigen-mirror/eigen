@@ -17,15 +17,11 @@
 namespace Eigen {
 
 namespace internal {
-// A stride counted in NestedScalar, in units of ViewScalar: stride * sizeNested / sizeView. The product
-// stride * sizeNested need not fit in T, so with stride = a * sizeView + b, |b| < sizeView, the result is formed as
-// a * sizeNested + b * sizeNested / sizeView: both terms have the sign of the result and at most its magnitude.
+// A stride counted in NestedScalar, in units of ViewScalar. traits<CwiseUnaryView> asserts that sizeof(ViewScalar)
+// divides sizeof(NestedScalar) for every view with strides. Dividing first never forms stride * sizeof(NestedScalar).
 template <typename NestedScalar, typename ViewScalar, typename T>
 EIGEN_DEVICE_FUNC constexpr T scale_view_stride(T stride) {
-  constexpr T sizeNested = static_cast<T>(sizeof(NestedScalar));
-  constexpr T sizeView = static_cast<T>(sizeof(ViewScalar));
-  return sizeNested % sizeView == 0 ? stride * (sizeNested / sizeView)
-                                    : (stride / sizeView) * sizeNested + (stride % sizeView) * sizeNested / sizeView;
+  return stride * static_cast<T>(sizeof(NestedScalar) / sizeof(ViewScalar));
 }
 
 template <typename ViewOp, typename MatrixType, typename StrideType>
@@ -35,11 +31,15 @@ struct traits<CwiseUnaryView<ViewOp, MatrixType, StrideType> > : traits<MatrixTy
   using Scalar = remove_cvref_t<ScalarRef>;
   using MatrixTypeNested = typename MatrixType::Nested;
   using MatrixTypeNested_ = remove_all_t<MatrixTypeNested>;
+  // The strides of a direct-access view are those of the nested expression times sizeof(NestedScalar) / sizeof(Scalar).
+  static_assert(
+      !view_functor_has_direct_access<ViewOp>::value ||
+          sizeof(typename traits<MatrixType>::Scalar) % sizeof(Scalar) == 0,
+      "A view functor declared fixed-offset needs sizeof(nested scalar) to be a multiple of sizeof(view scalar).");
   enum {
     FlagsLvalueBit = is_lvalue<MatrixType>::value ? LvalueBit : 0,
-    Flags =
-        traits<MatrixTypeNested_>::Flags &
-        (RowMajorBit | FlagsLvalueBit | DirectAccessBit),  // FIXME DirectAccessBit should not be handled by expressions
+    FlagsDirectAccessBit = view_functor_has_direct_access<ViewOp>::value ? DirectAccessBit : 0,
+    Flags = traits<MatrixTypeNested_>::Flags & (RowMajorBit | FlagsLvalueBit | FlagsDirectAccessBit),
     MatrixTypeInnerStride = inner_stride_at_compile_time<MatrixType>::value,
     // need to cast the sizeof's from size_t to int explicitly, otherwise:
     // "error: no integral type can represent all of the enumerator values
@@ -79,9 +79,14 @@ class CwiseUnaryViewImpl<ViewOp, MatrixType, StrideType, Dense, false>
   EIGEN_DENSE_PUBLIC_INTERFACE(Derived)
   EIGEN_INHERIT_ASSIGNMENT_OPERATORS(CwiseUnaryViewImpl)
 
+  // data() and the strides exist only for views with direct access (see view_functor_has_direct_access).
   // coeffRef(0) applies the functor to coefficient 0 of the nested expression, which an empty view does not have.
-  EIGEN_DEVICE_FUNC inline const Scalar* data() const { return this->size() > 0 ? &(this->coeffRef(0)) : nullptr; }
+  template <bool Enable = (int(traits<Derived>::Flags) & DirectAccessBit) != 0, std::enable_if_t<Enable, bool> = true>
+  EIGEN_DEVICE_FUNC inline const Scalar* data() const {
+    return this->size() > 0 ? &(this->coeffRef(0)) : nullptr;
+  }
 
+  template <bool Enable = (int(traits<Derived>::Flags) & DirectAccessBit) != 0, std::enable_if_t<Enable, bool> = true>
   EIGEN_DEVICE_FUNC constexpr Index innerStride() const {
     EIGEN_IF_CONSTEXPR (StrideType::InnerStrideAtCompileTime != 0) return StrideType::InnerStrideAtCompileTime;
     constexpr Index nestedStride = inner_stride_at_compile_time<MatrixType>::value;
@@ -91,6 +96,7 @@ class CwiseUnaryViewImpl<ViewOp, MatrixType, StrideType, Dense, false>
     return scale_view_stride<typename traits<MatrixType>::Scalar, Scalar>(stride);
   }
 
+  template <bool Enable = (int(traits<Derived>::Flags) & DirectAccessBit) != 0, std::enable_if_t<Enable, bool> = true>
   EIGEN_DEVICE_FUNC constexpr Index outerStride() const {
     EIGEN_IF_CONSTEXPR (StrideType::OuterStrideAtCompileTime != 0) return StrideType::OuterStrideAtCompileTime;
     constexpr Index nestedStride = outer_stride_at_compile_time<MatrixType>::value;
@@ -124,7 +130,10 @@ class CwiseUnaryViewImpl<ViewOp, MatrixType, StrideType, Dense, true>
 
   using Base::coeffRef;
   using Base::data;
-  EIGEN_DEVICE_FUNC inline Scalar* data() { return this->size() > 0 ? &(this->coeffRef(0)) : nullptr; }
+  template <bool Enable = (int(traits<Derived>::Flags) & DirectAccessBit) != 0, std::enable_if_t<Enable, bool> = true>
+  EIGEN_DEVICE_FUNC inline Scalar* data() {
+    return this->size() > 0 ? &(this->coeffRef(0)) : nullptr;
+  }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Scalar& coeffRef(Index row, Index col) {
     return internal::evaluator<Derived>(derived()).coeffRef(row, col);
@@ -150,6 +159,18 @@ class CwiseUnaryViewImpl<ViewOp, MatrixType, StrideType, Dense, true>
  *
  * This class represents a lvalue expression of a generic unary view operator of a matrix or a vector.
  * It is the return type of real() and imag(), and most of the time this is the only way it is used.
+ *
+ * The functor is applied to the coefficients of the nested expression and must return an lvalue reference. Only
+ * a view whose functor returns a reference to a sub-object at a fixed byte offset inside its argument, such as the real
+ * or imaginary part of a complex number or a data member of a struct, is a strided array of the nested expression's
+ * storage. Such a functor opts in to direct access (\c DirectAccessBit, data(), innerStride(), outerStride(), and with
+ * them \c Ref, \c Map-based products and blocks) by declaring
+ * \code using IsFixedOffsetView = std::true_type; \endcode
+ * The strides are those of the nested expression scaled by the ratio of the scalar sizes, which must be an integer
+ * (checked at compile time). A lambda, or a functor you cannot edit, opts in through Eigen::fixedOffsetView().
+ * Do not declare it for a functor that follows an index or a pointer (a gather): the view is then no array and
+ * direct access would read and write the wrong memory. Without the declaration, the view has no data() and no
+ * strides, and every operation reads and writes through the functor.
  *
  * \sa MatrixBase::unaryViewExpr(const CustomUnaryOp &) const, class CwiseUnaryOp
  */

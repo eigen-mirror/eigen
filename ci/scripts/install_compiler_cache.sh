@@ -78,19 +78,24 @@ fi
 ccache_bin="$(command -v ccache 2>/dev/null || true)"
 
 if [[ -z "${ccache_bin}" ]]; then
-  ccache_ver="4.13.6"
+  # Keep this at 4.14 or later for cl (build.windows-cross.script.sh): ccache
+  # 4.12.2 to 4.13.6 compute the CCACHE_BASEDIR-relative path of each header
+  # named in the preprocessed output and then hash and record the absolute one.
+  # cl names nearly every header by its absolute path, so with those versions
+  # the cache hits only from the checkout path that filled it.
+  ccache_ver="4.14.4"
   ccache_bindir="${root_dir}/.ccache-bin/${arch}"
   ccache_tar_sha256=""
   ccache_bin_sha256=""
 
   case "${arch}" in
     x86_64)
-      ccache_tar_sha256="09e0547a0c3b250a76675c33130366f1399f3580842fb360c052520d56214ead"
-      ccache_bin_sha256="c4ca67395c175798c588ee5425c135e76bee5701add4d0631d8b4be0b161b322"
+      ccache_tar_sha256="0bc8e7d2f7f23a9c31d824955d51e6b61eb4ffbe32ae2615696769d87c3a07a2"
+      ccache_bin_sha256="a664b978de60e339990d20c4b0001ccfcd7b6f88056c2c99f2103b1fbcafb6dd"
       ;;
     aarch64)
-      ccache_tar_sha256="bff0e0c19165db8627c85c36b0885b3b180659eda67a028298d26565aad52f56"
-      ccache_bin_sha256="e678bcfe84a0fea0865307dca3f8ac38f4c881125afea91e3a9397ed3a087666"
+      ccache_tar_sha256="9d0232495e07dc10ba498b33a3650db339b8970ed022f254af6d8270250be490"
+      ccache_bin_sha256="6b4b9f820eb594b5e5a2e6710dd091eb4ddbea2c41118cacd541cb2b72643889"
       ;;
   esac
 

@@ -224,7 +224,7 @@ template <typename MatrixType_, typename Preconditioner_>
 template <typename Rhs, typename Dest>
 void DGMRES<MatrixType_, Preconditioner_>::dgmres(const MatrixType& mat, const Rhs& rhs, Dest& x,
                                                   const Preconditioner& precond) const {
-  const RealScalar considerAsZero = (std::numeric_limits<RealScalar>::min)();
+  const RealScalar considerAsZero = internal::min_or_zero<RealScalar>();
 
   // The deflation subspace is rebuilt for every right-hand side.
   m_isDeflInitialized = false;

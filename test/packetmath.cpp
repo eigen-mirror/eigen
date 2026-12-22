@@ -2795,6 +2795,24 @@ std::enable_if_t<std::is_same<Scalar, float>::value, void> packetmath_flushed_su
 #endif
 }
 
+#if defined(EIGEN_VECTORIZE_RVV10)
+// predux_half halves a packet whose size is a multiple of 8 and returns any other packet unchanged.
+template <typename Scalar, typename Packet>
+void packetmath_rvv_predux_half() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  constexpr int PacketSize = internal::unpacket_traits<Packet>::size;
+  using Result = decltype(internal::predux_half(std::declval<Packet>()));
+  constexpr int ResultSize = internal::unpacket_traits<Result>::size;
+  VERIFY_IS_EQUAL(ResultSize, PacketSize % 8 == 0 ? PacketSize / 2 : PacketSize);
+  Scalar data[PacketSize], actual[PacketSize];
+  for (int i = 0; i < PacketSize; ++i) data[i] = Scalar(RealScalar(i + 1), RealScalar(-2 * (i + 1)));
+  internal::pstoreu(actual, internal::predux_half(internal::ploadu<Packet>(data)));
+  for (int i = 0; i < ResultSize; ++i) {
+    VERIFY_IS_EQUAL(actual[i], ResultSize == PacketSize ? data[i] : data[i] + data[i + ResultSize]);
+  }
+}
+#endif
+
 template <typename Scalar, typename Packet>
 void packetmath_redux_infinities() {
   const Scalar infinity = NumTraits<Scalar>::infinity();
@@ -2806,6 +2824,23 @@ void packetmath_redux_infinities() {
   VERIFY_IS_EQUAL(internal::predux_min(negative_infinity), -infinity);
   VERIFY_IS_EQUAL(internal::predux_max(negative_infinity), -infinity);
 }
+
+#if defined(EIGEN_VECTORIZE_RVV10)
+template <typename Scalar, typename Packet>
+void packetmath_rvv_mask_pandnot() {
+  const Packet one = internal::pset1<Packet>(Scalar(1));
+  const Packet zero = internal::pzero(one);
+  Scalar actual[internal::unpacket_traits<Packet>::size];
+  for (int a = 0; a < 2; ++a) {
+    for (int b = 0; b < 2; ++b) {
+      const auto mask = internal::pandnot(internal::pcmp_eq_mask(internal::pset1<Packet>(Scalar(a)), one),
+                                          internal::pcmp_eq_mask(internal::pset1<Packet>(Scalar(b)), one));
+      internal::pstoreu(actual, internal::pselect(mask, one, zero));
+      for (const Scalar& v : actual) VERIFY_IS_EQUAL(v, Scalar(a && !b));
+    }
+  }
+}
+#endif
 
 #if defined(EIGEN_VECTORIZE_SSE2)
 void packetmath_packet16b_reductions() {
@@ -4180,6 +4215,67 @@ void packetmath_with_flushed_inputs(Test test) {
   test();
 }
 
+#if defined(EIGEN_VECTORIZE_AVX)
+// Every encoding of a 16-bit float against representative right-hand sides. The reference orders the encodings as
+// sign-magnitude integers, so it does not depend on the denormal mode.
+template <typename Packet>
+void packetmath_float16_compare_bits() {
+  using Scalar = typename internal::unpacket_traits<Packet>::type;
+  using numext::uint16_t;
+  constexpr int packet_size = internal::unpacket_traits<Packet>::size;
+  int infinity = numext::bit_cast<uint16_t>(NumTraits<Scalar>::infinity());
+  int one = numext::bit_cast<uint16_t>(Scalar(1));
+  int min_normal = numext::bit_cast<uint16_t>((std::numeric_limits<Scalar>::min)());
+  const int magnitudes[] = {0, 1, 2, min_normal - 1, min_normal, one, infinity - 1, infinity, infinity + 1, 0x7fff};
+  auto is_nan = [infinity](int bits) { return (bits & 0x7fff) > infinity; };
+  auto order = [](int bits) { return bits & 0x8000 ? -(bits & 0x7fff) : bits; };
+  EIGEN_ALIGN_MAX Scalar input[packet_size], output[packet_size];
+  for (int magnitude : magnitudes) {
+    for (int b : {magnitude, magnitude | 0x8000}) {
+      Packet rhs = internal::pset1<Packet>(numext::bit_cast<Scalar>(static_cast<uint16_t>(b)));
+      for (int first = 0; first < 65536; first += packet_size) {
+        for (int i = 0; i < packet_size; ++i) input[i] = numext::bit_cast<Scalar>(static_cast<uint16_t>(first + i));
+        Packet lhs = internal::pload<Packet>(input);
+        auto check = [&](const Packet& mask, auto expected) {
+          internal::pstore(output, mask);
+          for (int i = 0; i < packet_size; ++i) {
+            int a = first + i;
+            int lane = expected(order(a), order(b), is_nan(a) || is_nan(b)) ? 0xffff : 0;
+            VERIFY_IS_EQUAL(int(numext::bit_cast<uint16_t>(output[i])), lane);
+          }
+        };
+        check(internal::pcmp_eq(lhs, rhs), [](int x, int y, bool unordered) { return !unordered && x == y; });
+        check(internal::pcmp_le(lhs, rhs), [](int x, int y, bool unordered) { return !unordered && x <= y; });
+        check(internal::pcmp_lt(lhs, rhs), [](int x, int y, bool unordered) { return !unordered && x < y; });
+        check(internal::pcmp_lt_or_nan(lhs, rhs), [](int x, int y, bool unordered) { return unordered || x < y; });
+      }
+    }
+  }
+}
+#endif
+
+#if defined(EIGEN_VECTORIZE_SSE2)
+// A lane counts when any bit is set, except that the sign bit alone is -0 in a floating-point lane.
+template <typename Packet>
+void packetmath_predux_count_single_bits() {
+  using Scalar = typename internal::unpacket_traits<Packet>::type;
+  using Bits = typename numext::get_integer_by_size<sizeof(Scalar)>::unsigned_type;
+  constexpr int packet_size = internal::unpacket_traits<Packet>::size;
+  constexpr int num_bits = int(sizeof(Scalar)) * 8;
+  EIGEN_ALIGN_MAX Scalar input[packet_size];
+  for (int bit = 0; bit < num_bits; ++bit) {
+    Scalar value = numext::bit_cast<Scalar>(static_cast<Bits>(Bits(1) << bit));
+    bool nonzero = NumTraits<Scalar>::IsInteger || bit != num_bits - 1;
+    for (int lane = 0; lane < packet_size; ++lane) {
+      for (int i = 0; i < packet_size; ++i) input[i] = i == lane ? value : Scalar(0);
+      VERIFY_IS_EQUAL(internal::predux_count(internal::pload<Packet>(input)), Index(nonzero));
+      for (int i = 0; i < packet_size; ++i) input[i] = i == lane ? Scalar(0) : value;
+      VERIFY_IS_EQUAL(internal::predux_count(internal::pload<Packet>(input)), Index(nonzero ? packet_size - 1 : 0));
+    }
+  }
+}
+#endif
+
 #if defined(EIGEN_VECTORIZE_AVX) || defined(EIGEN_VECTORIZE_AVX512) || defined(EIGEN_VECTORIZE_NEON) || \
     defined(EIGEN_VECTORIZE_ALTIVEC) || defined(EIGEN_VECTORIZE_VSX)
 void packetmath_bfloat16_sign_bits() {
@@ -4443,6 +4539,30 @@ EIGEN_DECLARE_TEST(packetmath) {
   CALL_SUBTEST_2(packetmath_with_flushed_inputs(packetmath_sqrt_flushed_subnormals<double>));
 #endif
 
+#if defined(EIGEN_VECTORIZE_AVX)
+  CALL_SUBTEST_13(packetmath_float16_compare_bits<internal::Packet8h>());
+  CALL_SUBTEST_13(packetmath_with_flushed_inputs(packetmath_float16_compare_bits<internal::Packet8h>));
+  CALL_SUBTEST_15(packetmath_float16_compare_bits<internal::Packet8bf>());
+  CALL_SUBTEST_15(packetmath_with_flushed_inputs(packetmath_float16_compare_bits<internal::Packet8bf>));
+#endif
+#if defined(EIGEN_VECTORIZE_AVX512)
+  CALL_SUBTEST_13(packetmath_float16_compare_bits<internal::Packet16h>());
+  CALL_SUBTEST_13(packetmath_with_flushed_inputs(packetmath_float16_compare_bits<internal::Packet16h>));
+  CALL_SUBTEST_15(packetmath_float16_compare_bits<internal::Packet16bf>());
+  CALL_SUBTEST_15(packetmath_with_flushed_inputs(packetmath_float16_compare_bits<internal::Packet16bf>));
+#endif
+#if defined(EIGEN_VECTORIZE_SSE2)
+  CALL_SUBTEST_7(packetmath_predux_count_single_bits<internal::Packet4i>());
+  CALL_SUBTEST_8(packetmath_predux_count_single_bits<internal::Packet4ui>());
+#endif
+#if defined(EIGEN_VECTORIZE_AVX)
+  CALL_SUBTEST_7(packetmath_predux_count_single_bits<internal::Packet8i>());
+  CALL_SUBTEST_8(packetmath_predux_count_single_bits<internal::Packet8ui>());
+  CALL_SUBTEST_13(packetmath_predux_count_single_bits<internal::Packet8h>());
+  CALL_SUBTEST_15(packetmath_predux_count_single_bits<internal::Packet8bf>());
+  CALL_SUBTEST_15(packetmath_with_flushed_inputs(packetmath_predux_count_single_bits<internal::Packet8bf>));
+#endif
+
 #if defined(EIGEN_VECTORIZE_AVX) || defined(EIGEN_VECTORIZE_AVX512) || defined(EIGEN_VECTORIZE_NEON) || \
     defined(EIGEN_VECTORIZE_ALTIVEC) || defined(EIGEN_VECTORIZE_VSX)
   CALL_SUBTEST_15(packetmath_bfloat16_sign_bits());
@@ -4471,12 +4591,18 @@ EIGEN_DECLARE_TEST(packetmath) {
 #endif
 
 #if defined(EIGEN_VECTORIZE_RVV10)
+  CALL_SUBTEST_11((packetmath_rvv_predux_half<std::complex<float>, internal::Packet2Xcf>()));
+  CALL_SUBTEST_11((packetmath_rvv_predux_half<std::complex<float>, internal::Packet4Xcf>()));
+  CALL_SUBTEST_12((packetmath_rvv_predux_half<std::complex<double>, internal::Packet2Xcd>()));
+  CALL_SUBTEST_12((packetmath_rvv_predux_half<std::complex<double>, internal::Packet4Xcd>()));
   CALL_SUBTEST_1((packetmath_redux_infinities<float, internal::Packet1Xf>()));
   CALL_SUBTEST_1((packetmath_redux_infinities<float, internal::Packet2Xf>()));
   CALL_SUBTEST_1((packetmath_redux_infinities<float, internal::Packet4Xf>()));
   CALL_SUBTEST_2((packetmath_redux_infinities<double, internal::Packet1Xd>()));
   CALL_SUBTEST_2((packetmath_redux_infinities<double, internal::Packet2Xd>()));
   CALL_SUBTEST_2((packetmath_redux_infinities<double, internal::Packet4Xd>()));
+  CALL_SUBTEST_1((packetmath_rvv_mask_pandnot<float, internal::Packet1Xf>()));
+  CALL_SUBTEST_2((packetmath_rvv_mask_pandnot<double, internal::Packet1Xd>()));
 #endif
 
 #if defined(EIGEN_VECTORIZE_RVV10FP16)

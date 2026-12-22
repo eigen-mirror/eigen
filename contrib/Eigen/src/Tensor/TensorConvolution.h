@@ -28,8 +28,7 @@ class IndexMapper {
       const Index index = indices[i];
       const Index input_dim = input_dims[index];
       const Index kernel_dim = kernel_dims[i];
-      const Index result_dim = input_dim - kernel_dim + 1;
-      dimensions[index] = result_dim;
+      dimensions[index] = checked_window_count<Index>(input_dim, kernel_dim, Index(1));
     }
 
     array<Index, NumDims> inputStrides;
@@ -302,6 +301,21 @@ struct TensorEvaluator<const TensorConvolutionOp<Indices, InputArgType, KernelAr
       const typename TensorEvaluator<InputArgType, Device>::Dimensions& input_dims = m_inputImpl.dimensions();
       const typename TensorEvaluator<KernelArgType, Device>::Dimensions& kernel_dims = m_kernelImpl.dimensions();
 
+      // input - kernel + 1 positions along each convolved dimension, and none for a kernel longer than the input.
+      m_dimensions = m_inputImpl.dimensions();
+      for (int i = 0; i < NumKernelDims; ++i) {
+        const Index index = op.indices()[i];
+        const Index input_dim = input_dims[index];
+        const Index kernel_dim = kernel_dims[i];
+        m_dimensions[index] = internal::checked_window_count<Index>(input_dim, kernel_dim, Index(1));
+      }
+      // Lazy consumers may never resize a Tensor. Validate the output here, before forming any stride.
+      if (internal::checked_array_prod(m_dimensions) == 0) {
+        for (int i = 0; i < NumDims; ++i) m_inputStride[i] = m_outputStride[i] = 0;
+        for (int i = 0; i < NumKernelDims; ++i) m_indexStride[i] = m_kernelStride[i] = 0;
+        return;
+      }
+
       EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
         m_inputStride[0] = 1;
         for (std::size_t i = 1; i < NumDims; ++i) {
@@ -315,14 +329,9 @@ struct TensorEvaluator<const TensorConvolutionOp<Indices, InputArgType, KernelAr
         }
       }
 
-      m_dimensions = m_inputImpl.dimensions();
       EIGEN_IF_CONSTEXPR (static_cast<int>(Layout) == static_cast<int>(ColMajor)) {
         for (std::size_t i = 0; i < NumKernelDims; ++i) {
           const auto index = static_cast<std::size_t>(op.indices()[i]);
-          const Index input_dim = input_dims[index];
-          const Index kernel_dim = kernel_dims[i];
-          const Index result_dim = input_dim - kernel_dim + 1;
-          m_dimensions[index] = result_dim;
           if (i > 0) {
             m_kernelStride[i] = m_kernelStride[i - 1] * kernel_dims[i - 1];
           } else {
@@ -339,10 +348,6 @@ struct TensorEvaluator<const TensorConvolutionOp<Indices, InputArgType, KernelAr
         for (std::size_t i = NumKernelDims; i > 0;) {
           --i;
           const auto index = static_cast<std::size_t>(op.indices()[i]);
-          const Index input_dim = input_dims[index];
-          const Index kernel_dim = kernel_dims[i];
-          const Index result_dim = input_dim - kernel_dim + 1;
-          m_dimensions[index] = result_dim;
           if (i + 1 < NumKernelDims) {
             m_kernelStride[i] = m_kernelStride[i + 1] * kernel_dims[i + 1];
           } else {
@@ -841,9 +846,10 @@ struct TensorEvaluator<const TensorConvolutionOp<Indices, InputArgType, KernelAr
       const Index index = op.indices()[i];
       const Index input_dim = input_dims[index];
       const Index kernel_dim = kernel_dims[i];
-      const Index result_dim = input_dim - kernel_dim + 1;
-      m_dimensions[index] = result_dim;
+      m_dimensions[index] = internal::checked_window_count<Index>(input_dim, kernel_dim, Index(1));
     }
+    // Throws if the number of output coefficients does not fit an Index.
+    internal::checked_array_prod(m_dimensions);
   }
 
   using CoeffReturnType = typename XprType::CoeffReturnType;
@@ -910,6 +916,9 @@ struct TensorEvaluator<const TensorConvolutionOp<Indices, InputArgType, KernelAr
 
   void executeEval(Scalar* data) const {
     using InputDims = typename TensorEvaluator<InputArgType, GpuDevice>::Dimensions;
+
+    // Nothing to compute, and the block counts below divide by the output extents.
+    if (dimensions().TotalSize() == 0) return;
 
     const int maxSharedMem = m_device.sharedMemPerBlock();
     const int maxThreadsPerBlock = m_device.maxGpuThreadsPerBlock();

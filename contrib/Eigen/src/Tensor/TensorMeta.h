@@ -257,9 +257,15 @@ constexpr EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool indices_fit(IndexTypes... i
   return all(index_fits<Index>(indices)...);
 }
 
+/** \internal Converts \a value to \a Index, signaling an unrepresentable value via throw_std_bad_alloc().
+ * Returns Index(0) on device passes where throw_std_bad_alloc() returns instead of throwing or trapping.
+ */
 template <typename Index, typename T>
 EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Index checked_tensor_dimension(T&& value) {
-  if (!index_fits<Index>(value)) throw_std_bad_alloc();
+  if (!index_fits<Index>(value)) {
+    throw_std_bad_alloc();
+    return Index(0);
+  }
   return static_cast<Index>(std::forward<T>(value));
 }
 

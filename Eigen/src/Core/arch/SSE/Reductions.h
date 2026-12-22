@@ -103,6 +103,14 @@ EIGEN_STRONG_INLINE bool predux_any(const Packet4i& a) {
   return _mm_movemask_ps(_mm_castsi128_ps(a)) != 0x0;
 }
 
+#ifdef EIGEN_VECTORIZE_SSE4_2
+template <>
+EIGEN_STRONG_INLINE Index predux_count(const Packet4i& a) {
+  __m128i is_zero = _mm_cmpeq_epi32(a, _mm_setzero_si128());
+  return 4 - Index(popcount(static_cast<unsigned int>(_mm_movemask_ps(_mm_castsi128_ps(is_zero)))));
+}
+#endif
+
 /* -- -- -- -- -- -- -- -- -- -- -- -- Packet4ui -- -- -- -- -- -- -- -- -- -- -- -- */
 
 template <>
@@ -139,6 +147,13 @@ template <>
 EIGEN_STRONG_INLINE bool predux_any(const Packet4ui& a) {
   return _mm_movemask_ps(_mm_castsi128_ps(a)) != 0x0;
 }
+
+#ifdef EIGEN_VECTORIZE_SSE4_2
+template <>
+EIGEN_STRONG_INLINE Index predux_count(const Packet4ui& a) {
+  return predux_count(Packet4i(a));
+}
+#endif
 
 /* -- -- -- -- -- -- -- -- -- -- -- -- Packet2l -- -- -- -- -- -- -- -- -- -- -- -- */
 

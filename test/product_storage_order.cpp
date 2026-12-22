@@ -49,18 +49,25 @@ void check_consumers(const Prod& prod) {
   VERIFY_IS_APPROX(Plain(prod.reverse()), Plain(ref.reverse()));
   VERIFY_IS_APPROX(Plain(prod.colwise().reverse()), Plain(ref.colwise().reverse()));
   VERIFY_IS_APPROX(Plain(prod.rowwise().reverse()), Plain(ref.rowwise().reverse()));
-  VERIFY_IS_APPROX(Plain(prod.colwise().sum()), Plain(ref.colwise().sum()));
-  VERIFY_IS_APPROX(Plain(prod.rowwise().sum()), Plain(ref.rowwise().sum()));
   double magnitude = 0;
   for (Index j = 0; j < rhs.cols(); ++j)
     for (Index i = 0; i < lhs.rows(); ++i)
       for (Index k = 0; k < lhs.cols(); ++k)
         magnitude += static_cast<double>(numext::abs(lhs(i, k))) * static_cast<double>(numext::abs(rhs(k, j)));
-  // Two k-term products and mn-term reductions; the factor 4 also covers complex arithmetic.
-  const double sum_bound =
-      4 * (double(lhs.cols()) + double(ref.size())) * double(NumTraits<RealScalar>::epsilon()) * magnitude;
-  VERIFY((numext::isfinite)(sum_bound));
-  VERIFY(static_cast<double>(numext::abs(prod.sum() - ref.sum())) <= sum_bound);
+  // Cancellation can affect every row or column of an outer product. Bound the total absolute
+  // error by the magnitudes before cancellation, allowing for two products and reductions.
+  const auto sum_bound = [&](Index terms) {
+    return 4 * (double(lhs.cols()) + double(terms)) * double(NumTraits<RealScalar>::epsilon()) * magnitude;
+  };
+  VERIFY((numext::isfinite)(sum_bound(ref.size())));
+  // Materialize the reductions so a scalar-only complex cwiseAbs() cannot disable their packet paths.
+  const Plain col_sum = prod.colwise().sum();
+  const Plain ref_col_sum = ref.colwise().sum();
+  VERIFY(static_cast<double>((col_sum - ref_col_sum).cwiseAbs().sum()) <= sum_bound(ref.rows()));
+  const Plain row_sum = prod.rowwise().sum();
+  const Plain ref_row_sum = ref.rowwise().sum();
+  VERIFY(static_cast<double>((row_sum - ref_row_sum).cwiseAbs().sum()) <= sum_bound(ref.cols()));
+  VERIFY(static_cast<double>(numext::abs(prod.sum() - ref.sum())) <= sum_bound(ref.size()));
   VERIFY_IS_APPROX(prod.squaredNorm(), ref.squaredNorm());
   VERIFY_IS_APPROX(prod.cwiseAbs().sum(), ref.cwiseAbs().sum());
   check_min_max(prod, ref, internal::bool_constant<NumTraits<Scalar>::IsComplex>());

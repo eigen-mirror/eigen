@@ -122,9 +122,18 @@ EIGEN_DEVICE_FUNC inline void check_that_malloc_is_allowed() {}
 EIGEN_DEVICE_FUNC inline void check_that_free_is_allowed() {}
 #endif
 
+/** \internal Signals an allocation failure or dimension overflow.
+ * Throws std::bad_alloc under EIGEN_EXCEPTIONS, invokes the host allocation-failure path when exceptions are disabled
+ * on the host, traps on native CUDA/HIP device passes, and is a no-op that returns on device passes without exceptions
+ * or a native trap instruction (SYCL, SPIR/SPIR-V, and stub CUDA SDKs).
+ */
 EIGEN_DEVICE_FUNC inline void throw_std_bad_alloc() {
 #ifdef EIGEN_EXCEPTIONS
   throw std::bad_alloc();
+#elif EIGEN_INTERNAL_DEVICE_COMPILE_PHASE
+  // Device compilation passes cannot invoke a host new_handler; calling ::operator new(huge) would pull in device
+  // malloc, which is absent on SYCL/SPIR-V and returns null without halting on CUDA.
+  EIGEN_THROW_X(std::bad_alloc());
 #else
   std::size_t huge = static_cast<std::size_t>(-1);
   // The failing allocation is what ends the program. From -O1 up, GCC 10 to 14 delete a call to ::operator new whose

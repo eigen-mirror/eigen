@@ -122,8 +122,12 @@ struct TensorEvaluator<const TensorReshapingOp<NewDimensions, ArgType>, Device> 
   EIGEN_STRONG_INLINE TensorEvaluator(const XprType& op, const Device& device)
       : m_impl(op.expression(), device), m_dimensions(op.dimensions()) {
     // The total size of the reshaped tensor must be equal to the total size
-    // of the input tensor.
-    eigen_assert(internal::array_prod(m_impl.dimensions()) == internal::array_prod(op.dimensions()));
+    // of the input tensor. Compare the checked product: the plain one can wrap around to the input's size.
+    array<Index, NumOutputDims> new_dims;
+    for (int i = 0; i < NumOutputDims; ++i) new_dims[i] = internal::checked_tensor_dimension<Index>(op.dimensions()[i]);
+    const Index new_size = internal::checked_array_prod(new_dims);
+    eigen_assert(internal::array_prod(m_impl.dimensions()) == new_size);
+    EIGEN_UNUSED_VARIABLE(new_size);
   }
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE const Dimensions& dimensions() const { return m_dimensions; }

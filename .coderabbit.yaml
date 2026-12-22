@@ -172,9 +172,10 @@ reviews:
           `eigen_internal_assert` for internal-only invariants) over raw
           `assert` for runtime preconditions; prefer `EIGEN_STATIC_ASSERT`
           over plain `static_assert` for compile-time conditions.
-    - path: "Eigen/src/Core/arch/**"
+    - path: "Eigen/src/{Core,Geometry}/arch/**"
       instructions: |
-        Per-architecture packet math (SIMD vectorization) backends. In
+        Per-architecture packet math (SIMD vectorization) backends, and the
+        Geometry module's kernels for them. In
         addition to the general `Eigen/src/**` rules:
         - **Guard intrinsics by ISA macro.** Each intrinsic must be wrapped
           in its own `EIGEN_VECTORIZE_*` `#ifdef` — being inside `arch/AVX/`

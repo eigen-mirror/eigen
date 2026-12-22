@@ -337,10 +337,196 @@ static void test_identity_shuffling_without_impl_packet_access() {
   const Eigen::TensorRef<const Tensor<T, 3, DataLayout>> ref(tensor);
   array<ptrdiff_t, 3> identity{{0, 1, 2}};
 
-  Tensor<T, 3, DataLayout> result = ref.shuffle(identity);
+  // Adding zero passes a null destination pointer to the shuffle evaluator so the
+  // raw-buffer fast path does not bypass PacketLoader<..., false>.
+  Tensor<T, 3, DataLayout> result = ref.shuffle(identity) + tensor.constant(T(0));
   for (Index i = 0; i < result.size(); ++i) {
     VERIFY_IS_EQUAL(result.coeff(i), tensor.coeff(i));
   }
+}
+
+struct NonDefaultTrivialScalar {
+  int v;
+  explicit NonDefaultTrivialScalar(int x) : v(x) {}
+  bool operator==(const NonDefaultTrivialScalar& other) const { return v == other.v; }
+};
+
+inline std::ostream& operator<<(std::ostream& os, const NonDefaultTrivialScalar& s) { return os << s.v; }
+
+template <typename T>
+static T make_test_val(Index i) {
+  return static_cast<T>((i * 37 + 11) % 251);
+}
+
+template <>
+std::complex<double> make_test_val<std::complex<double>>(Index i) {
+  return std::complex<double>(static_cast<double>((i * 13 + 3) % 97), static_cast<double>((i * 29 + 5) % 89));
+}
+
+template <>
+std::string make_test_val<std::string>(Index i) {
+  return "v" + std::to_string(i);
+}
+
+template <typename T, int N, int DataLayout>
+static void check_raw_shuffle(const DSizes<Index, N>& dims, const array<int, N>& perm) {
+  DSizes<Index, N> out_dims;
+  for (int i = 0; i < N; ++i) out_dims[i] = dims[perm[i]];
+
+  const Index total = dims.TotalSize();
+  const T kGuard = make_test_val<T>(999);
+  std::vector<T> in_buf(static_cast<size_t>(total + 4), kGuard);
+  std::vector<T> out_buf(static_cast<size_t>(total + 4), kGuard);
+  for (Index i = 0; i < total; ++i) in_buf[static_cast<size_t>(i + 1)] = make_test_val<T>(i);
+
+  Eigen::TensorMap<Eigen::Tensor<const T, N, DataLayout>> in_map(in_buf.data() + 1, dims);
+  Eigen::TensorMap<Eigen::Tensor<T, N, DataLayout>> out_map(out_buf.data() + 1, out_dims);
+  out_map = in_map.shuffle(perm);
+
+  array<Index, N> in_strides, out_strides;
+  const bool rm = (DataLayout == RowMajor);
+  in_strides[rm ? N - 1 : 0] = 1;
+  out_strides[rm ? N - 1 : 0] = 1;
+  for (int k = 1; k < N; ++k) {
+    const int d = rm ? (N - 1 - k) : k;
+    const int prev = rm ? (d + 1) : (d - 1);
+    in_strides[d] = in_strides[prev] * dims[prev];
+    out_strides[d] = out_strides[prev] * out_dims[prev];
+  }
+  for (Index o = 0; o < total; ++o) {
+    Index rem = o, s = 0;
+    for (int k = 0; k < N; ++k) {
+      const int d = rm ? k : (N - 1 - k);
+      const Index coord = rem / out_strides[d];
+      rem -= coord * out_strides[d];
+      s += coord * in_strides[perm[d]];
+    }
+    VERIFY_IS_EQUAL(out_buf[static_cast<size_t>(o + 1)], in_buf[static_cast<size_t>(s + 1)]);
+  }
+  VERIFY_IS_EQUAL(out_buf[0], kGuard);
+  VERIFY_IS_EQUAL(out_buf[static_cast<size_t>(total + 1)], kGuard);
+}
+
+template <typename T, int DataLayout>
+static void check_2d_and_4d_raw() {
+  check_raw_shuffle<T, 2, DataLayout>(DSizes<Index, 2>(19, 23), array<int, 2>{1, 0});
+  for (int c = 2; c <= 5; ++c) {
+    check_raw_shuffle<T, 4, DataLayout>(DSizes<Index, 4>(2, c, 9, 11), array<int, 4>{0, 2, 3, 1});
+    check_raw_shuffle<T, 4, DataLayout>(DSizes<Index, 4>(2, 9, 11, c), array<int, 4>{0, 3, 1, 2});
+  }
+}
+
+template <int DataLayout>
+static void test_shuffling_raw_fast_path() {
+  check_raw_shuffle<uint16_t, 1, DataLayout>(DSizes<Index, 1>(19), array<int, 1>{0});
+  check_raw_shuffle<float, 3, DataLayout>(DSizes<Index, 3>(1, 1, 1), array<int, 3>{2, 0, 1});
+  check_2d_and_4d_raw<uint8_t, DataLayout>();
+  check_2d_and_4d_raw<uint16_t, DataLayout>();
+  check_2d_and_4d_raw<numext::int32_t, DataLayout>();
+  check_2d_and_4d_raw<float, DataLayout>();
+  check_2d_and_4d_raw<double, DataLayout>();
+  check_raw_shuffle<std::complex<double>, 2, DataLayout>(DSizes<Index, 2>(9, 11), array<int, 2>{1, 0});
+  check_raw_shuffle<std::string, 2, DataLayout>(DSizes<Index, 2>(9, 11), array<int, 2>{1, 0});
+
+  // Trivially copyable scalar without a default constructor must bypass staged stack tiles.
+  {
+    const DSizes<Index, 2> dims(9, 11);
+    const DSizes<Index, 2> out_dims(11, 9);
+    std::vector<NonDefaultTrivialScalar> in_buf;
+    std::vector<NonDefaultTrivialScalar> out_buf(static_cast<size_t>(dims.TotalSize()), NonDefaultTrivialScalar(-1));
+    in_buf.reserve(static_cast<size_t>(dims.TotalSize()));
+    for (int i = 0; i < static_cast<int>(dims.TotalSize()); ++i) in_buf.emplace_back(i * 7 + 3);
+    Eigen::TensorMap<Eigen::Tensor<const NonDefaultTrivialScalar, 2, DataLayout>> in_map(in_buf.data(), dims);
+    Eigen::TensorMap<Eigen::Tensor<NonDefaultTrivialScalar, 2, DataLayout>> out_map(out_buf.data(), out_dims);
+    out_map = in_map.shuffle(array<int, 2>{1, 0});
+    for (Index i = 0; i < 9; ++i)
+      for (Index j = 0; j < 11; ++j) VERIFY_IS_EQUAL(out_map(j, i), in_map(i, j));
+  }
+
+  for (int k = 2; k <= 4; ++k) {
+    check_raw_shuffle<float, 3, DataLayout>(DSizes<Index, 3>(17, k, k), array<int, 3>{0, 2, 1});
+    check_raw_shuffle<float, 3, DataLayout>(DSizes<Index, 3>(k, k, 17), array<int, 3>{1, 0, 2});
+    check_raw_shuffle<double, 3, DataLayout>(DSizes<Index, 3>(17, k, k), array<int, 3>{0, 2, 1});
+  }
+
+  // Cover sub-tile (5..7) strips, alignment peeling (offset +1 with 64-byte-multiple
+  // strides), page-strided 64x64 macro-blocks, and both combined (including single-axis
+  // peels and sizes that stay above 64 rows after peeling for 16-wide float tiles).
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(7, 73), array<int, 2>{1, 0});
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(73, 7), array<int, 2>{1, 0});
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(6, 137), array<int, 2>{1, 0});
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(137, 6), array<int, 2>{1, 0});
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(5, 128), array<int, 2>{1, 0});
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(64, 137), array<int, 2>{1, 0});
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(137, 64), array<int, 2>{1, 0});
+  check_raw_shuffle<float, 2, DataLayout>(DSizes<Index, 2>(7, 73), array<int, 2>{1, 0});
+  check_raw_shuffle<float, 2, DataLayout>(DSizes<Index, 2>(73, 7), array<int, 2>{1, 0});
+  check_raw_shuffle<float, 2, DataLayout>(DSizes<Index, 2>(6, 137), array<int, 2>{1, 0});
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(72, 128), array<int, 2>{1, 0});
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(72, 129), array<int, 2>{1, 0});
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(72, 512), array<int, 2>{1, 0});
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(144, 528), array<int, 2>{1, 0});
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(528, 144), array<int, 2>{1, 0});
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(145, 528), array<int, 2>{1, 0});
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(528, 145), array<int, 2>{1, 0});
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(144, 529), array<int, 2>{1, 0});
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(529, 144), array<int, 2>{1, 0});
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(73, 521), array<int, 2>{1, 0});
+  check_raw_shuffle<double, 2, DataLayout>(DSizes<Index, 2>(521, 73), array<int, 2>{1, 0});
+  check_raw_shuffle<float, 2, DataLayout>(DSizes<Index, 2>(72, 128), array<int, 2>{1, 0});
+  check_raw_shuffle<float, 2, DataLayout>(DSizes<Index, 2>(144, 1040), array<int, 2>{1, 0});
+  check_raw_shuffle<float, 2, DataLayout>(DSizes<Index, 2>(1040, 144), array<int, 2>{1, 0});
+  check_raw_shuffle<float, 2, DataLayout>(DSizes<Index, 2>(81, 1031), array<int, 2>{1, 0});
+  check_raw_shuffle<float, 2, DataLayout>(DSizes<Index, 2>(1031, 81), array<int, 2>{1, 0});
+  check_raw_shuffle<float, 2, DataLayout>(DSizes<Index, 2>(32, 1088), array<int, 2>{1, 0});
+  check_raw_shuffle<float, 2, DataLayout>(DSizes<Index, 2>(1088, 32), array<int, 2>{1, 0});
+  check_raw_shuffle<float, 2, DataLayout>(DSizes<Index, 2>(33, 1089), array<int, 2>{1, 0});
+  check_raw_shuffle<float, 2, DataLayout>(DSizes<Index, 2>(1089, 33), array<int, 2>{1, 0});
+
+  // Page-strided transposes whose fastest-varying middle axis shares a 64-byte
+  // cache line, covering peeled and unpeeled strips across both layouts
+  // (including outer axes and multi-axis middle loops).
+  check_raw_shuffle<float, 3, DataLayout>(DSizes<Index, 3>(128, 129, 8), array<int, 3>{2, 1, 0});
+  check_raw_shuffle<float, 3, DataLayout>(DSizes<Index, 3>(8, 129, 128), array<int, 3>{2, 1, 0});
+  check_raw_shuffle<float, 3, DataLayout>(DSizes<Index, 3>(131, 130, 9), array<int, 3>{2, 1, 0});
+  check_raw_shuffle<float, 3, DataLayout>(DSizes<Index, 3>(9, 130, 131), array<int, 3>{2, 1, 0});
+  check_raw_shuffle<float, 3, DataLayout>(DSizes<Index, 3>(131, 260, 4), array<int, 3>{2, 1, 0});
+  check_raw_shuffle<float, 3, DataLayout>(DSizes<Index, 3>(4, 260, 131), array<int, 3>{2, 1, 0});
+  check_raw_shuffle<float, 5, DataLayout>(DSizes<Index, 5>(2, 2, 80, 129, 8), array<int, 5>{0, 4, 1, 3, 2});
+  check_raw_shuffle<float, 5, DataLayout>(DSizes<Index, 5>(8, 129, 80, 2, 2), array<int, 5>{2, 1, 3, 0, 4});
+  check_raw_shuffle<float, 5, DataLayout>(DSizes<Index, 5>(2, 2, 88, 130, 8), array<int, 5>{0, 4, 1, 3, 2});
+  check_raw_shuffle<float, 5, DataLayout>(DSizes<Index, 5>(8, 130, 88, 2, 2), array<int, 5>{2, 1, 3, 0, 4});
+  check_raw_shuffle<double, 3, DataLayout>(DSizes<Index, 3>(64, 130, 4), array<int, 3>{2, 1, 0});
+  check_raw_shuffle<double, 3, DataLayout>(DSizes<Index, 3>(4, 130, 64), array<int, 3>{2, 1, 0});
+  check_raw_shuffle<double, 3, DataLayout>(DSizes<Index, 3>(67, 130, 5), array<int, 3>{2, 1, 0});
+  check_raw_shuffle<double, 3, DataLayout>(DSizes<Index, 3>(5, 130, 67), array<int, 3>{2, 1, 0});
+
+  check_raw_shuffle<float, 4, DataLayout>(DSizes<Index, 4>(1, 7, 1, 13), array<int, 4>{3, 1, 0, 2});
+  check_raw_shuffle<uint16_t, 5, DataLayout>(DSizes<Index, 5>(2, 3, 4, 5, 6), array<int, 5>{3, 0, 4, 1, 2});
+  check_raw_shuffle<float, 3, DataLayout>(DSizes<Index, 3>(5, 11, 7), array<int, 3>{0, 2, 1});
+  check_raw_shuffle<float, 3, DataLayout>(DSizes<Index, 3>(5, 11, 7), array<int, 3>{1, 0, 2});
+
+  // Identity shuffle in-place and overlapping .eval() fallback.
+  Eigen::Tensor<int, 2, DataLayout> self(4, 6);
+  for (Index i = 0; i < self.size(); ++i) self.data()[i] = static_cast<int>(i);
+  self = self.shuffle(array<int, 2>{0, 1});
+  for (Index i = 0; i < self.size(); ++i) VERIFY_IS_EQUAL(self.data()[i], static_cast<int>(i));
+
+  std::vector<int> shared(64);
+  for (int i = 0; i < 64; ++i) shared[static_cast<size_t>(i)] = i;
+  Eigen::TensorMap<Eigen::Tensor<int, 2, DataLayout>> src_view(shared.data(), 4, 6);
+  Eigen::TensorMap<Eigen::Tensor<int, 2, DataLayout>> dst_view(shared.data() + 12, 6, 4);
+  Eigen::Tensor<int, 2, DataLayout> src_copy = src_view;
+  dst_view = src_view.shuffle(array<int, 2>{1, 0}).eval();
+  for (int i = 0; i < 4; ++i)
+    for (int j = 0; j < 6; ++j) VERIFY_IS_EQUAL(dst_view(j, i), src_copy(i, j));
+
+  // Non-identity singleton permutation over identical storage hits the overlap fallback directly.
+  Eigen::TensorMap<Eigen::Tensor<int, 4, DataLayout>> ov_src(shared.data(), 1, 4, 1, 6);
+  Eigen::TensorMap<Eigen::Tensor<int, 4, DataLayout>> ov_dst(shared.data(), 1, 1, 4, 6);
+  Eigen::Tensor<int, 4, DataLayout> ov_expected = ov_src;
+  ov_dst = ov_src.shuffle(array<int, 4>{0, 2, 1, 3});
+  for (Index i = 0; i < ov_dst.size(); ++i) VERIFY_IS_EQUAL(ov_dst.data()[i], ov_expected.data()[i]);
 }
 
 EIGEN_DECLARE_TEST(tensor_shuffling) {
@@ -362,4 +548,6 @@ EIGEN_DECLARE_TEST(tensor_shuffling) {
   CALL_SUBTEST((test_shuffling_packet_paths<double, RowMajor>()));
   CALL_SUBTEST((test_identity_shuffling_without_impl_packet_access<float, ColMajor>()));
   CALL_SUBTEST((test_identity_shuffling_without_impl_packet_access<float, RowMajor>()));
+  CALL_SUBTEST(test_shuffling_raw_fast_path<ColMajor>());
+  CALL_SUBTEST(test_shuffling_raw_fast_path<RowMajor>());
 }

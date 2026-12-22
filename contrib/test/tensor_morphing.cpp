@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "tensor_overflow_test_helpers.h"
 
 #include <Eigen/Tensor>
 
@@ -646,7 +647,25 @@ static void test_empty_slice() {
 // The type/layout sweeps reach CALL_SUBTEST_N through CALL_SUBTESTS_TYPES_LAYOUTS,
 // which the configure-time suffix scan cannot see; list the parts explicitly.
 // EIGEN_SUFFIXES;1;2;3;4;5;6;7;8
+// The product of the new extents must not wrap around to the input's size.
+template <int DataLayout>
+static void test_reshape_extent_overflow() {
+#ifdef EIGEN_EXCEPTIONS
+  using IntTensor = Tensor<float, 2, DataLayout, int>;
+  const auto rejected = [](const auto& input, int rows, int cols) {
+    return evaluator_rejects_extents(input.reshape(array<int, 2>{{rows, cols}}));
+  };
+  const IntTensor column(65536, 1);
+  VERIFY(!rejected(column, 1, 65536));
+  VERIFY(rejected(column, 65536, 65537));  // 2^32 + 2^16 wraps to the input's 2^16 coefficients
+  const IntTensor empty(0, 3);
+  VERIFY(rejected(empty, 65536, 65536));  // 2^32 wraps to zero
+#endif
+}
+
 EIGEN_DECLARE_TEST(tensor_morphing) {
+  CALL_SUBTEST_1(test_reshape_extent_overflow<ColMajor>());
+  CALL_SUBTEST_1(test_reshape_extent_overflow<RowMajor>());
   CALL_SUBTEST_1(test_simple_reshape<void>());
   CALL_SUBTEST_1(test_static_reshape<void>());
   CALL_SUBTEST_1(test_reshape_as_lvalue<void>());

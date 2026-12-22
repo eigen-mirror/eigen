@@ -301,17 +301,19 @@ void sme_gemv_panels() {
           const Mat storage = (Scalar(4) * Mat::Random(rows + lda_padding, cols)).array().round().matrix();
           const auto a = storage.topRows(rows);
           const Vec x = (Scalar(4) * Vec::Random(cols)).array().round().matrix();
+          Vec reference(rows);
+          for (Index i = 0; i < rows; ++i) {
+            Scalar sum(0);
+            for (Index j = 0; j < cols; ++j) sum += a(i, j) * x[j];
+            reference[i] = sum;
+          }
           for (Index offset = 0; offset < padding; ++offset) {
             for (Scalar alpha : {Scalar(0.75), Scalar(-2), Scalar(0)}) {
               Vec y_storage = (Scalar(4) * Vec::Random(rows + 2 * padding)).array().round().matrix();
               const Vec before = y_storage;
               auto y = y_storage.segment(offset, rows);
               y.noalias() += alpha * a * x;
-              for (Index i = 0; i < rows; ++i) {
-                Scalar sum(0);
-                for (Index j = 0; j < cols; ++j) sum += a(i, j) * x[j];
-                VERIFY_IS_EQUAL(y[i], before[offset + i] + alpha * sum);
-              }
+              for (Index i = 0; i < rows; ++i) VERIFY_IS_EQUAL(y[i], before[offset + i] + alpha * reference[i]);
               VERIFY(y_storage.head(offset) == before.head(offset));
               VERIFY(y_storage.tail(2 * padding - offset) == before.tail(2 * padding - offset));
             }
@@ -461,6 +463,10 @@ void sme_gemv_scaled_range() {
     setCpuCacheSizes(cache, l2, l3);
     const Index lanes = internal::sme_packet_traits<Scalar>::size();
     for (Index rows : {4 * lanes, 4 * lanes + 1, 8 * lanes, 12 * lanes + 1, 24 * lanes + 1, Index(256), Index(257)}) {
+#ifndef EIGEN_USE_BLAS
+      // At SVL 128 the first two shapes have columns shorter than the SME dispatch minimum.
+      if (rows < Index(internal::kSmeGemvMinColumnBytes / sizeof(Scalar))) continue;
+#endif
       // At SVL 512 and 512 columns a one-chunk block has 8 sets; a window's 128 unscaled columns would overflow.
       for (Index cols : {128, 129, 512}) {
 #ifndef EIGEN_USE_BLAS

@@ -315,7 +315,7 @@ void hessenberg_decomposition_inplace(MatrixType& matA, CoeffVectorType& hCoeffs
     auto householder = matA.col(i).tail(remainingSize);
     const RealScalar tailSqNorm =
         remainingSize == 1 ? RealScalar(0) : householder.tail(remainingSize - 1).unwind().squaredNorm();
-    const RealScalar tol = (std::numeric_limits<RealScalar>::min)();
+    const RealScalar tol = internal::min_or_zero<RealScalar>();
     // Preserve negligible subdiagonal entries instead of rotating them into much larger matrix coefficients.  The
     // latter can erase small eigenvalues through cancellation even though the reflector itself is accurate.
     // Negligible means |tail|_inf <= sqrt(tol) * m and |Im head| <= sqrt(tol) * m, for the largest component m of the

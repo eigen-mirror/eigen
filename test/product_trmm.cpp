@@ -421,13 +421,21 @@ EIGEN_DECLARE_TEST(product_trmm) {
   CALL_SUBTEST_11((trmm<float, Lower, ColMajor, ColMajor, ColMajor>(6, 6, 6)));
   CALL_SUBTEST_14((trmm<std::complex<double>, Upper, RowMajor, ColMajor, RowMajor>(1, 1, 1)));
   CALL_SUBTEST_12((trmm<double, Upper, ColMajor, ColMajor, ColMajor>(EIGEN_TEST_MAX_SIZE, EIGEN_TEST_MAX_SIZE, 1)));
-  // Trapezoids spanning several depth blocks, with partial diagonal panels and packet tails.
-  CALL_SUBTEST_11((trmm<float, Lower, ColMajor, ColMajor, ColMajor>(513, 521, 517)));
-  CALL_SUBTEST_12((trmm<double, Upper, RowMajor, RowMajor, RowMajor>(521, 513, 517)));
-  CALL_SUBTEST_21((trmm<float, UnitLower, ColMajor, RowMajor, RowMajor>(521, 513, 517)));
-  CALL_SUBTEST_22((trmm<double, UnitUpper, RowMajor, ColMajor, ColMajor>(513, 521, 517)));
-  CALL_SUBTEST_31((trmm<float, StrictlyUpper, ColMajor, ColMajor, ColMajor>(521, 513, 517)));
-  CALL_SUBTEST_32((trmm<double, StrictlyLower, RowMajor, RowMajor, RowMajor>(513, 521, 517)));
+  // Trapezoids spanning several depth blocks, with partial diagonal panels and packet tails. AVX512 switches float
+  // and double to longer depth blocks once the result has 512 rows and columns. Elsewhere half that size still spans
+  // several depth blocks of the suite's reduced cache model.
+#ifdef EIGEN_VECTORIZE_AVX512
+  const int n = 512;
+#else
+  const int n = 256;
+#endif
+  TEST_SET_BUT_UNUSED_VARIABLE(n);
+  CALL_SUBTEST_11((trmm<float, Lower, ColMajor, ColMajor, ColMajor>(n + 1, n + 9, n + 5)));
+  CALL_SUBTEST_12((trmm<double, Upper, RowMajor, RowMajor, RowMajor>(n + 9, n + 1, n + 5)));
+  CALL_SUBTEST_21((trmm<float, UnitLower, ColMajor, RowMajor, RowMajor>(n + 9, n + 1, n + 5)));
+  CALL_SUBTEST_22((trmm<double, UnitUpper, RowMajor, ColMajor, ColMajor>(n + 1, n + 9, n + 5)));
+  CALL_SUBTEST_31((trmm<float, StrictlyUpper, ColMajor, ColMajor, ColMajor>(n + 9, n + 1, n + 5)));
+  CALL_SUBTEST_32((trmm<double, StrictlyLower, RowMajor, RowMajor, RowMajor>(n + 1, n + 9, n + 5)));
   CALL_SUBTEST_11((trmm_maps<Lower, Matrix<float, 24, 20>, Matrix<float, 20, 16>, Matrix<float, 24, 16>>(24, 20, 16)));
   // Upper trapezoids filling the inline blockB, with a packed triangle (depth^2 scalars) that ends off a packet
   // boundary, so the general panel after it is moved forward to realign. Large enough (rows + depth + cols >=

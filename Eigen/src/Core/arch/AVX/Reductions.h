@@ -57,6 +57,12 @@ EIGEN_STRONG_INLINE bool predux_any(const Packet8i& a) {
 #endif
 }
 
+template <>
+EIGEN_STRONG_INLINE Index predux_count(const Packet8i& a) {
+  Packet8i is_zero = pcmp_eq(a, pzero(a));
+  return 8 - Index(popcount(static_cast<unsigned int>(_mm256_movemask_ps(_mm256_castsi256_ps(is_zero)))));
+}
+
 /* -- -- -- -- -- -- -- -- -- -- -- -- Packet8ui -- -- -- -- -- -- -- -- -- -- -- -- */
 
 template <>
@@ -94,6 +100,11 @@ EIGEN_STRONG_INLINE bool predux_any(const Packet8ui& a) {
 #else
   return _mm256_movemask_ps(_mm256_castsi256_ps(a)) != 0x0;
 #endif
+}
+
+template <>
+EIGEN_STRONG_INLINE Index predux_count(const Packet8ui& a) {
+  return predux_count(Packet8i(a));
 }
 
 #ifdef EIGEN_VECTORIZE_AVX2
@@ -266,6 +277,13 @@ EIGEN_STRONG_INLINE Index predux_count(const Packet4d& a) {
   return Index(popcount(mask));
 }
 
+// Counts the nonzero lanes of half or bfloat16. a + a drops the sign bit, so +-0 are the only zero lanes; movemask_epi8
+// yields two bits per lane.
+EIGEN_STRONG_INLINE Index predux_count_float16(const __m128i& a) {
+  __m128i is_zero = _mm_cmpeq_epi16(_mm_add_epi16(a, a), _mm_setzero_si128());
+  return 8 - Index(popcount(static_cast<unsigned int>(_mm_movemask_epi8(is_zero)))) / 2;
+}
+
 /* -- -- -- -- -- -- -- -- -- -- -- -- Packet8h -- -- -- -- -- -- -- -- -- -- -- -- */
 #ifndef EIGEN_VECTORIZE_AVX512FP16
 
@@ -312,6 +330,11 @@ EIGEN_STRONG_INLINE half predux_max<PropagateNaN>(const Packet8h& a) {
 template <>
 EIGEN_STRONG_INLINE bool predux_any(const Packet8h& a) {
   return _mm_movemask_epi8(a) != 0;
+}
+
+template <>
+EIGEN_STRONG_INLINE Index predux_count(const Packet8h& a) {
+  return predux_count_float16(a);
 }
 #endif  // EIGEN_VECTORIZE_AVX512FP16
 
@@ -360,6 +383,11 @@ EIGEN_STRONG_INLINE bfloat16 predux_max<PropagateNaN>(const Packet8bf& a) {
 template <>
 EIGEN_STRONG_INLINE bool predux_any(const Packet8bf& a) {
   return _mm_movemask_epi8(a) != 0;
+}
+
+template <>
+EIGEN_STRONG_INLINE Index predux_count(const Packet8bf& a) {
+  return predux_count_float16(a);
 }
 
 }  // end namespace internal

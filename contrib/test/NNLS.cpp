@@ -450,8 +450,8 @@ template <typename = void>
 void test_nnls_special_case_solves_in_n_iterations() {
   // The particular NNLS algorithm that is implemented starts with all variables
   // in the active set and then adds one variable to the inactive set each iteration.
-  // This test builds a system where all variables are inactive at the solution,
-  // so it should take 'n' iterations to get there.
+  // With orthogonal columns, adding a variable leaves the previous coefficients positive.
+  // A positive final solution alone does not rule out intermediate removals and extra solves.
   //
   // If the implementation changes to another algorithm that does not have this property,
   // then this test will need to change (e.g. starting from all constraints inactive,
@@ -459,23 +459,21 @@ void test_nnls_special_case_solves_in_n_iterations() {
 
   const Index n = 10;
   const Index m = 3 * n;
-  // With high probability, this is full column rank, which we need for uniqueness.
-  const MatrixXd A = MatrixXd::Random(m, n);
+  const MatrixXd A = MatrixXd::Identity(m, n);
   const VectorXd x = VectorXd::Random(n).cwiseAbs().array() + 1;  // all positive.
   const VectorXd b = A * x;
 
   NNLS<MatrixXd> nnls(A);
-  nnls.solve(b);
+  const VectorXd solution = nnls.solve(b);
 
   VERIFY_IS_EQUAL(nnls.info(), ComputationInfo::Success);
+  VERIFY_IS_APPROX(solution, x);
   VERIFY(nnls.iterations() == n);
 }
 
 template <typename = void>
 void test_nnls_returns_NoConvergence_when_maxIterations_is_too_low() {
-  // Using the special case that takes `n` iterations,
-  // from `test_nnls_special_case_solves_in_n_iterations`,
-  // we can set max iterations too low and that should cause the solve to fail.
+  // A strictly positive solution requires at least n iterations.
 
   const Index n = 10;
   const Index m = 3 * n;

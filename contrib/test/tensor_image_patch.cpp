@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "tensor_overflow_test_helpers.h"
 
 #include <Eigen/Tensor>
 
@@ -1212,7 +1213,130 @@ void test_patch_count_beyond_float_precision() {
   VERIFY_IS_EQUAL(Evaluator(patches, DefaultDevice()).dimensions()[3], cols);
 }
 
+// extract_image_patches() on int-indexed TensorMaps over a single dummy coefficient: only the evaluator's
+// constructor runs, so no memory is needed for the large shapes.
+template <int DataLayout>
+static void test_patch_extent_overflow() {
+#ifdef EIGEN_EXCEPTIONS
+  using IntMap = TensorMap<Tensor<float, 4, DataLayout, int>>;
+  float dummy = 0.0f;
+  constexpr bool col_major = DataLayout == ColMajor;
+  // Dimensions are (depth, rows, cols, batch) in column-major order and reversed in row-major order.
+  const auto image = [&](int depth, int rows, int cols, int batch) {
+    return col_major ? IntMap(&dummy, depth, rows, cols, batch) : IntMap(&dummy, batch, cols, rows, depth);
+  };
+  const int half = 1 << 29;
+
+  // The number of patches times the patch size does not fit an int, although every extent does.
+  const IntMap input = image(1000, 200, 200, 1);
+  VERIFY(!evaluator_rejects_extents(input.extract_image_patches(2, 2, 1, 1, 1, 1, PADDING_VALID)));
+  VERIFY(evaluator_rejects_extents(input.extract_image_patches(100, 100, 1, 1, 1, 1, PADDING_VALID)));
+  // So does the number of patches alone: the output rows and columns fit, their product does not.
+  const IntMap tiny = image(1, 3, 3, 1);
+  VERIFY(evaluator_rejects_extents(tiny.extract_image_patches(1, 1, 1, 1, 1, 1, 1, 1, half, half, half, half, 0.0f)));
+  // The number of rows itself does not fit.
+  VERIFY(evaluator_rejects_extents(tiny.extract_image_patches(1, 1, 1, 1, 1, 1, 1, 1, 1 << 30, 1 << 30, 0, 0, 0.0f)));
+  // Same padding: 40000 x 40000 positions fit an int, twice as many coefficients do not.
+  const IntMap wide = image(1, 40000, 40000, 1);
+  VERIFY(!evaluator_rejects_extents(wide.extract_image_patches(1, 1, 1, 1, 1, 1, PADDING_SAME)));
+  VERIFY(evaluator_rejects_extents(wide.extract_image_patches(1, 2, 1, 1, 1, 1, PADDING_SAME)));
+
+  // The effective size of an inflated input, (rows - 1) * inflate + 1, and of a dilated patch.
+  const IntMap thin = image(1, 3, 1, 1);
+  VERIFY(evaluator_rejects_extents(thin.extract_image_patches(1, 1, 1, 1, 1, 1, 1 << 30, 1, 0, 0, 0, 0, 0.0f)));
+  VERIFY(!evaluator_rejects_extents(thin.extract_image_patches(1, 1, 1, 1, 1, 1, 1 << 29, 1, 0, 0, 0, 0, 0.0f)));
+  VERIFY(evaluator_rejects_extents(thin.extract_image_patches(3, 1, 1, 1, 1 << 30, 1, PADDING_VALID)));
+#endif
+}
+
+// A window count equal to the largest Index is representable, and one more is not.
+template <int DataLayout>
+static void test_patch_count_at_index_limit() {
+#ifdef EIGEN_EXCEPTIONS
+  float dummy = 0.0f;
+  constexpr bool col_major = DataLayout == ColMajor;
+  const auto check = [&](auto index_type_tag) {
+    using Idx = decltype(index_type_tag);
+    using Map = TensorMap<Tensor<float, 4, DataLayout, Idx>>;
+    const Idx highest = (std::numeric_limits<Idx>::max)();
+    const auto image = [&](Idx rows) { return col_major ? Map(&dummy, 1, rows, 1, 1) : Map(&dummy, 1, 1, rows, 1); };
+    // One patch per row, so the count is exactly rows.
+    VERIFY(!evaluator_rejects_extents(image(highest - 1).extract_image_patches(1, 1, 1, 1, 1, 1, PADDING_VALID)));
+    VERIFY(!evaluator_rejects_extents(image(highest).extract_image_patches(1, 1, 1, 1, 1, 1, PADDING_VALID)));
+    VERIFY(!evaluator_rejects_extents(image(highest).extract_image_patches(1, 1, 1, 1, 1, 1, PADDING_SAME)));
+    // A row of padding gives highest + 1 positions. With a stride of 2 they are (highest + 1) / 2, and the last
+    // one starts at row highest - 1.
+    VERIFY(evaluator_rejects_extents(image(highest).extract_image_patches(1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0.0f)));
+    VERIFY(evaluator_rejects_extents(image(highest).extract_image_patches(1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 0.0f)));
+    VERIFY(!evaluator_rejects_extents(image(highest).extract_image_patches(1, 1, 2, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0.0f)));
+    // Padding that a crop on the other side cancels: highest - 1 + (-2) + 3 rows.
+    VERIFY(!evaluator_rejects_extents(
+        image(highest - 1).extract_image_patches(1, 1, 1, 1, 1, 1, 1, 1, -2, 3, 0, 0, 0.0f)));
+    VERIFY(!evaluator_rejects_extents(
+        image(highest - 1).extract_image_patches(1, 1, 1, 1, 1, 1, 1, 1, 3, -2, 0, 0, 0.0f)));
+    // A stride that is not positive has no count.
+    VERIFY(evaluator_rejects_extents(image(4).extract_image_patches(1, 1, 0, 1, 1, 1, PADDING_VALID)));
+  };
+  check(short());
+  check(int());
+  check(Index());  // 64 bits by default, where a double cannot hold the count
+#endif
+}
+
+// Window counts are exact beyond 2^53, where a double is not.
+void test_patch_count_beyond_double_precision() {
+  if (sizeof(Index) < 8) return;
+  using Map = TensorMap<Tensor<float, 4, ColMajor>>;
+  const Index k = Index(1) << 53;
+  float dummy = 0.0f;  // Only the dimensions are queried, nothing is read.
+  const auto count = [](const auto& patches) { return evaluator_extent(patches, 3); };
+  // Two rows inflated by k are k + 1 rows, and a patch of two rows dilated by k - 1 covers k of them.
+  const Map pair(&dummy, 1, 2, 1, 1);
+  VERIFY_IS_EQUAL(count(pair.extract_image_patches(2, 1, 1, 1, k - 1, 1, k, 1, 0, 0, 0, 0, 0.0f)), Index(2));
+  const Map tall(&dummy, 1, k + 1, 1, 1);
+  VERIFY_IS_EQUAL(count(tall.extract_image_patches(2, 1, 1, 1, k - 1, 1, PADDING_VALID)), Index(2));
+  VERIFY_IS_EQUAL(count(tall.extract_image_patches(1, 1, 1, 1, 1, 1, PADDING_VALID)), k + 1);
+  VERIFY_IS_EQUAL(count(tall.extract_image_patches(1, 1, 2, 1, 1, 1, PADDING_SAME)), k / 2 + 1);
+  // 2 + highest rows do not fit an Index, but the rows left by the crop do: one more than the highest - 1 rows of
+  // the dilated patch, which has two positions, then as many, which has one.
+  const Index highest = (std::numeric_limits<Index>::max)();
+  VERIFY_IS_EQUAL(count(pair.extract_image_patches(2, 1, 1, 1, highest - 2, 1, 1, 1, highest, -2, 0, 0, 0.0f)),
+                  Index(2));
+  VERIFY_IS_EQUAL(count(pair.extract_image_patches(2, 1, 1, 1, highest - 2, 1, 1, 1, highest, -3, 0, 0, 0.0f)),
+                  Index(1));
+}
+
+// With an unsigned Index, the patches equal those of a signed one, also where the last window ends inside the input
+// and the padding computed from it would be negative.
+void test_patch_unsigned_index() {
+  using Signed = Tensor<float, 4, ColMajor, std::ptrdiff_t>;
+  using Unsigned = Tensor<float, 4, ColMajor, std::size_t>;
+  const auto check = [](int rows, int patch, int stride, PaddingType padding_type) {
+    Signed input(1, rows, rows + 1, 1);  // (depth, rows, cols, batch)
+    for (std::ptrdiff_t i = 0; i < input.size(); ++i) input.data()[i] = float(i + 1);
+    Unsigned unsigned_input(1, rows, rows + 1, 1);
+    std::copy(input.data(), input.data() + input.size(), unsigned_input.data());
+    const Tensor<float, 5, ColMajor, std::ptrdiff_t> expected =
+        input.extract_image_patches(patch, patch, stride, stride, 1, 1, padding_type);
+    const Tensor<float, 5, ColMajor, std::size_t> actual =
+        unsigned_input.extract_image_patches(patch, patch, stride, stride, 1, 1, padding_type);
+    for (int d = 0; d < 5; ++d) VERIFY_IS_EQUAL(std::ptrdiff_t(actual.dimension(d)), expected.dimension(d));
+    for (std::ptrdiff_t i = 0; i < expected.size(); ++i) VERIFY_IS_EQUAL(actual.data()[i], expected.data()[i]);
+  };
+  check(5, 2, 2, PADDING_VALID);  // the last window ends one row before the input does
+  check(5, 3, 1, PADDING_VALID);
+  check(5, 1, 3, PADDING_SAME);  // (2 - 1) * 3 + 1 - 5 < 0
+  check(5, 3, 1, PADDING_SAME);
+  check(6, 4, 2, PADDING_SAME);
+}
+
 EIGEN_DECLARE_TEST(tensor_image_patch) {
+  CALL_SUBTEST_13(test_patch_extent_overflow<ColMajor>());
+  CALL_SUBTEST_13(test_patch_extent_overflow<RowMajor>());
+  CALL_SUBTEST_13(test_patch_count_at_index_limit<ColMajor>());
+  CALL_SUBTEST_13(test_patch_count_at_index_limit<RowMajor>());
+  CALL_SUBTEST_13(test_patch_count_beyond_double_precision());
+  CALL_SUBTEST_13(test_patch_unsigned_index());
   CALL_SUBTEST_1(test_simple_patch());
   CALL_SUBTEST_2(test_patch_no_extra_dim());
   CALL_SUBTEST_3(test_patch_padding_valid());

@@ -627,7 +627,7 @@ EIGEN_DEVICE_FUNC ComputationInfo computeFromTridiagonal_impl(DiagType& diag, Su
   // below about sqrt(min) |block| inside a coupled graded chain are not accurate relative to themselves.
   // The floor is capped at eps^2, and at min() from below: in Eigen::half sqrt(min) = 8 eps would deflate a coupling of
   // a few eps, while eps^2 < min() leaves min(). The other types keep sqrt(min).
-  const RealScalar safmin = (std::numeric_limits<RealScalar>::min)();
+  const RealScalar safmin = internal::min_or_zero<RealScalar>();
   const RealScalar precision = NumTraits<RealScalar>::epsilon();
   const RealScalar considerAsZero =
       numext::maxi<RealScalar>(safmin, numext::mini<RealScalar>(numext::sqrt(safmin), precision * precision));

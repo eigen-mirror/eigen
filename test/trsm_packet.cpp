@@ -29,21 +29,23 @@ void trsm_packet_case(Index n, Index nrhs, Index inner, bool well_conditioned = 
   a.template triangularView<Mode>().template solveInPlace<Side>(x);
 
   // |A X - B| <= O(n*eps) * (|A|*|X| + |B|). The factor 8 covers blocked updates
-  // and the independent residual accumulation in wider precision.
-  const long double gamma = 8 * n * static_cast<long double>(NumTraits<Scalar>::epsilon());
+  // and the independent residual accumulation in wider precision. For float that is double: long double is
+  // software quad precision on AArch64.
+  using Wide = std::conditional_t<std::is_same<Scalar, float>::value, double, long double>;
+  const Wide gamma = 8 * n * static_cast<Wide>(NumTraits<Scalar>::epsilon());
   for (Index j = 0; j < cols; ++j) {
     for (Index i = 0; i < rows; ++i) {
-      long double sum = 0, scale = numext::abs(static_cast<long double>(b(i, j)));
+      Wide sum = 0, scale = numext::abs(static_cast<Wide>(b(i, j)));
       for (Index k = 0; k < n; ++k) {
         const Index r = Side == OnTheLeft ? i : k, c = Side == OnTheLeft ? k : j;
         if ((Mode & Lower) ? r < c : r > c) continue;
-        const long double t = r == c && (Mode & UnitDiag) ? 1 : static_cast<long double>(saved(r, c));
-        const long double v = Side == OnTheLeft ? static_cast<long double>(x(k, j)) : static_cast<long double>(x(i, k));
+        const Wide t = r == c && (Mode & UnitDiag) ? 1 : static_cast<Wide>(saved(r, c));
+        const Wide v = Side == OnTheLeft ? static_cast<Wide>(x(k, j)) : static_cast<Wide>(x(i, k));
         sum += t * v;
         scale += numext::abs(t * v);
       }
       VERIFY((numext::isfinite)(scale));
-      VERIFY(numext::abs(sum - static_cast<long double>(b(i, j))) <= gamma * scale);
+      VERIFY(numext::abs(sum - static_cast<Wide>(b(i, j))) <= gamma * scale);
     }
   }
   Vector expected = before;

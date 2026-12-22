@@ -39,6 +39,11 @@ namespace Eigen {
 // of tasks created during the evaluation. Consider an expression that is divided into 8 chunks. The
 // primary task 'a' creates tasks 'e' 'c' and 'b', and executes its portion of the expression at the bottom of the
 // tree. Likewise, task 'e' creates tasks 'g' and 'f', and executes its portion of the expression.
+//
+// The caller blocks until every task has finished, so an assignment started from a worker of the device's own pool
+// runs serially on that worker: if every worker blocked in such an assignment, no thread would be left to run the
+// scheduled halves, and the pool would deadlock. The threaded GEMM makes the same choice. An assignment from a
+// thread outside the pool, or from a worker of another pool, is split as usual.
 
 struct CoreThreadPoolDevice {
   using Task = std::function<void()>;
@@ -51,6 +56,8 @@ struct CoreThreadPoolDevice {
   template <int PacketSize>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE int calculateLevels(Index size, float cost) const {
     eigen_assert(cost >= 0.0f && "cost must be non-negative");
+    // Never block a worker of this pool on work that only this pool can run.
+    if (m_pool.CurrentThreadId() != -1) return 0;
     Index numOps = size / PacketSize;
     int actualThreads = numOps < m_pool.NumThreads() ? static_cast<int>(numOps) : m_pool.NumThreads();
     float totalCost = static_cast<float>(numOps) * cost;
@@ -124,8 +131,14 @@ struct CoreThreadPoolDevice {
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE void parallelFor(Index begin, Index end, UnaryFunctor& f, float cost) {
     Index size = end - begin;
     int maxLevel = calculateLevels<PacketSize>(size, cost);
+    if (maxLevel == 0) {
+      for (Index i = begin; i < end; i += PacketSize) f(i);
+      return;
+    }
     Barrier barrier(1 << maxLevel);
-    parallelForImpl<UnaryFunctor, PacketSize>(begin, end, f, barrier, maxLevel);
+    // The calling thread runs the first block after scheduling the others, and those use `barrier` and `f`. A throw
+    // there cannot unwind safely, so it terminates, as one from a scheduled block does.
+    [&]() noexcept { parallelForImpl<UnaryFunctor, PacketSize>(begin, end, f, barrier, maxLevel); }();
     barrier.Wait();
   }
 
@@ -136,8 +149,16 @@ struct CoreThreadPoolDevice {
     Index innerSize = innerEnd - innerBegin;
     Index size = outerSize * innerSize;
     int maxLevel = calculateLevels<PacketSize>(size, cost);
+    if (maxLevel == 0) {
+      for (Index outer = outerBegin; outer < outerEnd; outer++)
+        for (Index inner = innerBegin; inner < innerEnd; inner += PacketSize) f(outer, inner);
+      return;
+    }
     Barrier barrier(1 << maxLevel);
-    parallelForImpl<BinaryFunctor, PacketSize>(outerBegin, outerEnd, innerBegin, innerEnd, f, barrier, maxLevel);
+    // As in the unary overload, a throw on the calling thread terminates.
+    [&]() noexcept {
+      parallelForImpl<BinaryFunctor, PacketSize>(outerBegin, outerEnd, innerBegin, innerEnd, f, barrier, maxLevel);
+    }();
     barrier.Wait();
   }
 

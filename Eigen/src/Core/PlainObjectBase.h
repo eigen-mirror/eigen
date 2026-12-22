@@ -60,13 +60,20 @@ template <typename Scalar, typename OtherDerived>
 struct is_valid_dense_conversion<Scalar, ReturnByValue<OtherDerived>, true> : std::true_type {};
 
 // Storage sizes are products of nonnegative dimensions and must fit Index before allocation.
+// Signals overflow via throw_std_bad_alloc() and returns Index(0) on device passes where that call returns.
 EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE constexpr Index checked_matrix_size(Index rows, Index cols) {
 #if EIGEN_HAS_BUILTIN(__builtin_mul_overflow) && !defined(EIGEN_GPU_COMPILE_PHASE) && !defined(__SYCL_DEVICE_ONLY__)
   Index size = 0;
-  if (__builtin_mul_overflow(rows, cols, &size)) throw_std_bad_alloc();
+  if (__builtin_mul_overflow(rows, cols, &size)) {
+    throw_std_bad_alloc();
+    return Index(0);
+  }
   return size;
 #else
-  if (cols > 0 && rows > NumTraits<Index>::highest() / cols) throw_std_bad_alloc();
+  if (cols > 0 && rows > NumTraits<Index>::highest() / cols) {
+    throw_std_bad_alloc();
+    return Index(0);
+  }
   return rows * cols;
 #endif
 }

@@ -68,8 +68,9 @@ if ($EIGEN_CI_CTEST_LABEL -eq "gpu" -or $Env:CI_JOB_NAME -like "*:cuda*") {
 # Determine number of processors for parallel tests.
 $NPROC=${Env:NUMBER_OF_PROCESSORS}
 
-# Total attempts for flaky tests, matching test.linux.script.sh.  No job sets
-# this, and an empty value made the retry below spell "until-pass:", which ctest
+# Total attempts for flaky tests, matching test.linux.script.sh: 0 disables the
+# retry, so a failed first attempt fails the job.  No job sets this, and an
+# empty value made the retry below spell "until-pass:", which ctest
 # rejects as a usage error -- so the retry never ran and its exit status masked
 # the test failure that triggered it.
 if (-Not ${EIGEN_CI_CTEST_REPEAT}) { $EIGEN_CI_CTEST_REPEAT = 3 }
@@ -111,6 +112,11 @@ if ($exit_code -eq 0) {
 }
 elseif ($failed_logs.Count -eq 0) {
   Write-Host "Initial tests failed with exit code $exit_code and listed no failed test. Not retrying."
+}
+# A string comparison, as in test.linux.script.sh.  ctest reads until-pass:0 as
+# one retry, so 0 must not reach it.
+elseif ("$EIGEN_CI_CTEST_REPEAT" -eq "0") {
+  Write-Host "Initial tests failed with exit code $exit_code. This job does not retry failed tests."
 }
 else {
   Write-Host "Initial tests failed with exit code $exit_code. Retrying up to $EIGEN_CI_CTEST_REPEAT times..."

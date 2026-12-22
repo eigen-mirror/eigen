@@ -43,7 +43,9 @@ struct inner_product_evaluator {
 
   static constexpr bool Vectorize =
       bool(LhsFlags & RhsFlags & PacketAccessBit) && Func::PacketAccess &&
-      ((MaxSizeAtCompileTime == Dynamic) || (unpacket_traits<Packet>::size <= MaxSizeAtCompileTime));
+      ((MaxSizeAtCompileTime == Dynamic) || (unpacket_traits<Packet>::size <= MaxSizeAtCompileTime)) &&
+      !reads_in_scalars<Scalar>(SizeAtCompileTime, unpacket_traits<Packet>::size, MaxSizeAtCompileTime,
+                                int(evaluator<Lhs>::CoeffReadCost) + int(evaluator<Rhs>::CoeffReadCost));
 
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE explicit inner_product_evaluator(const Lhs& lhs, const Rhs& rhs,
                                                                          Func func = Func())

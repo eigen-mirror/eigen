@@ -52,9 +52,16 @@
 
 #ifndef EIGEN_VECTORIZE_GENERIC
 // TODO(rmlarsen): Make these work with generic vectorization if possible.
-// Use the SSE optimized version whenever possible.
+// Kernels in the packet API, on 128-bit packets.
 #if (defined EIGEN_VECTORIZE_SSE) || (defined EIGEN_VECTORIZE_NEON)
-#include "src/Geometry/arch/Geometry_SIMD.h"
+#include "src/Geometry/arch/Default/Geometry.h"
+#endif
+// Kernels on packets that one backend has. They specialize templates of the headers above.
+#ifdef EIGEN_VECTORIZE_AVX
+#include "src/Geometry/arch/AVX/Geometry.h"
+#endif
+#ifdef EIGEN_VECTORIZE_AVX512
+#include "src/Geometry/arch/AVX512/Geometry.h"
 #endif
 #endif
 // IWYU pragma: end_exports

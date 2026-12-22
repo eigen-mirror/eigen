@@ -96,7 +96,10 @@ class IncompleteCholesky : public SparseSolverBase<IncompleteCholesky<Scalar, Up
    * or a call to compute() or analyzePattern().
    *
    * \returns \c Success if computation was successful,
-   *          \c NumericalIssue if the matrix appears to be negative.
+   *          \c NumericalIssue if the matrix appears to be negative, or if the previous computation threw,
+   *          \c InvalidInput if factorize() followed an analyzePattern() that threw.
+   *
+   * Unless factorize() reported \c Success, solve() asserts, and where assertions are off the solution is zero.
    */
   ComputationInfo info() const {
     eigen_assert(m_isInitialized && "IncompleteCholesky is not initialized.");
@@ -111,6 +114,12 @@ class IncompleteCholesky : public SparseSolverBase<IncompleteCholesky<Scalar, Up
    */
   template <typename MatrixType>
   void analyzePattern(const MatrixType& mat) {
+    // The previous analysis and factorization end here, also if an allocation below throws.
+    m_isInitialized = true;
+    m_analysisIsOk = false;
+    m_factorizationIsOk = false;
+    m_info = NumericalIssue;
+
     OrderingType ord;
     PermutationType pinv;
     ord(mat.template selfadjointView<UpLo>(), pinv);
@@ -120,7 +129,6 @@ class IncompleteCholesky : public SparseSolverBase<IncompleteCholesky<Scalar, Up
       m_perm.resize(0);
     m_L.resize(mat.rows(), mat.cols());
     m_analysisIsOk = true;
-    m_isInitialized = true;
     m_info = Success;
   }
 
@@ -150,6 +158,11 @@ class IncompleteCholesky : public SparseSolverBase<IncompleteCholesky<Scalar, Up
   template <typename Rhs, typename Dest>
   void _solve_impl(const Rhs& b, Dest& x) const {
     eigen_assert(m_factorizationIsOk && "factorize() should be called first");
+    // Where assertions are off: the factor and scaling of a computation that threw can disagree in size.
+    if (!m_factorizationIsOk) {
+      x.setZero();
+      return;
+    }
     if (m_perm.rows() == b.rows())
       x = m_perm * b;
     else
@@ -205,6 +218,15 @@ template <typename Scalar, int UpLo_, typename OrderingType>
 template <typename MatrixType_>
 void IncompleteCholesky<Scalar, UpLo_, OrderingType>::factorize(const MatrixType_& mat) {
   eigen_assert(m_analysisIsOk && "analyzePattern() should be called first");
+
+  // The previous factorization ends here, also if an allocation below throws.
+  m_factorizationIsOk = false;
+  m_info = NumericalIssue;
+  // Where assertions are off: an analysis that threw leaves nothing consistent to factorize with.
+  if (!m_analysisIsOk) {
+    m_info = InvalidInput;
+    return;
+  }
 
   // Dropping strategy : Keep only the p largest elements per column, where p is the number of elements in the column of
   // the original matrix. Other strategies will be added
@@ -279,8 +301,6 @@ void IncompleteCholesky<Scalar, UpLo_, OrderingType>::factorize(const MatrixType
 
   m_shift = RealScalar(0);
   if (mindiag <= RealScalar(0.)) m_shift = m_initialShift - mindiag;
-
-  m_info = NumericalIssue;
 
   // Try to perform the incomplete factorization using the current shift
   int iter = 0;

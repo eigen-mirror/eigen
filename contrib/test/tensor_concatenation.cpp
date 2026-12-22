@@ -9,6 +9,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #include "main.h"
+#include "tensor_overflow_test_helpers.h"
 
 #include <complex>
 
@@ -258,7 +259,29 @@ static void test_concatenation_through_cast() {
   }
 }
 
+template <int DataLayout>
+static void test_concatenation_extent_overflow() {
+#ifdef EIGEN_EXCEPTIONS
+  using IntMap = TensorMap<Tensor<float, 2, DataLayout, int>>;
+  float dummy = 0.0f;  // Only the evaluator's constructor runs; nothing is read.
+  const auto rejected = [](const auto& lhs, const auto& rhs, int axis) {
+    return evaluator_rejects_extents(lhs.concatenate(rhs, axis));
+  };
+  // Concatenating along the axis adds the extents.
+  const int half = 1 << 30;
+  VERIFY(!rejected(IntMap(&dummy, half - 1, 1), IntMap(&dummy, half, 1), 0));
+  VERIFY(rejected(IntMap(&dummy, half, 1), IntMap(&dummy, half, 1), 0));
+  VERIFY(rejected(IntMap(&dummy, 1, half), IntMap(&dummy, 1, half), 1));
+  // Both operands, and the sum along the axis, fit, but the output has more coefficients than an int can count.
+  VERIFY(!rejected(IntMap(&dummy, 30000, 30000), IntMap(&dummy, 1, 30000), 0));
+  VERIFY(rejected(IntMap(&dummy, 30000, 60000), IntMap(&dummy, 30000, 60000), 0));
+  VERIFY(rejected(IntMap(&dummy, 60000, 30000), IntMap(&dummy, 60000, 30000), 1));
+#endif
+}
+
 EIGEN_DECLARE_TEST(tensor_concatenation) {
+  CALL_SUBTEST(test_concatenation_extent_overflow<ColMajor>());
+  CALL_SUBTEST(test_concatenation_extent_overflow<RowMajor>());
   CALL_SUBTEST(test_dimension_failures<ColMajor>());
   CALL_SUBTEST(test_dimension_failures<RowMajor>());
   CALL_SUBTEST(test_static_dimension_failure<ColMajor>());

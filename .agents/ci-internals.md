@@ -5,8 +5,8 @@ test selector [`scripts/affected_tests.py`](../scripts/affected_tests.py), the p
 [`ci/scripts/test_cache.py`](../ci/scripts/test_cache.py), or the clang-tidy driver. [`ci.md`](ci.md) is the
 consumer's view of the same machinery; the checked-out files are authoritative where the two disagree.
 
-Both selector scripts, `affected_tests.py` and `test_cache.py`, fail closed: an error or an unknown case either fails
-the job or widens the selection, never silently narrows it. A wrong answer, however, goes unnoticed: a job that skips
+The two selection steps and the pass cache fail closed. An error or unknown case must fail the job or widen the
+selection. A wrong answer, however, goes unnoticed: a job that skips
 too many tests still reports success. Their unit tests are therefore blocking and run on every merge request in
 `checkformat:lint`:
 
@@ -144,17 +144,20 @@ trigger to these rule sets too.
 
 ## The Selector
 
-`select:tests` writes `affected/targets.txt` and `affected/ctest_regex.txt`. The paired build and test jobs on Linux and
-Windows read them through `EIGEN_CI_BUILD_TARGET_FILE` and `EIGEN_CI_CTEST_REGEX_FILE`. On Windows, the readers are
-[`build.windows.script.ps1`](../ci/scripts/build.windows.script.ps1) and
-[`test.windows.script.ps1`](../ci/scripts/test.windows.script.ps1).
+`select:tests` writes the portable selection to `affected/targets.txt` and `affected/ctest_regex.txt`.
+It also writes `affected/changes.json`. An empty list means to use the portable selection, including for a
+full-suite fallback. Git rename detection is off so a move exposes both paths. A missing old path forces the
+full suite. [`ci.md`](ci.md#test-tiers-on-merge-requests) describes the other fallbacks.
 
-[`ci.md`](ci.md#test-tiers-on-merge-requests) states what the selector guarantees and which changes force the full
-suite or select nothing. The reasons are these. Changes to CMake, `ci/scripts/`, `ci/docker/`, or the BLAS/LAPACK shims
-invalidate the mapping from sources to tests itself. The `ci/*.gitlab-ci.yml` files, and the clang-tidy and lint images
-under `ci/tidy/` and `ci/lint/`, only orchestrate jobs and cannot change which test includes which header. Git rename
-detection is disabled for the input diff, so the selector sees both the old
-and the new path of a moved file. An old path absent from the current graph safely forces the full suite.
+For a nonempty list, [`configured_tests.py`](../scripts/configured_tests.py) runs in each Linux build directory.
+It matches CMake File API targets to `compile_commands.json` and runs the compiler with `-M` for each translation
+unit. A failed probe keeps that target. An incomplete compilation database fails the job. Linux test jobs read
+`affected-regex.txt` from their paired build even when it contains `NONE`. Windows reads the portable filter.
+
+The test targets are the dependencies of `buildtests`. The script descends through dependencies that compile nothing,
+such as `buildtests_lapack` and `doc`. From each test target, it follows static, shared, and object libraries. CTest
+runs some test targets under other names, such as the reference LAPACK drivers in `LAPACK-<driver>_<input>`. When
+such a target is affected, the build selects the full suite. Otherwise the script verifies the filter with CTest.
 
 The selector maps sources to targets by reading the test registrations in the CMake files. The registrations include
 executables built from several translation units, and the GPU tests. GPU test sources are `.cu`, because `ei_add_test`
@@ -166,20 +169,19 @@ their sources.
 
 Some targets need an optional dependency such as CHOLMOD, CUDA or SYCL and are absent from configurations without it.
 The build script filters the selection against `ninja -t targets` after the CMake configure, because ninja aborts on an
-unknown target. A selection of only such targets builds nothing and is not a failure. A missing selection artifact,
-however, must fail the job rather than fall back to the default target, which would silently build everything. A job
-reads a `NONE` selection before the toolchain setup and the configure step, so a merge request that affects no test
-costs a checkout rather than a full configure. `rules:` cannot keep such a job out of the pipeline, because GitLab
+unknown target. A selection of only such targets builds nothing and is not a failure. A missing selection artifact
+must fail the job. Windows reads `NONE` before configure. Linux can discover an empty selection after configure.
+`rules:` cannot keep such a job out of the pipeline, because GitLab
 evaluates them when it creates the pipeline, before `select:tests` runs. Only a child pipeline generated from the
 selection could skip the job entirely.
 
 The build script shuffles the remaining targets and builds them in batches. Before that, it expands each target through
-ninja's phony edges into the targets it aggregates. Most selected names are aggregates: `buildtests`, and the parent
+ninja's phony edges into the targets it aggregates. The portable selection can name `buildtests` or the parent
 target of every split test, which builds all of that test's parts. Batching limits memory pressure by spreading the
 targets it is given across batches. An unexpanded parent target would put a whole test family into one batch and
 defeat that limit.
 
-Two kinds of registration need special handling. First, `buildtests` aggregates only the `ei_add_test` targets, so in
+Two kinds of registration need special handling. First, `buildtests` omits standalone executables, so in
 full-suite mode the selector names a bare `add_executable`, such as the `bug1213` link regression, explicitly next to
 `buildtests`. Second, the compile-failure suite under `failtest/` is `EXCLUDE_FROM_ALL` and is compiled at test time, so
 the selector picks those tests by their CTest names, `<name>_ok` and `<name>_ko`, and never hands them to the build job.
@@ -187,7 +189,8 @@ Both matter because a `-R` filter silently drops whatever it does not name. The 
 include them automatically.
 
 The `buildfailtests` fixture compiles the failtests. Every `_ok` and `_ko` test requires that fixture, so CTest adds it
-to any run that selects one of them, even if `-E` excludes it. The fixture builds every failtest target in one
+to any run that selects one of them, even if `-E` excludes it. Linux passes the affected filter in
+`EIGEN_FAILTEST_REGEX` so the fixture builds only the selected pairs. Without a filter it builds every pair. Both use a single
 `cmake --build` that keeps going after errors. Separate builds, one per test, would have to run serially: concurrent
 builds in one binary directory collide whenever a CMake regeneration is pending. On the hosted runners, that serial
 suite took 80-95% of an affected test job's wall time.

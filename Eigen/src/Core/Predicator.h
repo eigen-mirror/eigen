@@ -501,14 +501,17 @@ struct predicate_reduction {
   using Evaluator = visitor_evaluator<Derived>;
   using Scalar = typename Derived::Scalar;
   static constexpr bool LinearAccess = Evaluator::LinearAccess;
-  // A segment's compile-time length, so a short fixed-size segment uses a packet that fits it, as assignment does.
+  // A segment's compile-time length, so a short fixed-size segment uses a packet that fits it, or no packet where
+  // assignment writes it in scalars.
   static constexpr int SegmentSizeAtCompileTime =
       LinearAccess ? int(Derived::SizeAtCompileTime)
                    : int(Evaluator::IsRowMajor ? Derived::ColsAtCompileTime : Derived::RowsAtCompileTime);
   using Packet = typename find_largest_packet<Scalar, SegmentSizeAtCompileTime>::type;
   static constexpr bool Vectorize = Evaluator::PacketAccess && packet_traits<Scalar>::Vectorizable &&
                                     (unpacket_traits<Packet>::size > 1) &&
-                                    static_cast<bool>(functor_traits<Predicate>::PacketAccess);
+                                    static_cast<bool>(functor_traits<Predicate>::PacketAccess) &&
+                                    !reads_in_scalars<Scalar>(SegmentSizeAtCompileTime, unpacket_traits<Packet>::size,
+                                                              Derived::MaxSizeAtCompileTime, Evaluator::CoeffReadCost);
   using Segment = predicate_segment<Evaluator>;
 
   template <bool Target>

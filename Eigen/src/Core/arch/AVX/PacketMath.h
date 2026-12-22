@@ -401,13 +401,6 @@ struct unpacket_traits<Packet8bf> {
   };
 };
 
-// Helper function for bit packing snippet of low precision comparison.
-// It packs the flags from 16x16 to 8x16.
-EIGEN_STRONG_INLINE __m128i Pack16To8(const Packet8f& rf) {
-  return _mm_packs_epi32(_mm256_extractf128_si256(_mm256_castps_si256(rf), 0),
-                         _mm256_extractf128_si256(_mm256_castps_si256(rf), 1));
-}
-
 #ifdef EIGEN_VECTORIZE_AVX2
 template <>
 EIGEN_STRONG_INLINE Packet4l pset1<Packet4l>(const int64_t& from) {
@@ -1530,6 +1523,10 @@ EIGEN_STRONG_INLINE Packet8f ploadu<Packet8f>(const float* from, uint8_t umask) 
 // Loads 4 floats from memory a returns the packet {a0, a0, a1, a1, a2, a2, a3, a3}
 template <>
 EIGEN_STRONG_INLINE Packet8f ploaddup<Packet8f>(const float* from) {
+#ifdef EIGEN_VECTORIZE_AVX2
+  return _mm256_permutevar8x32_ps(_mm256_castps128_ps256(_mm_loadu_ps(from)),
+                                  _mm256_setr_epi32(0, 0, 1, 1, 2, 2, 3, 3));
+#else
   // TODO try to find a way to avoid the need of a temporary register
   //   Packet8f tmp  = _mm256_castps128_ps256(_mm_loadu_ps(from));
   //   tmp = _mm256_insertf128_ps(tmp, _mm_movehl_ps(_mm256_castps256_ps128(tmp),_mm256_castps256_ps128(tmp)), 1);
@@ -1542,6 +1539,7 @@ EIGEN_STRONG_INLINE Packet8f ploaddup<Packet8f>(const float* from) {
       tmp, _mm256_castps128_ps256(_mm_permute_ps(_mm256_castps256_ps128(tmp), _MM_SHUFFLE(1, 0, 1, 0))), 15);
   // then we can perform a consistent permutation on the global register to get everything in shape:
   return _mm256_permute_ps(tmp, _MM_SHUFFLE(3, 3, 2, 2));
+#endif
 }
 // Loads 2 doubles from memory a returns the packet {a0, a0, a1, a1}
 template <>
@@ -1792,13 +1790,21 @@ EIGEN_STRONG_INLINE uint32_t pfirst<Packet8ui>(const Packet8ui& a) {
 
 template <>
 EIGEN_STRONG_INLINE Packet8f preverse(const Packet8f& a) {
+#ifdef EIGEN_VECTORIZE_AVX2
+  return _mm256_permutevar8x32_ps(a, _mm256_setr_epi32(7, 6, 5, 4, 3, 2, 1, 0));
+#else
   __m256 tmp = _mm256_shuffle_ps(a, a, 0x1b);
   return _mm256_permute2f128_ps(tmp, tmp, 1);
+#endif
 }
 template <>
 EIGEN_STRONG_INLINE Packet4d preverse(const Packet4d& a) {
+#ifdef EIGEN_VECTORIZE_AVX2
+  return _mm256_permute4x64_pd(a, _MM_SHUFFLE(0, 1, 2, 3));
+#else
   __m256d tmp = _mm256_shuffle_pd(a, a, 5);
   return _mm256_permute2f128_pd(tmp, tmp, 1);
+#endif
 }
 template <>
 EIGEN_STRONG_INLINE Packet8i preverse(const Packet8i& a) {
@@ -2107,6 +2113,42 @@ EIGEN_DEVICE_FUNC inline void ptranspose(PacketBlock<Packet4d, 4>& kernel) {
   kernel.packet[2] = _mm256_permute2f128_pd(T1, T3, 49);
 }
 
+// convert the sign-magnitude representation to two's complement
+EIGEN_STRONG_INLINE __m128i pmaptosigned(const __m128i& a) {
+  constexpr uint16_t kAbsMask = (1 << 15) - 1;
+  // if 'a' has the sign bit set, clear the sign bit and negate the result as if it were an integer
+  return _mm_sign_epi16(_mm_and_si128(a, _mm_set1_epi16(kAbsMask)), a);
+}
+
+// return true if both `a` and `b` are not NaN, where kInf is the encoding of infinity in the 16-bit format
+template <uint16_t kInf>
+EIGEN_STRONG_INLINE __m128i pisordered_helper(const __m128i& a, const __m128i& b) {
+  constexpr uint16_t kAbsMask = (1 << 15) - 1;
+  __m128i abs_a = _mm_and_si128(a, _mm_set1_epi16(kAbsMask));
+  __m128i abs_b = _mm_and_si128(b, _mm_set1_epi16(kAbsMask));
+  // check if both `abs_a <= kInf` and `abs_b <= kInf` by checking if max(abs_a, abs_b) <= kInf
+  // SSE has no `lesser or equal` instruction for integers, but comparing against kInf + 1 accomplishes the same goal
+  return _mm_cmplt_epi16(_mm_max_epu16(abs_a, abs_b), _mm_set1_epi16(kInf + 1));
+}
+
+template <typename Packet>
+EIGEN_STRONG_INLINE void ptranspose_epi16(PacketBlock<Packet, 4>& kernel) {
+  __m128i a = kernel.packet[0];
+  __m128i b = kernel.packet[1];
+  __m128i c = kernel.packet[2];
+  __m128i d = kernel.packet[3];
+
+  __m128i ab_03 = _mm_unpacklo_epi16(a, b);
+  __m128i cd_03 = _mm_unpacklo_epi16(c, d);
+  __m128i ab_47 = _mm_unpackhi_epi16(a, b);
+  __m128i cd_47 = _mm_unpackhi_epi16(c, d);
+
+  kernel.packet[0] = _mm_unpacklo_epi32(ab_03, cd_03);
+  kernel.packet[1] = _mm_unpackhi_epi32(ab_03, cd_03);
+  kernel.packet[2] = _mm_unpacklo_epi32(ab_47, cd_47);
+  kernel.packet[3] = _mm_unpackhi_epi32(ab_47, cd_47);
+}
+
 // Packet math for Eigen::half
 #ifndef EIGEN_VECTORIZE_AVX512FP16
 template <>
@@ -2277,29 +2319,17 @@ EIGEN_STRONG_INLINE Packet8h pisnan<Packet8h>(const Packet8h& a) {
   return _mm_cmpgt_epi16(_mm_and_si128(a.m_val, _mm_set1_epi16(kAbsMask)), _mm_set1_epi16(kInf));
 }
 
-// convert the sign-magnitude representation to two's complement
-EIGEN_STRONG_INLINE __m128i pmaptosigned(const __m128i& a) {
-  constexpr uint16_t kAbsMask = (1 << 15) - 1;
-  // if 'a' has the sign bit set, clear the sign bit and negate the result as if it were an integer
-  return _mm_sign_epi16(_mm_and_si128(a, _mm_set1_epi16(kAbsMask)), a);
-}
-
-// return true if both `a` and `b` are not NaN
 EIGEN_STRONG_INLINE Packet8h pisordered(const Packet8h& a, const Packet8h& b) {
   constexpr uint16_t kInf = ((1 << 5) - 1) << 10;
-  constexpr uint16_t kAbsMask = (1 << 15) - 1;
-  __m128i abs_a = _mm_and_si128(a.m_val, _mm_set1_epi16(kAbsMask));
-  __m128i abs_b = _mm_and_si128(b.m_val, _mm_set1_epi16(kAbsMask));
-  // check if both `abs_a <= kInf` and `abs_b <= kInf` by checking if max(abs_a, abs_b) <= kInf
-  // SSE has no `lesser or equal` instruction for integers, but comparing against kInf + 1 accomplishes the same goal
-  return _mm_cmplt_epi16(_mm_max_epu16(abs_a, abs_b), _mm_set1_epi16(kInf + 1));
+  return pisordered_helper<kInf>(a, b);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet8h pcmp_eq(const Packet8h& a, const Packet8h& b) {
-  __m128i isOrdered = pisordered(a, b);
+  // a == b implies |a| == |b|, so checking either operand for NaN suffices.
+  // Callers put constants on the right, where the check folds away.
   __m128i isEqual = _mm_cmpeq_epi16(pmaptosigned(a.m_val), pmaptosigned(b.m_val));
-  return _mm_and_si128(isOrdered, isEqual);
+  return _mm_andnot_si128(pisnan(b), isEqual);
 }
 
 template <>
@@ -2463,29 +2493,7 @@ EIGEN_STRONG_INLINE void ptranspose(PacketBlock<Packet8h, 8>& kernel) {
   kernel.packet[7] = a7b7c7d7e7f7g7h7;
 }
 
-EIGEN_STRONG_INLINE void ptranspose(PacketBlock<Packet8h, 4>& kernel) {
-  EIGEN_ALIGN32 Eigen::half in[4][8];
-  pstore<Eigen::half>(in[0], kernel.packet[0]);
-  pstore<Eigen::half>(in[1], kernel.packet[1]);
-  pstore<Eigen::half>(in[2], kernel.packet[2]);
-  pstore<Eigen::half>(in[3], kernel.packet[3]);
-
-  EIGEN_ALIGN32 Eigen::half out[4][8];
-
-  for (int i = 0; i < 4; ++i) {
-    for (int j = 0; j < 4; ++j) {
-      out[i][j] = in[j][2 * i];
-    }
-    for (int j = 0; j < 4; ++j) {
-      out[i][j + 4] = in[j][2 * i + 1];
-    }
-  }
-
-  kernel.packet[0] = pload<Packet8h>(out[0]);
-  kernel.packet[1] = pload<Packet8h>(out[1]);
-  kernel.packet[2] = pload<Packet8h>(out[2]);
-  kernel.packet[3] = pload<Packet8h>(out[3]);
-}
+EIGEN_STRONG_INLINE void ptranspose(PacketBlock<Packet8h, 4>& kernel) { ptranspose_epi16(kernel); }
 
 #endif
 
@@ -2686,23 +2694,44 @@ EIGEN_STRONG_INLINE Packet8bf ptrunc<Packet8bf>(const Packet8bf& a) {
 }
 
 template <>
+EIGEN_STRONG_INLINE Packet8bf pisnan<Packet8bf>(const Packet8bf& a) {
+  constexpr uint16_t kInf = ((1 << 8) - 1) << 7;
+  constexpr uint16_t kAbsMask = (1 << 15) - 1;
+  return _mm_cmpgt_epi16(_mm_and_si128(a, _mm_set1_epi16(kAbsMask)), _mm_set1_epi16(kInf));
+}
+
+EIGEN_STRONG_INLINE Packet8bf pisordered(const Packet8bf& a, const Packet8bf& b) {
+  constexpr uint16_t kInf = ((1 << 8) - 1) << 7;
+  return pisordered_helper<kInf>(a, b);
+}
+
+template <>
 EIGEN_STRONG_INLINE Packet8bf pcmp_eq(const Packet8bf& a, const Packet8bf& b) {
-  return Pack16To8(pcmp_eq(Bf16ToF32(a), Bf16ToF32(b)));
+  // a == b implies |a| == |b|, so checking either operand for NaN suffices.
+  // Callers put constants on the right, where the check folds away.
+  __m128i isEqual = _mm_cmpeq_epi16(pmaptosigned(a), pmaptosigned(b));
+  return _mm_andnot_si128(pisnan(b), isEqual);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet8bf pcmp_le(const Packet8bf& a, const Packet8bf& b) {
-  return Pack16To8(pcmp_le(Bf16ToF32(a), Bf16ToF32(b)));
+  __m128i isOrdered = pisordered(a, b);
+  __m128i isGreater = _mm_cmpgt_epi16(pmaptosigned(a), pmaptosigned(b));
+  return _mm_andnot_si128(isGreater, isOrdered);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet8bf pcmp_lt(const Packet8bf& a, const Packet8bf& b) {
-  return Pack16To8(pcmp_lt(Bf16ToF32(a), Bf16ToF32(b)));
+  __m128i isOrdered = pisordered(a, b);
+  __m128i isLess = _mm_cmplt_epi16(pmaptosigned(a), pmaptosigned(b));
+  return _mm_and_si128(isOrdered, isLess);
 }
 
 template <>
 EIGEN_STRONG_INLINE Packet8bf pcmp_lt_or_nan(const Packet8bf& a, const Packet8bf& b) {
-  return Pack16To8(pcmp_lt_or_nan(Bf16ToF32(a), Bf16ToF32(b)));
+  __m128i isUnordered = por(pisnan(a), pisnan(b));
+  __m128i isLess = _mm_cmplt_epi16(pmaptosigned(a), pmaptosigned(b));
+  return _mm_or_si128(isUnordered, isLess);
 }
 
 // Classify on the raw bits, as the scalar isinf/isnan/isfinite do: |a| ==, >, < 0x7f80.
@@ -2711,13 +2740,6 @@ EIGEN_STRONG_INLINE Packet8bf pisinf<Packet8bf>(const Packet8bf& a) {
   constexpr uint16_t kInf = ((1 << 8) - 1) << 7;
   constexpr uint16_t kAbsMask = (1 << 15) - 1;
   return _mm_cmpeq_epi16(_mm_and_si128(a, _mm_set1_epi16(kAbsMask)), _mm_set1_epi16(kInf));
-}
-
-template <>
-EIGEN_STRONG_INLINE Packet8bf pisnan<Packet8bf>(const Packet8bf& a) {
-  constexpr uint16_t kInf = ((1 << 8) - 1) << 7;
-  constexpr uint16_t kAbsMask = (1 << 15) - 1;
-  return _mm_cmpgt_epi16(_mm_and_si128(a, _mm_set1_epi16(kAbsMask)), _mm_set1_epi16(kInf));
 }
 
 // Compare encoded lanes: widening bf16 subnormals to float loses them under DAZ/FZ.
@@ -2853,22 +2875,7 @@ EIGEN_STRONG_INLINE void ptranspose(PacketBlock<Packet8bf, 8>& kernel) {
   kernel.packet[7] = _mm_unpackhi_epi64(a67b67c67d67, e67f67g67h67);
 }
 
-EIGEN_STRONG_INLINE void ptranspose(PacketBlock<Packet8bf, 4>& kernel) {
-  __m128i a = kernel.packet[0];
-  __m128i b = kernel.packet[1];
-  __m128i c = kernel.packet[2];
-  __m128i d = kernel.packet[3];
-
-  __m128i ab_03 = _mm_unpacklo_epi16(a, b);
-  __m128i cd_03 = _mm_unpacklo_epi16(c, d);
-  __m128i ab_47 = _mm_unpackhi_epi16(a, b);
-  __m128i cd_47 = _mm_unpackhi_epi16(c, d);
-
-  kernel.packet[0] = _mm_unpacklo_epi32(ab_03, cd_03);
-  kernel.packet[1] = _mm_unpackhi_epi32(ab_03, cd_03);
-  kernel.packet[2] = _mm_unpacklo_epi32(ab_47, cd_47);
-  kernel.packet[3] = _mm_unpackhi_epi32(ab_47, cd_47);
-}
+EIGEN_STRONG_INLINE void ptranspose(PacketBlock<Packet8bf, 4>& kernel) { ptranspose_epi16(kernel); }
 
 /*---------------- load/store segment support ----------------*/
 

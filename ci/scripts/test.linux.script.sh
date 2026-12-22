@@ -16,8 +16,8 @@ if [[ -n "${EIGEN_CI_CTEST_REGEX_FILE}" ]]; then
   # Fail loudly rather than falling through: a missing selection would
   # otherwise silently run the whole suite against a partial build.
   if [[ ! -f "${regex_file}" ]]; then
-    echo "EIGEN_CI_CTEST_REGEX_FILE=${EIGEN_CI_CTEST_REGEX_FILE} does not exist." >&2
-    echo "The select:tests artifact is missing; refusing to guess a test filter." >&2
+    echo "Missing build artifact: ${regex_file}" >&2
+    echo "Refusing to guess a test filter." >&2
     exit 1
   fi
   selection=$(cat "${regex_file}")
@@ -30,7 +30,12 @@ if [[ -n "${EIGEN_CI_CTEST_REGEX_FILE}" ]]; then
     ALL)
       EIGEN_CI_CTEST_REGEX=""
       ;;
+    "")
+      echo "Empty test selection artifact." >&2
+      exit 1
+      ;;
     *)
+      export EIGEN_FAILTEST_REGEX="${selection}"
       EIGEN_CI_CTEST_REGEX="${selection}"
       ;;
   esac
@@ -109,7 +114,9 @@ if [[ "${EIGEN_CI_CTEST_PARALLEL}" =~ ^[0-9]+$ && "${NPROC}" =~ ^[0-9]+$ \
       && "${EIGEN_CI_CTEST_PARALLEL}" -gt "${NPROC}" ]]; then
   EIGEN_CI_CTEST_PARALLEL=${NPROC}
 fi
-# Total attempts for flaky tests (passed to ctest --repeat until-pass:N).
+# Total attempts for flaky tests (passed to ctest --repeat until-pass:N); 0
+# disables the retry, so a failed first attempt fails the job. A project CI/CD
+# variable of this name overrides the values that jobs set in the YAML.
 EIGEN_CI_CTEST_REPEAT=${EIGEN_CI_CTEST_REPEAT:-3}
 # Per-test timeout for the retry phase. Retries exist to absorb seed-dependent
 # flakes, which pass quickly when they pass; a test that hit the initial
@@ -167,6 +174,9 @@ if [[ ${initial_exit} -eq 0 ]]; then
   exit_code=0
 elif [[ "${have_failed_log}" != "true" ]]; then
   echo "Initial tests failed with exit code ${initial_exit} and listed no failed test. Not retrying."
+  exit_code=${initial_exit}
+elif [[ "${EIGEN_CI_CTEST_REPEAT}" == "0" ]]; then
+  echo "Initial tests failed with exit code ${initial_exit}. This job does not retry failed tests."
   exit_code=${initial_exit}
 else
   echo "Initial tests failed with exit code ${initial_exit}. Retrying up to ${EIGEN_CI_CTEST_REPEAT} times..."

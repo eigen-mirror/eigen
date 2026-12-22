@@ -149,38 +149,68 @@ BENCHMARK(BM_Ploadquad<numext::int32_t>)->Name("Ploadquad_int32");
 BENCHMARK(BM_Ploadquad<float>)->Name("Ploadquad_float");
 BENCHMARK(BM_Ploadquad<double>)->Name("Ploadquad_double");
 
-// ---- pcmp_eq ----
+// ---- pcmp_eq, pcmp_le, pcmp_lt, pcmp_lt_or_nan ----
 
-template <typename Scalar>
-void BM_PcmpEq(benchmark::State& state) {
+struct pcmp_eq_op {
+  template <typename T>
+  EIGEN_STRONG_INLINE T operator()(const T& a, const T& b) const {
+    return internal::pcmp_eq(a, b);
+  }
+};
+struct pcmp_le_op {
+  template <typename T>
+  EIGEN_STRONG_INLINE T operator()(const T& a, const T& b) const {
+    return internal::pcmp_le(a, b);
+  }
+};
+struct pcmp_lt_op {
+  template <typename T>
+  EIGEN_STRONG_INLINE T operator()(const T& a, const T& b) const {
+    return internal::pcmp_lt(a, b);
+  }
+};
+struct pcmp_lt_or_nan_op {
+  template <typename T>
+  EIGEN_STRONG_INLINE T operator()(const T& a, const T& b) const {
+    return internal::pcmp_lt_or_nan(a, b);
+  }
+};
+
+template <typename Scalar, typename Compare>
+void BM_Pcmp(benchmark::State& state) {
   using Packet = typename packet_traits<Scalar>::type;
   constexpr int N = packet_traits<Scalar>::size;
+  Compare compare;
   Scalar a_in[N], b_in[N], out[N];
   for (int i = 0; i < N; ++i) {
     a_in[i] = static_cast<Scalar>(i);
-    b_in[i] = static_cast<Scalar>(i % 2 == 0 ? i : i + 1);
+    b_in[i] = static_cast<Scalar>(i % 3 == 0 ? i : i % 3 == 1 ? i + 1 : i - 1);
   }
   Packet a = ploadu<Packet>(a_in);
   Packet b = ploadu<Packet>(b_in);
-  for (auto _ : state) {
-    benchmark::DoNotOptimize(a);
-    benchmark::DoNotOptimize(b);
-    Packet r = internal::pcmp_eq(a, b);
-    benchmark::DoNotOptimize(r);
-  }
-  pstoreu(out, internal::pcmp_eq(a, b));
+  pstoreu(out, compare(a, b));
+  // A true lane is all ones in a packet, but Scalar(1) when the packet is the scalar itself.
+  numext::uint16_t true_bits = numext::bit_cast<numext::uint16_t>(pfirst<Packet>(internal::ptrue(a)));
   for (int i = 0; i < N; ++i) {
-    const numext::uint16_t bits = numext::bit_cast<numext::uint16_t>(out[i]);
-    const numext::uint16_t expected = (i % 2 == 0) ? 0xFFFFu : 0x0000u;
-    if (bits != expected) {
-      state.SkipWithError("pcmp_eq mismatch");
+    numext::uint16_t expected = compare(a_in[i], b_in[i]) != Scalar(0) ? true_bits : 0;
+    if (numext::bit_cast<numext::uint16_t>(out[i]) != expected) {
+      state.SkipWithError("Pcmp: packet result does not match the scalar comparison");
       return;
     }
   }
+  for (auto _ : state) {
+    benchmark::DoNotOptimize(a);
+    benchmark::DoNotOptimize(b);
+    Packet r = compare(a, b);
+    benchmark::DoNotOptimize(r);
+  }
   state.SetItemsProcessed(state.iterations() * N);
 }
-BENCHMARK(BM_PcmpEq<Eigen::half>)->Name("PcmpEq_half");
-BENCHMARK(BM_PcmpEq<Eigen::bfloat16>)->Name("PcmpEq_bfloat16");
+BENCHMARK(BM_Pcmp<half, pcmp_eq_op>)->Name("PcmpEq_half");
+BENCHMARK(BM_Pcmp<bfloat16, pcmp_eq_op>)->Name("PcmpEq_bfloat16");
+BENCHMARK(BM_Pcmp<bfloat16, pcmp_le_op>)->Name("PcmpLe_bfloat16");
+BENCHMARK(BM_Pcmp<bfloat16, pcmp_lt_op>)->Name("PcmpLt_bfloat16");
+BENCHMARK(BM_Pcmp<bfloat16, pcmp_lt_or_nan_op>)->Name("PcmpLtOrNan_bfloat16");
 
 // ---- predux_mul ----
 // Inputs are chosen so the true product is exactly representable regardless
@@ -256,8 +286,8 @@ BENCHMARK(BM_ComplexRedux<std::complex<double>, false>)->Name("Redux_complex_dou
 BENCHMARK(BM_ComplexRedux<std::complex<double>, true>)->Name("Redux_complex_double_half");
 
 // ---- ptranspose ----
-// Benchmarked at N == the type's packet width, i.e. a full square transpose,
-// so the expected result is simply new_packet[i][k] == old_packet[k][i].
+// Transposes N packets of width W, so the concatenation of the resulting
+// packets holds the W x N transpose: result[i * N + j] == in[j * W + i].
 // Correctness is checked once on a scratch kernel -- ptranspose applied
 // repeatedly toggles between the original and transposed state, so checking
 // after the timed loop would depend on the (unpredictable) iteration count.
@@ -267,21 +297,22 @@ BENCHMARK(BM_ComplexRedux<std::complex<double>, true>)->Name("Redux_complex_doub
 // through memory, so this benchmark understates the win; transposeInPlace is
 // the macro benchmark for the inlined case.
 
-template <typename Scalar>
+template <typename Scalar, int N = packet_traits<Scalar>::size>
 void BM_Ptranspose(benchmark::State& state) {
   using Packet = typename packet_traits<Scalar>::type;
-  constexpr int N = packet_traits<Scalar>::size;
-  Scalar in[N * N];
-  for (int i = 0; i < N * N; ++i) in[i] = static_cast<Scalar>(i);
+  constexpr int W = packet_traits<Scalar>::size;
+  Scalar in[N * W];
+  for (int i = 0; i < N * W; ++i) in[i] = static_cast<Scalar>(i);
 
   PacketBlock<Packet, N> check;
-  for (int i = 0; i < N; ++i) check.packet[i] = ploadu<Packet>(in + i * N);
+  for (int i = 0; i < N; ++i) check.packet[i] = ploadu<Packet>(in + i * W);
   call_ptranspose<Packet, N>(check);
   for (int i = 0; i < N; ++i) {
-    Scalar row[N];
+    Scalar row[W];
     pstoreu(row, check.packet[i]);
-    for (int k = 0; k < N; ++k) {
-      if (row[k] != in[k * N + i]) {
+    for (int k = 0; k < W; ++k) {
+      int index = i * W + k;
+      if (row[k] != in[(index % N) * W + index / N]) {
         state.SkipWithError("Ptranspose: materialized result does not match scalar reference");
         return;
       }
@@ -289,7 +320,7 @@ void BM_Ptranspose(benchmark::State& state) {
   }
 
   PacketBlock<Packet, N> kernel;
-  for (int i = 0; i < N; ++i) kernel.packet[i] = ploadu<Packet>(in + i * N);
+  for (int i = 0; i < N; ++i) kernel.packet[i] = ploadu<Packet>(in + i * W);
   for (auto _ : state) {
     call_ptranspose<Packet, N>(kernel);
     benchmark::DoNotOptimize(pfirst<Packet>(kernel.packet[0]));
@@ -298,6 +329,9 @@ void BM_Ptranspose(benchmark::State& state) {
 BENCHMARK(BM_Ptranspose<numext::int32_t>)->Name("Ptranspose_int32");
 BENCHMARK(BM_Ptranspose<float>)->Name("Ptranspose_float");
 BENCHMARK(BM_Ptranspose<double>)->Name("Ptranspose_double");
+#ifdef EIGEN_VECTORIZE_AVX
+BENCHMARK(BM_Ptranspose<half, 4>)->Name("Ptranspose_half_4");
+#endif
 
 // ---- pldexp ----
 

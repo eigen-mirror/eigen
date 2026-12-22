@@ -277,13 +277,13 @@ struct vectorization_logic {
     VERIFY(
         test_redux(Matrix44r().template block<1, 2 * PacketSize>(2, 1), LinearVectorizedTraversal, CompleteUnrolling));
 
-    VERIFY((test_assign<Map<Matrix22, AlignedMax, OuterStride<3 * PacketSize> >, Matrix22>(InnerVectorizedTraversal,
-                                                                                           CompleteUnrolling)));
+    VERIFY((test_assign<Map<Matrix22, AlignedMax, OuterStride<3 * PacketSize>>, Matrix22>(InnerVectorizedTraversal,
+                                                                                          CompleteUnrolling)));
 
     VERIFY((test_assign<
             Map<Matrix<Scalar, internal::plain_enum_max(2, PacketSize), internal::plain_enum_max(2, PacketSize)>,
-                AlignedMax, InnerStride<3 * PacketSize> >,
-            Matrix<Scalar, internal::plain_enum_max(2, PacketSize), internal::plain_enum_max(2, PacketSize)> >(
+                AlignedMax, InnerStride<3 * PacketSize>>,
+            Matrix<Scalar, internal::plain_enum_max(2, PacketSize), internal::plain_enum_max(2, PacketSize)>>(
         DefaultTraversal, PacketSize >= 8 ? InnerUnrolling : CompleteUnrolling)));
 
     VERIFY((test_assign(Matrix11(),
@@ -450,8 +450,8 @@ struct vectorization_logic_half {
 
     VERIFY((test_assign<
             Map<Matrix<Scalar, internal::plain_enum_max(2, PacketSize), internal::plain_enum_max(2, PacketSize)>,
-                AlignedMax, InnerStride<3 * PacketSize> >,
-            Matrix<Scalar, internal::plain_enum_max(2, PacketSize), internal::plain_enum_max(2, PacketSize)> >(
+                AlignedMax, InnerStride<3 * PacketSize>>,
+            Matrix<Scalar, internal::plain_enum_max(2, PacketSize), internal::plain_enum_max(2, PacketSize)>>(
         DefaultTraversal, PacketSize > 4 ? InnerUnrolling : CompleteUnrolling)));
 
     VERIFY((test_assign(Matrix57(), Matrix<Scalar, 5 * MinVSize, 3>() * Matrix<Scalar, 3, 7>(),
@@ -465,20 +465,95 @@ struct vectorization_logic_half<Scalar, false> {
   static void run() {}
 };
 
+// The compilers and architectures that kScalarsForPacketAndScalar was measured on.
+#if EIGEN_COMP_GNUC_STRICT && EIGEN_ARCH_x86_64
+STATIC_CHECK(internal::kScalarsForPacketAndScalar);
+STATIC_CHECK(internal::kScalarsForPacketAndScalarProducts);
+#elif EIGEN_COMP_GNUC_STRICT && EIGEN_ARCH_ARM_OR_ARM64
+STATIC_CHECK(internal::kScalarsForPacketAndScalar);
+STATIC_CHECK(!internal::kScalarsForPacketAndScalarProducts);
+#elif EIGEN_COMP_CLANG || EIGEN_COMP_MSVC || (EIGEN_COMP_GNUC_STRICT && EIGEN_ARCH_i386)
+STATIC_CHECK(!internal::kScalarsForPacketAndScalar);
+STATIC_CHECK(!internal::kScalarsForPacketAndScalarProducts);
+#endif
+
+// Where kScalarsForPacketAndScalar holds, a small fixed object of three real coefficients is not assigned, reduced or
+// read as one 2-lane packet and one scalar. Lazy products follow kScalarsForPacketAndScalarProducts. Complex types,
+// bulk data and long reductions keep their packets.
+template <typename Scalar>
+void three_vector_traversals() {
+  using Vector3 = Matrix<Scalar, 3, 1>;
+  using RowVector3 = Matrix<Scalar, 1, 3>;
+  using Matrix33 = Matrix<Scalar, 3, 3>;
+  using Matrix34 = Matrix<Scalar, 3, 4>;
+  using Wide = Matrix<Scalar, 3, 4096, ColMajor>;
+  using Tall = Matrix<Scalar, 1024, 3, RowMajor>;
+  using Matrix3X = Matrix<Scalar, 3, Dynamic>;
+  using Matrix4X = Matrix<Scalar, 4, Dynamic>;
+  constexpr int kPacketSize = internal::unpacket_traits<typename internal::find_best_packet<Scalar, 3>::type>::size;
+  if (kPacketSize != 2) return;
+  const bool real = !NumTraits<Scalar>::IsComplex;
+  const bool scalars = real && internal::kScalarsForPacketAndScalar;
+  const int linear = scalars ? LinearTraversal : LinearVectorizedTraversal;
+
+  // A column of a 3x4 matrix has packet access even without EIGEN_UNALIGNED_VECTORIZE, which a Vector3 lacks.
+  using Column = typename Matrix34::ColXpr;
+  VERIFY(test_redux(Matrix34().col(1), linear, CompleteUnrolling));
+  using Dot =
+      internal::inner_product_evaluator<internal::scalar_inner_product_op<Scalar, Scalar, true>, Column, Column>;
+  VERIFY(Dot::Vectorize == !scalars);
+  using AllFinite = internal::predicate_reduction<Column, internal::isfinite_predicate<Scalar>>;
+  if (internal::functor_traits<internal::isfinite_predicate<Scalar>>::PacketAccess)
+    VERIFY(AllFinite::Vectorize == !scalars);
+  // Visitors use full packets.
+  using Count = internal::visit_impl<Column, internal::count_visitor<Scalar>, false>;
+  if (internal::functor_traits<internal::count_visitor<Scalar>>::PacketAccess)
+    VERIFY(Count::Vectorize == !(scalars && internal::packet_traits<Scalar>::size == 2));
+
+  // Long fixed reductions can cost less than HugeCost and still need a packet pass.
+  VERIFY(test_redux(Wide().rowwise().sum(), LinearVectorizedTraversal, NoUnrolling));
+  if (!EIGEN_UNALIGNED_VECTORIZE) return;
+  VERIFY(test_redux(Vector3(), linear, CompleteUnrolling));
+  VERIFY(test_redux(Vector3().cwiseProduct(Vector3()), linear, CompleteUnrolling));
+  VERIFY(test_assign(Vector3(), Vector3() + Vector3(), linear, CompleteUnrolling));
+  VERIFY(test_assign(RowVector3(), RowVector3() - RowVector3(), linear, CompleteUnrolling));
+  VERIFY(test_assign(Matrix33().col(1), Vector3() + Vector3(), linear, CompleteUnrolling));
+
+  // A 3xN block is bulk data, and each coefficient of rowwise().sum() is a long reduction: both keep their packets.
+  VERIFY(
+      test_assign(Matrix4X(4, 8).template topRows<3>(), Matrix3X(3, 8) + Matrix3X(3, 8), SliceVectorizedTraversal, -1));
+  VERIFY(test_assign(Vector3(), Matrix3X(3, 8).rowwise().sum(), LinearVectorizedTraversal, NoUnrolling));
+  VERIFY(test_assign(Vector3(), Wide().rowwise().sum(), LinearVectorizedTraversal, NoUnrolling));
+  VERIFY(test_assign(RowVector3(), Tall().colwise().sum(), LinearVectorizedTraversal, NoUnrolling));
+  VERIFY(test_assign(Vector3(), Matrix34().rowwise().sum(), linear, CompleteUnrolling));
+
+  const bool scalar_products = real && internal::kScalarsForPacketAndScalarProducts;
+  VERIFY(test_assign(Vector3(), Matrix33().lazyProduct(Vector3()),
+                     scalar_products ? LinearTraversal : LinearVectorizedTraversal, CompleteUnrolling));
+  // A product with several columns keeps its packets. A sum that holds one is no lazy product, so its columns follow
+  // the rule for assignments. The unrolling of the scalar form depends on the coefficient cost.
+  VERIFY(test_assign(Matrix33(), Matrix33().lazyProduct(Matrix33()), SliceVectorizedTraversal, InnerUnrolling));
+  VERIFY(test_assign(Matrix33(), Matrix33().lazyProduct(Matrix33()) + Matrix33(),
+                     scalars ? DefaultTraversal : SliceVectorizedTraversal, -1));
+
+  // Nine coefficients take several packets, so they stay vectorized.
+  VERIFY(test_assign(Matrix33(), Matrix33() + Matrix33(), LinearVectorizedTraversal, CompleteUnrolling));
+}
+
 EIGEN_DECLARE_TEST(vectorization_logic) {
 #ifdef EIGEN_VECTORIZE
 
   CALL_SUBTEST(vectorization_logic<int>::run());
   CALL_SUBTEST(vectorization_logic<float>::run());
   CALL_SUBTEST(vectorization_logic<double>::run());
-  CALL_SUBTEST(vectorization_logic<std::complex<float> >::run());
-  CALL_SUBTEST(vectorization_logic<std::complex<double> >::run());
+  CALL_SUBTEST(vectorization_logic<std::complex<float>>::run());
+  CALL_SUBTEST(vectorization_logic<std::complex<double>>::run());
 
   CALL_SUBTEST(vectorization_logic_half<int>::run());
   CALL_SUBTEST(vectorization_logic_half<float>::run());
   CALL_SUBTEST(vectorization_logic_half<double>::run());
-  CALL_SUBTEST(vectorization_logic_half<std::complex<float> >::run());
-  CALL_SUBTEST(vectorization_logic_half<std::complex<double> >::run());
+  CALL_SUBTEST(vectorization_logic_half<std::complex<float>>::run());
+  CALL_SUBTEST(vectorization_logic_half<std::complex<double>>::run());
 
   // For backends without sub-packet types (e.g. the generic clang backend),
   // find_best_packet may return a packet larger than the matrix, making
@@ -507,5 +582,10 @@ EIGEN_DECLARE_TEST(vectorization_logic) {
     VERIFY(test_redux(Matrix<double, 7, 3>(), EIGEN_UNALIGNED_VECTORIZE ? LinearVectorizedTraversal : LinearTraversal,
                       CompleteUnrolling));
   }
+
+  CALL_SUBTEST(three_vector_traversals<float>());
+  CALL_SUBTEST(three_vector_traversals<double>());
+  CALL_SUBTEST(three_vector_traversals<std::int64_t>());
+  CALL_SUBTEST(three_vector_traversals<std::complex<float>>());
 #endif  // EIGEN_VECTORIZE
 }
