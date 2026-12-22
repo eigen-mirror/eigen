@@ -13,6 +13,7 @@ struct TestReal {
   double x;
   TestReal(double a = 4) : x(a) {}
   explicit operator double() const { return x; }
+  TestReal operator+() const { return *this; }
   TestReal operator-() const { return TestReal(-x); }
   friend TestReal abs(TestReal a) { return std::abs(a.x); }
   friend TestReal sqrt(TestReal a) { return std::sqrt(a.x); }
