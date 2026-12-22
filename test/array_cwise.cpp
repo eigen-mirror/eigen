@@ -11,7 +11,6 @@
 // Silence warnings about the deprecated shiftLeft()/shiftRight(), which are still being tested.
 #define EIGEN_NO_DEPRECATED_WARNING
 
-#include <cstdint>
 #include <vector>
 #include "main.h"
 #include "random_for_arithmetic.h"
@@ -1698,21 +1697,51 @@ void cast_truncation_test() {
   for (Index k = 0; k < Size; ++k) VERIFY_IS_EQUAL(dst(k), static_cast<int>(src(k)));
 }
 
+namespace Eigen {
+namespace internal {
+// The identity, with the loaded packet opaque to the compiler. Otherwise it can fold the load into the cast as a VEX
+// memory operand, which does not check alignment.
+template <typename Scalar>
+struct test_opaque_load_op {
+  Scalar operator()(const Scalar& a) const { return a; }
+  template <typename Packet>
+  Packet packetOp(const Packet& a) const {
+    Packet x = a;
+    pbarrier(x);
+    return x;
+  }
+};
+template <typename Scalar>
+struct functor_traits<test_opaque_load_op<Scalar>> {
+  static constexpr int Cost = 1;
+  static constexpr bool PacketAccess = packet_traits<Scalar>::Vectorizable;
+};
+}  // namespace internal
+}  // namespace Eigen
+
 // A destination that is less aligned than its packets: the packet loop starts at its first aligned coefficient, which
 // is not a multiple of the packet size. There, the coefficients of a narrower source are aligned on fewer bytes than
-// those of the destination. square() reads the source packet twice, which keeps optimizers from folding its load.
-template <typename SrcType, typename DstType, int MapAlignment>
+// those of the destination.
+template <typename SrcType, typename DstType, int SrcAlignment, int DstAlignment>
 void cast_underaligned_dst_test() {
   constexpr Index Size = 67;
   constexpr Index MaxOffset = 64 / Index(sizeof(DstType));
-  EIGEN_ALIGN_TO_BOUNDARY(64) SrcType srcData[Size];
-  EIGEN_ALIGN_TO_BOUNDARY(64) DstType dstData[MaxOffset + Size];
-  Map<Array<SrcType, Dynamic, 1>, MapAlignment> src(srcData, Size);
-  for (Index k = 0; k < Size; ++k) src(k) = SrcType(int(k % 32));
-  for (Index offset = 0; offset <= MaxOffset; offset += MapAlignment / Index(sizeof(DstType))) {
-    Map<Array<DstType, Dynamic, 1>, MapAlignment> dst(dstData + offset, Size);
-    dst = src.square().template cast<DstType>();
-    for (Index k = 0; k < Size; ++k) VERIFY_IS_EQUAL(dst(k), DstType(int((k % 32) * (k % 32))));
+  // Static: GCC's AddressSanitizer does not align every stack object on 64 bytes, see main.h.
+  EIGEN_ALIGN_TO_BOUNDARY(64) static SrcType srcData[Size];
+  EIGEN_ALIGN_TO_BOUNDARY(64) static DstType dstData[MaxOffset + Size];
+  for (Index k = 0; k < Size; ++k) srcData[k] = SrcType(int(k));
+  const DstType untouched(-1);
+  for (Index size : {Index(0), Index(1), Size}) {
+    Map<const Array<SrcType, Dynamic, 1>, SrcAlignment> src(srcData, size);
+    for (Index offset = 0; offset <= MaxOffset; offset += DstAlignment / Index(sizeof(DstType))) {
+      for (DstType& x : dstData) x = untouched;
+      Map<Array<DstType, Dynamic, 1>, DstAlignment> dst(dstData + offset, size);
+      dst = src.unaryExpr(internal::test_opaque_load_op<SrcType>()).template cast<DstType>();
+      for (Index k = 0; k < MaxOffset + Size; ++k) {
+        const bool written = k >= offset && k < offset + size;
+        VERIFY_IS_EQUAL(dstData[k], written ? DstType(int(k - offset)) : untouched);
+      }
+    }
   }
 }
 
@@ -1902,53 +1931,7 @@ void modulus_tests() {
   modulus_test_impl<uint64_t>();
 }
 
-template <typename SrcScalar, typename DstScalar, int SrcAlign, int DstAlign>
-void cast_peeled_alignment_check() {
-  constexpr Index n = 64;
-  constexpr Index dst_offset = DstAlign / Index(sizeof(DstScalar));
-  auto align_up = [](unsigned char* ptr) {
-    const std::uintptr_t mask = std::uintptr_t(SrcAlign - 1);
-    return reinterpret_cast<void*>((reinterpret_cast<std::uintptr_t>(ptr) + mask) & ~mask);
-  };
-  // Align inside heap storage to avoid GCC ASan's 32-byte fake-stack grid on stack alignas(64).
-  std::vector<unsigned char> src_storage(std::size_t(n) * sizeof(SrcScalar) + std::size_t(SrcAlign));
-  std::vector<unsigned char> dst_storage(std::size_t(n + dst_offset) * sizeof(DstScalar) + std::size_t(SrcAlign));
-  SrcScalar* src_buf = static_cast<SrcScalar*>(align_up(src_storage.data()));
-  DstScalar* dst_buf = static_cast<DstScalar*>(align_up(dst_storage.data()));
-  for (Index i = 0; i < n; ++i) {
-    ::new (src_buf + i) SrcScalar(static_cast<float>((i % 13) - 6) * 0.5f);
-  }
-  for (Index i = 0; i < n + dst_offset; ++i) {
-    ::new (dst_buf + i) DstScalar(0);
-  }
-
-  constexpr Index lens[] = {0, 1, n - 4, n - 3};
-  for (Index len : lens) {
-    Map<const Array<SrcScalar, Dynamic, 1>, SrcAlign> src(src_buf, len);
-    Map<Array<DstScalar, Dynamic, 1>, DstAlign> dst(dst_buf + dst_offset, len);
-    dst.setZero();
-    dst = src.template cast<DstScalar>();
-    for (Index i = 0; i < len; ++i) {
-      VERIFY_IS_EQUAL(dst(i), static_cast<DstScalar>(src(i)));
-    }
-  }
-}
-
-template <typename SrcScalar, typename DstScalar>
-void cast_peeled_alignment_check_all() {
-  cast_peeled_alignment_check<SrcScalar, DstScalar, Aligned16, Aligned8>();
-  cast_peeled_alignment_check<SrcScalar, DstScalar, Aligned32, Aligned16>();
-  cast_peeled_alignment_check<SrcScalar, DstScalar, Aligned64, Aligned32>();
-}
-
-void cast_widening_alignment() {
-  cast_peeled_alignment_check_all<Eigen::half, float>();
-  cast_peeled_alignment_check_all<Eigen::bfloat16, float>();
-  cast_peeled_alignment_check_all<float, double>();
-}
-
 EIGEN_DECLARE_TEST(array_cwise) {
-  CALL_SUBTEST_8(cast_widening_alignment());
   for (int i = 0; i < g_repeat; i++) {
     CALL_SUBTEST_1(array_generic(Array<float, 1, 1>()));
     CALL_SUBTEST_2(array_generic(Array22f()));
@@ -2072,12 +2055,16 @@ EIGEN_DECLARE_TEST(array_cwise) {
     CALL_SUBTEST_28((cast_truncation_test<double, 8>()));
     CALL_SUBTEST_28((cast_truncation_test<double, 16>()));
     CALL_SUBTEST_28((cast_truncation_test<float, 16>()));
-    CALL_SUBTEST_28((cast_underaligned_dst_test<float, double, Aligned16>()));
-    CALL_SUBTEST_28((cast_underaligned_dst_test<float, double, Aligned32>()));
-    CALL_SUBTEST_28((cast_underaligned_dst_test<int32_t, double, Aligned16>()));
-    CALL_SUBTEST_28((cast_underaligned_dst_test<half, float, Aligned16>()));
-    CALL_SUBTEST_28((cast_underaligned_dst_test<half, float, Aligned32>()));
-    CALL_SUBTEST_28((cast_underaligned_dst_test<double, float, Aligned16>()));
+    CALL_SUBTEST_28((cast_underaligned_dst_test<float, double, Aligned16, Aligned16>()));
+    CALL_SUBTEST_28((cast_underaligned_dst_test<float, double, Aligned32, Aligned16>()));
+    CALL_SUBTEST_28((cast_underaligned_dst_test<float, double, Aligned64, Aligned32>()));
+    CALL_SUBTEST_28((cast_underaligned_dst_test<int32_t, double, Aligned32, Aligned16>()));
+    CALL_SUBTEST_28((cast_underaligned_dst_test<int32_t, double, Aligned64, Aligned32>()));
+    CALL_SUBTEST_28((cast_underaligned_dst_test<half, float, Aligned32, Aligned16>()));
+    CALL_SUBTEST_28((cast_underaligned_dst_test<half, float, Aligned64, Aligned32>()));
+    CALL_SUBTEST_28((cast_underaligned_dst_test<bfloat16, float, Aligned32, Aligned16>()));
+    CALL_SUBTEST_28((cast_underaligned_dst_test<bfloat16, float, Aligned64, Aligned32>()));
+    CALL_SUBTEST_28((cast_underaligned_dst_test<double, float, Aligned32, Aligned16>()));
     // QEMU, which runs the ppc64le tests, emulates xscvsxdsp and xscvuxdsp through double, so they round twice.
 #if !EIGEN_ARCH_PPC
     CALL_SUBTEST_28((int64_to_float_cast_test<int64_t, Dynamic>(17)));
