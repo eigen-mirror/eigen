@@ -216,6 +216,7 @@ BENCHMARK_TEMPLATE(BM_ContractionTyped, AutoDiffScalar<VectorXf>, RowMajor) TYPE
 // --- Const-scalar TensorMap GEMV contractions (m_j_size == 1 or m_i_size == 1) ---
 template <int Layout>
 static void BM_ContractionGemvConst(benchmark::State& state) {
+  using Real = typename NumTraits<Scalar>::Real;
   const int M = state.range(0);
   const int N = state.range(1);
   const int K = state.range(2);
@@ -239,16 +240,16 @@ static void BM_ContractionGemvConst(benchmark::State& state) {
   C = A.contract(B, contract_dims);
   for (int i = 0; i < M; ++i) {
     for (int j = 0; j < N; ++j) {
-      double expected = 0.0;
-      double magnitude = 0.0;
+      Scalar expected(0);
+      Real magnitude(0);
       for (int k = 0; k < K; ++k) {
         const Scalar a_ik = trans_a ? A_buf(k, i) : A_buf(i, k);
-        const double term = static_cast<double>(a_ik) * static_cast<double>(B_buf(k, j));
+        const Scalar term = a_ik * B_buf(k, j);
         expected += term;
-        magnitude += std::abs(term);
+        magnitude += numext::abs(term);
       }
-      const double bound = 8.0 * (K + 1) * static_cast<double>(NumTraits<Scalar>::epsilon()) * magnitude;
-      if (!(std::abs(static_cast<double>(C(i, j)) - expected) <= bound)) {
+      const Real bound = Real(8) * Real(K + 1) * NumTraits<Scalar>::epsilon() * magnitude;
+      if (!(numext::abs(C(i, j) - expected) <= bound)) {
         state.SkipWithError("const GEMV contraction differs from reference");
         return;
       }
