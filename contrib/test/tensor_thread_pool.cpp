@@ -1381,6 +1381,25 @@ static void test_contraction_require_initialization_throws() {
     verify_released(live);
   }
   VERIFY_IS_EQUAL(TrackedScalar::instances.load(), 0);
+
+  // A throw in the calling thread's chunk of a parallel GEMV releases the temporary result once the pool's are done.
+  {
+    const bool vector_is_rhs = DataLayout == ColMajor;
+    const Index rows = vector_is_rhs ? 257 : 1, cols = vector_is_rhs ? 1 : 257;
+    Tensor<TrackedScalar, 2, DataLayout> t_left(rows, 401);
+    Tensor<TrackedScalar, 2, DataLayout> t_right(401, cols);
+    Tensor<TrackedScalar, 2, DataLayout> result(rows, cols);
+    t_left.setConstant(TrackedScalar(1.0f));
+    t_right.setConstant(TrackedScalar(2.0f));
+    const int live = TrackedScalar::instances.load();
+    TrackedScalar::pool_assignments = 0;
+    TrackedScalar::multiply_countdown = 1;
+    VERIFY(throws_at(0, [&]() { result.device(device) = t_left.contract(t_right, dims) + result; }));
+    TrackedScalar::multiply_countdown = 0;
+    VERIFY(TrackedScalar::pool_assignments.load() > 0);
+    verify_released(live);
+  }
+  VERIFY_IS_EQUAL(TrackedScalar::instances.load(), 0);
 #endif
 }
 
@@ -1724,6 +1743,61 @@ void test_parallel_gemv_from_pool_workers(int pool_threads, int device_threads) 
   operands.verify(results[0]);
 }
 
+// Passes every chunk through GatedIdentity.
+struct GatedKernel {
+  float x;
+  template <typename Idx, typename ResScalar>
+  void operator()(const internal::blas_data_mapper<ResScalar, Idx, ColMajor>&, const TensorContractionParams&, Idx, Idx,
+                  Idx, Idx) const {
+    GatedIdentity()(x);
+  }
+};
+
+// The chunks of a parallel GEMV use the frame that enqueued them, the operands and the output. An exception on the
+// calling thread, from its own chunk or from enqueuing another one, must leave only after the enqueued chunks are done.
+template <int DataLayout>
+void test_parallel_gemv_throws() {
+#ifdef EIGEN_EXCEPTIONS
+  constexpr int num_threads = 4;
+  FailingSchedulePool pool(num_threads);
+  TestAllocator test_allocator;
+  Eigen::ThreadPoolDevice device(&pool, num_threads, &test_allocator);
+  GatedIdentity::test_thread = std::this_thread::get_id();
+  const GemvOperands<DataLayout> operands(/*single_column=*/true, 1025, 1025);
+  Tensor<float, 2, DataLayout> result(operands.ref.dimensions());
+
+  // Returns whether the contraction threw. The sum gives it a temporary result, which it must release either way.
+  const auto throws = [&](float x) {
+    GatedIdentity::released = false;
+    GatedIdentity::pool_calls = 0;
+    pool.calls = 0;
+    const int allocations = test_allocator.alloc_count();
+    bool threw = false;
+    try {
+      result.device(device) = operands.contraction(GatedKernel{x}) + operands.ref.constant(0.0f);
+    } catch (const std::exception&) {
+      threw = true;
+    }
+    VERIFY(test_allocator.alloc_count() > allocations);
+    VERIFY_IS_EQUAL(test_allocator.alloc_count(), test_allocator.dealloc_count());
+    return threw;
+  };
+
+  VERIFY(!throws(1.0f));
+  operands.verify(result);
+  const Index pool_chunks = GatedIdentity::pool_calls.load();
+  VERIFY(pool_chunks > 0);
+
+  VERIFY(throws(-1.0f));
+  VERIFY_IS_EQUAL(GatedIdentity::pool_calls.load(), pool_chunks);
+
+  for (pool.fail_at = 1; pool.fail_at <= pool_chunks; ++pool.fail_at) {
+    VERIFY(throws(1.0f));
+    VERIFY_IS_EQUAL(GatedIdentity::pool_calls.load(), Index(pool.fail_at - 1));
+  }
+#endif
+}
+
 EIGEN_DECLARE_TEST(tensor_thread_pool) {
   CALL_SUBTEST_1(test_multithread_elementwise<false>());
   CALL_SUBTEST_1(test_multithread_elementwise<true>());
@@ -1829,6 +1903,8 @@ EIGEN_DECLARE_TEST(tensor_thread_pool) {
   CALL_SUBTEST_15(test_parallel_gemv_from_pool_workers<RowMajor>(4, 4));
   CALL_SUBTEST_15(test_parallel_gemv_from_pool_workers<ColMajor>(4, 2));
   CALL_SUBTEST_15(test_parallel_gemv_from_pool_workers<RowMajor>(2, 4));
+  CALL_SUBTEST_15(test_parallel_gemv_throws<ColMajor>());
+  CALL_SUBTEST_15(test_parallel_gemv_throws<RowMajor>());
 
   // Force CMake to split this test.
   // EIGEN_SUFFIXES;1;2;3;4;5;6;7;8;9;10;11;12;13;14;15

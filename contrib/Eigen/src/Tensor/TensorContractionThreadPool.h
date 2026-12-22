@@ -350,10 +350,9 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
     return true;
   }
 
-  // The calling thread executes chunk 0 after tasks are enqueued, and those tasks reference the local barrier and
-  // lambda. A throw here cannot unwind safely, so it terminates, matching EvalParallelContext::run().
+  // Runs chunk 0 on the calling thread and the others on the pool.
   void evalParallelGemv(const Scalar* mat_data, const Scalar* vec_data, Index rows, Index cols, bool col_major,
-                        bool matrix_is_right, int num_chunks, Scalar* buffer) const noexcept {
+                        bool matrix_is_right, int num_chunks, Scalar* buffer) const {
     const Index chunk_align = gemvChunkAlign(col_major);
     const Index total_blocks = rows / chunk_align;
     const Index out_stride = matrix_is_right ? static_cast<Index>(1) : rows;
@@ -391,10 +390,22 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
       if (t != 0) barrier.Notify();
     };
 
-    for (int t = 1; t < num_chunks; ++t) {
-      this->m_device.enqueue([&run_chunk, t]() { run_chunk(t); });
+    // The enqueued chunks reference this frame, the evaluator and the output, so an exception from enqueue() or from
+    // chunk 0 must wait for them before it propagates. One from a chunk on a worker terminates, as in FullReducer.
+    int next_chunk = 1;
+    EIGEN_TRY {
+      for (; next_chunk < num_chunks; ++next_chunk) {
+        const int t = next_chunk;
+        this->m_device.enqueue([&run_chunk, t]() { run_chunk(t); });
+      }
+      run_chunk(0);
     }
-    run_chunk(0);
+    EIGEN_CATCH(...) {
+      // A chunk that was not enqueued never notifies.
+      for (; next_chunk < num_chunks; ++next_chunk) barrier.Notify();
+      barrier.Wait();
+      EIGEN_THROW;
+    }
     barrier.Wait();
   }
 
