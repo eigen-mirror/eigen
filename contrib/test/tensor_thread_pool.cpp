@@ -1506,8 +1506,9 @@ struct DirectEvalState {
   std::atomic<int> output_kernel_calls{0};
   int last_threads = 0;
   bool last_swapped = false;
-  bool last_non_raw_lhs = false;
-  bool last_non_raw_rhs = false;
+  // The number of coefficients of an operand without raw access, else 0.
+  Index last_non_raw_lhs_size = 0;
+  Index last_non_raw_rhs_size = 0;
 
   static DirectEvalState& get() {
     static DirectEvalState state;
@@ -1554,12 +1555,12 @@ struct DirectEvalBiasKernel {
 };
 
 template <typename Mapper, std::enable_if_t<!Mapper::DirectOffsets, int> = 0>
-bool read_non_raw_check(const Mapper& mapper) {
-  return mapper.get_tensor().evaluator().dimensions().TotalSize() >= 0;
+Index non_raw_size(const Mapper& mapper) {
+  return mapper.get_tensor().evaluator().dimensions().TotalSize();
 }
 template <typename Mapper, std::enable_if_t<Mapper::DirectOffsets, int> = 0>
-bool read_non_raw_check(const Mapper&) {
-  return false;
+Index non_raw_size(const Mapper&) {
+  return 0;
 }
 }  // namespace
 
@@ -1589,8 +1590,8 @@ struct TensorContractionKernel<DirectEvalScalar, DirectEvalScalar, DirectEvalSca
   using LhsPacker = gemm_pack_lhs<DirectEvalScalar, StorageIndex, typename LhsMapper::SubMapper, Traits::mr,
                                   Traits::LhsProgress, typename Traits::LhsPacket4Packing, ColMajor>;
   using RhsPacker = gemm_pack_rhs<DirectEvalScalar, StorageIndex, typename RhsMapper::SubMapper, Traits::nr, ColMajor>;
-  using GebpKernel = gebp_kernel<DirectEvalScalar, DirectEvalScalar, StorageIndex, OutputMapper, Traits::mr,
-                                 Traits::nr, false, false>;
+  using GebpKernel =
+      gebp_kernel<DirectEvalScalar, DirectEvalScalar, StorageIndex, OutputMapper, Traits::mr, Traits::nr, false, false>;
 
   template <typename Device>
   BlockMemHandle allocate(Device& d, LhsBlock* lhs_block, RhsBlock* rhs_block) {
@@ -1629,9 +1630,13 @@ struct TensorContractionKernel<DirectEvalScalar, DirectEvalScalar, DirectEvalSca
     ++DirectEvalState::get().calls;
     DirectEvalState::get().last_threads = device.numThreads();
     DirectEvalState::get().last_swapped = params.swapped_arguments;
-    DirectEvalState::get().last_non_raw_lhs = read_non_raw_check(lhs);
-    DirectEvalState::get().last_non_raw_rhs = read_non_raw_check(rhs);
-    if (!DirectEvalState::get().should_handle) return false;
+    DirectEvalState::get().last_non_raw_lhs_size = non_raw_size(lhs);
+    DirectEvalState::get().last_non_raw_rhs_size = non_raw_size(rhs);
+    if (!DirectEvalState::get().should_handle) {
+      // The evaluator must overwrite what a declining kernel wrote.
+      output(m - 1, n - 1) = DirectEvalScalar(-1.0f);
+      return false;
+    }
     for (StorageIndex j = 0; j < n; ++j) {
       for (StorageIndex i = 0; i < m; ++i) {
         DirectEvalScalar acc(0.0f);
@@ -1673,8 +1678,8 @@ void test_contraction_direct_eval_hook() {
   DirectEvalState::get().verify_declined(DeclinedPath::Gemm);
   VERIFY_IS_EQUAL(DirectEvalState::get().last_threads, 2);
   VERIFY_IS_EQUAL(DirectEvalState::get().last_swapped, row_major);
-  VERIFY(!DirectEvalState::get().last_non_raw_lhs);
-  VERIFY(!DirectEvalState::get().last_non_raw_rhs);
+  VERIFY_IS_EQUAL(DirectEvalState::get().last_non_raw_lhs_size, 0);
+  VERIFY_IS_EQUAL(DirectEvalState::get().last_non_raw_rhs_size, 0);
 
   // Handled with an asymmetric OutputKernel and non-RawAccess LHS expression (a + a).
   Tensor<DirectEvalScalar, 2, Layout> got(4, 2);
@@ -1682,8 +1687,8 @@ void test_contraction_direct_eval_hook() {
   DirectEvalState::get().reset(/*handle=*/true);
   got.device(device) = (a + a).contract(b, dims, DirectEvalBiasKernel());
   DirectEvalState::get().verify_handled();
-  VERIFY(row_major ? (!DirectEvalState::get().last_non_raw_lhs && DirectEvalState::get().last_non_raw_rhs)
-                   : (DirectEvalState::get().last_non_raw_lhs && !DirectEvalState::get().last_non_raw_rhs));
+  VERIFY_IS_EQUAL(DirectEvalState::get().last_non_raw_lhs_size, row_major ? 0 : a.size());
+  VERIFY_IS_EQUAL(DirectEvalState::get().last_non_raw_rhs_size, row_major ? a.size() : 0);
   for (Index i = 0; i < 4; ++i) {
     for (Index j = 0; j < 2; ++j) {
       const Index bi = row_major ? j : i;

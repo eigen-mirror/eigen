@@ -23,8 +23,10 @@ namespace internal {
 // Opt-in hook for synchronous, non-empty (m, n, k > 0) ThreadPoolDevice contractions, run before blocking, sharding,
 // or sequential/GEMV paths. A TensorContractionKernel with static constexpr bool HasDirectEval = true must define
 // static bool evalDirect(device, lhs, rhs, output, output_kernel, params, m, n, k), templated on OutputKernel (and
-// Device if compiled without EIGEN_USE_THREADS), honoring params.swapped_arguments for RowMajor. Join spawned tasks
-// before returning or throwing; true must overwrite all outputs and apply output_kernel, false falls back.
+// Device if compiled without EIGEN_USE_THREADS). The mappers and m, n, k are in evaluation order: for RowMajor the
+// operands are already swapped. The output holds arbitrary values on entry. To handle the contraction, overwrite the
+// whole output, apply output_kernel and return true. To decline it, return false without applying output_kernel; the
+// evaluator overwrites partial writes. Join spawned tasks before returning or throwing.
 template <typename Kernel, typename = void>
 struct TensorContractionKernelDirectEval : std::false_type {
   template <typename... Args>
