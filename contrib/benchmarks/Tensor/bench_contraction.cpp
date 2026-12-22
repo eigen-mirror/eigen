@@ -6,6 +6,8 @@
 #define EIGEN_USE_THREADS
 
 #include <benchmark/benchmark.h>
+#include <complex>
+#include <type_traits>
 #include <contrib/Eigen/AutoDiff>
 #include <contrib/Eigen/Tensor>
 #include <Eigen/ThreadPool>
@@ -233,18 +235,19 @@ static void BM_ContractionGemv_ThreadPool(benchmark::State& state) {
   using ContractDims = typename Tensor<Scalar, 2, Layout>::DimensionPair;
   Eigen::array<ContractDims, 1> contract_dims = {ContractDims(1, 0)};
 
+  using RefScalar = std::conditional_t<NumTraits<Scalar>::IsComplex, std::complex<double>, double>;
   C.device(dev) = A.contract(B, contract_dims);
   for (int i = 0; i < M; ++i) {
     for (int j = 0; j < N; ++j) {
-      double expected = 0.0;
+      RefScalar expected(0.0);
       double magnitude = 0.0;
       for (int k = 0; k < K; ++k) {
-        const double term = static_cast<double>(A(i, k)) * static_cast<double>(B(k, j));
+        const RefScalar term = static_cast<RefScalar>(A(i, k)) * static_cast<RefScalar>(B(k, j));
         expected += term;
         magnitude += numext::abs(term);
       }
       const double bound = 8.0 * (K + 1) * static_cast<double>(NumTraits<Scalar>::epsilon()) * magnitude;
-      if (!(numext::abs(static_cast<double>(C(i, j)) - expected) <= bound)) {
+      if (!(numext::abs(static_cast<RefScalar>(C(i, j)) - expected) <= bound)) {
         state.SkipWithError("ThreadPool GEMV contraction differs from reference");
         return;
       }
