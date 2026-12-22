@@ -21,29 +21,6 @@ class DynamicSGroup {
   inline explicit DynamicSGroup() : m_numIndices(1), m_elements(), m_generators(), m_globalFlags(0) {
     m_elements.push_back(ge(Generator(0, 0, 0)));
   }
-  inline DynamicSGroup(const DynamicSGroup& o)
-      : m_numIndices(o.m_numIndices),
-        m_elements(o.m_elements),
-        m_generators(o.m_generators),
-        m_globalFlags(o.m_globalFlags) {}
-  inline DynamicSGroup(DynamicSGroup&& o)
-      : m_numIndices(o.m_numIndices), m_elements(), m_generators(o.m_generators), m_globalFlags(o.m_globalFlags) {
-    std::swap(m_elements, o.m_elements);
-  }
-  inline DynamicSGroup& operator=(const DynamicSGroup& o) {
-    m_numIndices = o.m_numIndices;
-    m_elements = o.m_elements;
-    m_generators = o.m_generators;
-    m_globalFlags = o.m_globalFlags;
-    return *this;
-  }
-  inline DynamicSGroup& operator=(DynamicSGroup&& o) {
-    m_numIndices = o.m_numIndices;
-    std::swap(m_elements, o.m_elements);
-    m_generators = o.m_generators;
-    m_globalFlags = o.m_globalFlags;
-    return *this;
-  }
 
   void add(int one, int two, int flags = 0);
 
@@ -168,16 +145,6 @@ template <typename... Gen>
 class DynamicSGroupFromTemplateArgs : public DynamicSGroup {
  public:
   inline DynamicSGroupFromTemplateArgs() : DynamicSGroup() { add_all(internal::type_list<Gen...>()); }
-  inline DynamicSGroupFromTemplateArgs(DynamicSGroupFromTemplateArgs const& other) = default;
-  inline DynamicSGroupFromTemplateArgs(DynamicSGroupFromTemplateArgs&& other) : DynamicSGroup(other) {}
-  inline DynamicSGroupFromTemplateArgs<Gen...>& operator=(const DynamicSGroupFromTemplateArgs<Gen...>& o) {
-    DynamicSGroup::operator=(o);
-    return *this;
-  }
-  inline DynamicSGroupFromTemplateArgs<Gen...>& operator=(DynamicSGroupFromTemplateArgs<Gen...>&& o) {
-    DynamicSGroup::operator=(o);
-    return *this;
-  }
 
  private:
   template <typename Gen1, typename... GenNext>
@@ -208,6 +175,9 @@ inline void DynamicSGroup::add(int one, int two, int flags) {
   eigen_assert(one >= 0);
   eigen_assert(two >= 0);
   eigen_assert(one != two);
+
+  // A move can leave the group without an identity, which would give the coset loop a zero step.
+  if (m_elements.empty()) *this = DynamicSGroup();
 
   if ((std::size_t)one >= m_numIndices || (std::size_t)two >= m_numIndices) {
     std::size_t newNumIndices = static_cast<std::size_t>((one > two) ? one : two) + 1;
