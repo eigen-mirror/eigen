@@ -1662,8 +1662,11 @@ struct GemvOperands {
     return lhs.contract(rhs, Eigen::array<DimPair, 1>{{DimPair(1, 0)}}, kernel);
   }
 
+  // Compares the norms: cancellation can leave a coefficient without relative accuracy.
   void verify(const Tensor<float, 2, DataLayout>& result) const {
-    for (Index i = 0; i < ref.size(); ++i) VERIFY_IS_APPROX(result.data()[i], ref.data()[i]);
+    using ConstVectorMap = Map<const VectorX<float>>;
+    VERIFY_IS_EQUAL(result.size(), ref.size());
+    VERIFY_IS_APPROX(ConstVectorMap(result.data(), result.size()), ConstVectorMap(ref.data(), ref.size()));
   }
 
   Tensor<float, 2, DataLayout> lhs, rhs, ref;
