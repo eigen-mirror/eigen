@@ -1595,39 +1595,6 @@ void test_parallel_gemv_contraction() {
     for (Index i = 0; i < async_got.size(); ++i) VERIFY_IS_APPROX(async_got.data()[i], ref.data()[i]);
   }
 
-  // Narrow m == 1 deferral to shardByInnerDim and equal-thread tie retention.
-  {
-    const Index col_align = (std::max)(static_cast<Index>(internal::packet_traits<float>::size) * 8, Index(16));
-    const Index narrow_n = 2 * col_align;
-    const Index deep_k = 65536;
-    Tensor<float, 2, DataLayout> lhs(1, deep_k), rhs(narrow_n, deep_k);
-    lhs.setRandom();
-    rhs.setRandom();
-    Eigen::array<DimPair, 1> dims_dp{{DimPair(1, 1)}};
-    Tensor<float, 2, DataLayout> ref = lhs.contract(rhs, dims_dp);
-    Tensor<float, 2, DataLayout> got(1, narrow_n);
-    const int alloc_before = test_allocator.alloc_count();
-    got.device(device) = lhs.contract(rhs, dims_dp);
-    // ColMajor uses 2 chunks vs. 4 threads inner-dim (RowMajor swaps to n == 1 -> parallel GEMV).
-    if (DataLayout == ColMajor) VERIFY(test_allocator.alloc_count() > alloc_before);
-    for (Index i = 0; i < got.size(); ++i) VERIFY_IS_APPROX(got.data()[i], ref.data()[i]);
-
-    // Equal-thread tie (2 GEMV chunks == 2 inner-dim threads on 3-thread pool) stays allocation-free.
-    TestAllocator tie_alloc;
-    ThreadPool threads3(3);
-    Eigen::ThreadPoolDevice device3(&threads3, 3, &tie_alloc);
-    const Index tie_k = 13000;
-    Tensor<float, 2, DataLayout> tie_lhs(1, tie_k), tie_rhs(narrow_n, tie_k);
-    tie_lhs.setRandom();
-    tie_rhs.setRandom();
-    Tensor<float, 2, DataLayout> tie_ref = tie_lhs.contract(tie_rhs, dims_dp);
-    Tensor<float, 2, DataLayout> tie_got(1, narrow_n);
-    const int tie_before = tie_alloc.alloc_count();
-    tie_got.device(device3) = tie_lhs.contract(tie_rhs, dims_dp);
-    if (DataLayout == ColMajor) VERIFY_IS_EQUAL(tie_alloc.alloc_count(), tie_before);
-    for (Index i = 0; i < tie_got.size(); ++i) VERIFY_IS_APPROX(tie_got.data()[i], tie_ref.data()[i]);
-  }
-
   // Reordered higher-rank contraction falls back cleanly when RHS contracted dims are reordered relative to LHS.
   {
     Tensor<float, 3, DataLayout> lhs(512, 17, 65);
@@ -1751,6 +1718,24 @@ void test_parallel_gemv_multiple_dims() {
   verify(got_left);
   got_left.device(pool.device) = x_left.contract(contracted_first, DimPairs{{DimPair(1, 0), DimPair(2, 1)}}, kernel);
   verify(got_left);
+}
+
+// A single-row output is computed in parallel without allocating, whether it has rows for every thread of the device or
+// for only two.
+template <int DataLayout>
+void test_parallel_gemv_single_row() {
+  TestAllocator test_allocator;
+  PoolDevice pool(8, &test_allocator);
+  const Index shapes[][2] = {{2048, 512}, {2048, 4096}, {32, 65536}};
+  for (const auto& shape : shapes) {
+    const GemvOperands<DataLayout> operands(/*single_column=*/false, /*rows=*/shape[0], /*depth=*/shape[1]);
+    Tensor<float, 2, DataLayout> result(operands.ref.dimensions());
+    std::atomic<int> calls(0);
+    result.device(pool.device) = operands.contraction(CallCountingKernel{calls});
+    VERIFY(calls.load() > 1);
+    VERIFY_IS_EQUAL(test_allocator.alloc_count(), 0);
+    operands.verify(result);
+  }
 }
 
 // A contraction issued from a pool worker must not block that worker on chunks that only the pool can run. Every worker
@@ -1953,6 +1938,8 @@ EIGEN_DECLARE_TEST(tensor_thread_pool) {
   CALL_SUBTEST_15((test_parallel_gemv_multiple_dims<float, RowMajor>()));
   CALL_SUBTEST_15((test_parallel_gemv_multiple_dims<std::complex<float>, ColMajor>()));
   CALL_SUBTEST_15((test_parallel_gemv_multiple_dims<double, RowMajor>()));
+  CALL_SUBTEST_15(test_parallel_gemv_single_row<ColMajor>());
+  CALL_SUBTEST_15(test_parallel_gemv_single_row<RowMajor>());
   // As many device threads as the pool has, fewer, and more.
   CALL_SUBTEST_15(test_parallel_gemv_from_pool_workers<ColMajor>(4, 4));
   CALL_SUBTEST_15(test_parallel_gemv_from_pool_workers<RowMajor>(4, 4));

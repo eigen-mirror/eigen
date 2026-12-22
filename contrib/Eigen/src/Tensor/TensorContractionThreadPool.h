@@ -336,13 +336,6 @@ struct TensorEvaluator<const TensorContractionOp<Indices, LeftArgType, RightArgT
     if (num_threads <= 1) return false;
 
     const int num_chunks = static_cast<int>(numext::mini<Index>(static_cast<Index>(num_threads), total_blocks));
-    // Let shardByInnerDim handle narrow m == 1 outputs when sharding along k offers strictly more threads.
-    if (matrix_is_right && num_chunks < this->m_device.numThreads()) {
-      const int num_threads_by_k = numThreadsInnerDim(m, n, k);
-      if (num_threads_by_k > num_chunks && shardByInnerDim(m, n, k, num_chunks, num_threads_by_k)) {
-        return false;
-      }
-    }
 
     const Scalar* mat_data = matrix_is_right ? rhs_data : lhs_data;
     const Scalar* vec_data = matrix_is_right ? lhs_data : rhs_data;
