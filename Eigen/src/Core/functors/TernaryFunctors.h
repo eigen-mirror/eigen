@@ -47,6 +47,43 @@ struct functor_traits<scalar_boolean_select_op<ThenScalar, ElseScalar, Condition
   };
 };
 
+// a * b + c for one coefficient, rounded as pmadd rounds a packet: the result must not depend on whether a packet or a
+// scalar loop computes the coefficient. pmadd<Scalar> alone does not ensure this, because EIGEN_VECTORIZE_FMA and
+// EIGEN_SCALAR_MADD_USE_FMA, which it follows, need not agree with the packet.
+template <typename Scalar, typename Packet = typename packet_traits<Scalar>::type, typename EnableIf = void>
+struct scalar_madd_impl {
+  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar run(const Scalar& a, const Scalar& b, const Scalar& c) {
+    return internal::pmadd<Scalar>(a, b, c);
+  }
+};
+
+// is_fused_madd<Packet> on half marks native half arithmetic. Other packets compute in float, as pmadd<half> does.
+template <typename Scalar, typename Packet>
+struct scalar_madd_impl<Scalar, Packet,
+                        std::enable_if_t<is_fused_madd<Packet>::value && (std::is_floating_point<Scalar>::value ||
+                                                                          std::is_same<Scalar, half>::value)>> {
+  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar run(const Scalar& a, const Scalar& b, const Scalar& c) {
+    return numext::fma(a, b, c);
+  }
+};
+
+template <typename Scalar, typename Packet>
+struct scalar_madd_impl<Scalar, Packet,
+                        std::enable_if_t<!is_fused_madd<Packet>::value && packet_traits<Scalar>::Vectorizable &&
+                                         std::is_floating_point<Scalar>::value>> {
+  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE Scalar run(const Scalar& a, const Scalar& b, const Scalar& c) {
+    return padd(pmul(a, b), c);
+  }
+};
+
+// Packets of bfloat16 multiply and add in float.
+template <typename Packet>
+struct scalar_madd_impl<bfloat16, Packet, void> {
+  static EIGEN_DEVICE_FUNC EIGEN_ALWAYS_INLINE bfloat16 run(const bfloat16& a, const bfloat16& b, const bfloat16& c) {
+    return bfloat16(scalar_madd_impl<float>::run(float(a), float(b), float(c)));
+  }
+};
+
 /** \internal
  * \brief Template functor to compute the multiply-add \c a * b + c.
  */
@@ -55,7 +92,7 @@ struct scalar_madd_op {
   using result_type = std::remove_const_t<Scalar>;
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE result_type operator()(const Scalar& a, const Scalar& b,
                                                                const Scalar& c) const {
-    return internal::pmadd<result_type>(a, b, c);
+    return scalar_madd_impl<result_type>::run(a, b, c);
   }
   template <typename Packet>
   EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE Packet packetOp(const Packet& a, const Packet& b, const Packet& c) const {
@@ -66,10 +103,8 @@ struct scalar_madd_op {
 template <typename Scalar>
 struct functor_traits<scalar_madd_op<Scalar>> {
   using Scalar_ = std::remove_const_t<Scalar>;
-  enum {
-    Cost = int(NumTraits<Scalar_>::MulCost) + int(NumTraits<Scalar_>::AddCost),
-    PacketAccess = packet_traits<Scalar_>::HasMul && packet_traits<Scalar_>::HasAdd
-  };
+  static constexpr int Cost = int(NumTraits<Scalar_>::MulCost) + int(NumTraits<Scalar_>::AddCost);
+  static constexpr bool PacketAccess = packet_traits<Scalar_>::HasMul && packet_traits<Scalar_>::HasAdd;
 };
 
 }  // end namespace internal
