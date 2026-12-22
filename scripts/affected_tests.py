@@ -4,19 +4,12 @@
 
 """Select the tests affected by a set of changed files.
 
-Eigen is header-only, so a test is affected by a change exactly when its
-translation unit textually includes the changed file.  This script builds the
-include graph over ``Eigen/``, ``contrib/Eigen/``, ``unsupported/Eigen/`` and the test trees, then
-maps changed paths to the CMake test targets that reach them.
+The portable selection follows literal includes across all preprocessor
+branches. Linux builds refine header changes with the configured compiler
+and CMake target graph in configured_tests.py. This also finds includes
+through macros and tests affected through linked libraries.
 
-The graph follows every ``#include`` regardless of preprocessor guards, so the
-closure is a strict superset of the true compile dependency and no test is
-dropped because a conditional branch was not taken.  Over-approximation is the
-safe direction here: the point is to widen coverage relative to the fixed smoke
-list, not to minimise work.  Changes that invalidate the mapping itself (CMake,
-CI, the BLAS/LAPACK shims) fall back to the full ``buildtests`` target.
-
-Two output files are written, both consumed by the build and test scripts of each
+The portable selection is consumed by the build and test scripts of each
 platform in the tier -- ``ci/scripts/build.linux.script.sh`` and
 ``ci/scripts/test.linux.script.sh``, and their ``.windows.script.ps1``
 counterparts:
@@ -25,6 +18,7 @@ counterparts:
                     full-suite list of ``buildtests`` and the targets it does
                     not aggregate
   ctest_regex.txt   ``ALL``, ``NONE``, or a CTest ``-R`` regex
+  changes.json      paths to check after configure, or [] to use the portable selection
 
 The selected names are CMake target names, not CTest test names: a split test
 ``foo`` registers ``foo_1``..``foo_N`` as tests but a single ``foo`` target that
@@ -57,6 +51,7 @@ job, so an ``add_executable`` there is not a test registration.
 import argparse
 import collections
 import fnmatch
+import json
 import os
 import re
 import subprocess
@@ -124,6 +119,7 @@ IGNORED_PATTERNS = (
     "ci/tidy/*",
     "ci/lint/*",
     "debug/*",
+    "test/buildsystem/*",  # Separate consumer projects run by test:linux:buildsystem.
     "doc/*",
     "contrib/benchmarks/*",
     "contrib/doc/*",
@@ -135,6 +131,7 @@ IGNORED_PATTERNS = (
 # after IGNORED_PATTERNS, so a benchmark's or the docs' own CMakeLists.txt does
 # not drag in the whole suite.
 FULL_REBUILD_PATTERNS = (
+    "Eigen/Version",  # Also determines project() and the installed header.
     "CMakeLists.txt",
     "*/CMakeLists.txt",
     "*.cmake",
@@ -154,6 +151,8 @@ FULL_REBUILD_PATTERNS = (
 )
 
 INCLUDE_RE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]([^>"]+)[>"]', re.MULTILINE)
+MACRO_INCLUDE_RE = re.compile(r"^[ \t]*#[ \t]*include[ \t]+(\w+)", re.MULTILINE)
+HEADER_DEFINE_RE = re.compile(r'^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+[<"]([^>"]+)[>"]', re.MULTILINE)
 # One pass over a test CMakeLists.txt, in source order, because what a
 # registration means depends on the state at that point: the source extension
 # comes from EIGEN_ADD_TEST_FILENAME_EXTENSION, which the CUDA and HIP blocks
@@ -166,7 +165,7 @@ CMAKE_REGISTRATION_RE = re.compile(
     r'(?P<scope>set|unset)\([ \t]*EIGEN_ADD_TEST_FILENAME_EXTENSION[ \t]*"?(?P<extension>[A-Za-z_0-9]*)"?'
     r"|(?:ei_add_test|ei_add_gpu_test)\([ \t]*"
     r"(?P<test>[A-Za-z_][A-Za-z_0-9]*|\$\{[A-Za-z_][A-Za-z_0-9]*\})"
-    r"|add_executable\([ \t]*(?P<executable>[A-Za-z_][A-Za-z_0-9]*)[ \t\r\n]+(?P<sources>[^)]*)\)"
+    r"|(?P<command>add_executable|add_library)\([ \t]*(?P<executable>[A-Za-z_][A-Za-z_0-9]*)[ \t\r\n]+(?P<sources>[^)]*)\)"
     r"|foreach\((?P<loop>[^)]*)\)"
     r"|(?P<endloop>endforeach)\("
     r")",
@@ -223,7 +222,9 @@ class IncludeGraph:
         try:
             with open(os.path.join(self.source_dir, rel), "r", errors="ignore") as handle:
                 return handle.read()
-        except OSError:
+        except FileNotFoundError:
+            if rel in self.files:
+                raise
             return ""
 
     def resolve(self, rel, spelling):
@@ -241,8 +242,15 @@ class IncludeGraph:
             return cached
         resolved = set()
         self._direct[rel] = resolved  # placed first: the graph has cycles
-        for spelling in INCLUDE_RE.findall(self.read_text(rel)):
+        text = self.read_text(rel).replace("\\\n", "")
+        for spelling in INCLUDE_RE.findall(text):
             resolved.update(self.resolve(rel, spelling))
+        # Keep every local definition across branches, e.g. the vendor BLAS stub.
+        macros = set(MACRO_INCLUDE_RE.findall(text))
+        if macros:
+            for name, spelling in HEADER_DEFINE_RE.findall(text):
+                if name in macros:
+                    resolved.update(self.resolve(rel, spelling))
         return resolved
 
     def closure(self, rel):
@@ -333,6 +341,8 @@ def test_registrations(graph):
                         register(source, target)
                 continue
             target = match.group("executable")
+            if match["command"] == "add_library" and "OBJECT" not in match["sources"].split():
+                continue
             for token in re.findall(r'"[^"]*"|[^\s]+', match.group("sources")):
                 token = token.strip('"')
                 if not token.endswith(TEST_SOURCE_SUFFIXES) or "$" in token:
@@ -405,13 +415,29 @@ class Selection:
         return "^(%s)(_[0-9]+)?$\n" % "|".join(re.escape(name) for name in names)
 
 
+def relevant_paths(changed_files):
+    return [path for path in changed_files if path and not _matches(path, IGNORED_PATTERNS)]
+
+
+def configuration_inputs(graph, changed_files):
+    """Only refine source changes. Preserve full rebuilds for unknown inputs."""
+    paths = relevant_paths(changed_files or [])
+    for path in paths:
+        if path.startswith(("blas/", "lapack/")) and path.endswith((".cpp", ".h", ".inc")):
+            if os.path.isfile(os.path.join(graph.source_dir, path)):
+                continue
+        if path not in graph.files or _matches(path, FULL_REBUILD_PATTERNS):
+            return []
+    # Editing a test translation unit already selects every part that compiles it.
+    if all(_under(path, TEST_ROOTS + (FAILTEST_ROOT,)) and path.endswith(TEST_SOURCE_SUFFIXES)
+           for path in paths):
+        return []
+    return paths
+
+
 def select(graph, changed_files, max_fraction=DEFAULT_MAX_FRACTION):
     """Map changed paths to the tests that must run."""
-    paths = []
-    for path in changed_files:
-        path = path.strip()
-        if path and not _matches(path, IGNORED_PATTERNS):
-            paths.append(path)
+    paths = relevant_paths(changed_files)
     if not paths:
         return Selection("none", reasons=["no change reaches a test"])
     for path in paths:
@@ -485,14 +511,14 @@ def changed_files_from_git(source_dir, base_sha, head="HEAD"):
     )
     base = merge_base.stdout.strip() if merge_base.returncode == 0 else base_sha
     result = subprocess.run(
-        ["git", "diff", "--no-renames", "--name-only", base, head],
+        ["git", "diff", "--no-renames", "--name-only", "-z", base, head],
         cwd=source_dir,
         capture_output=True,
         text=True,
     )
     if result.returncode != 0:
         raise RuntimeError("git diff failed: %s" % result.stderr.strip())
-    return [line for line in result.stdout.splitlines() if line.strip()]
+    return result.stdout.split("\0")[:-1]
 
 
 def parse_args(argv):
@@ -554,6 +580,8 @@ def main(argv=None):
 
     if args.output_dir:
         os.makedirs(args.output_dir, exist_ok=True)
+        with open(os.path.join(args.output_dir, "changes.json"), "w") as handle:
+            json.dump(configuration_inputs(graph, changed), handle)
         with open(os.path.join(args.output_dir, "targets.txt"), "w") as handle:
             handle.write(selection.targets_file)
         with open(os.path.join(args.output_dir, "ctest_regex.txt"), "w") as handle:

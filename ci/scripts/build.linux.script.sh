@@ -166,6 +166,25 @@ show_ccache_stats() {
   if [[ -n "${xtrace}" ]]; then set -x; fi
 }
 
+# Request the configured target graph only for source changes that need it.
+selection_args=()
+if [[ -n "${EIGEN_CI_BUILD_TARGET_FILE}" ]]; then
+  target_file="${EIGEN_CI_BUILD_TARGET_FILE}"
+  [[ "${target_file}" = /* ]] || target_file="${rootdir}/${target_file}"
+  selection_dir=$(dirname "${target_file}")
+  for artifact in "${target_file}" "${selection_dir}/ctest_regex.txt" "${selection_dir}/changes.json"; do
+    if [[ ! -f "${artifact}" ]]; then
+      echo "Missing select:tests artifact: ${artifact}" >&2
+      exit 1
+    fi
+  done
+  if [[ $(cat "${selection_dir}/changes.json") != "[]" ]]; then
+    mkdir -p .cmake/api/v1/query
+    touch .cmake/api/v1/query/codemodel-v2
+    selection_args=(-DCMAKE_EXPORT_COMPILE_COMMANDS=ON)
+  fi
+fi
+
 # Build and test jobs can unpack the same tree under different absolute paths.
 cmake -G Ninja                                                   \
   -DCMAKE_BUILD_RPATH_USE_ORIGIN=ON                              \
@@ -173,7 +192,7 @@ cmake -G Ninja                                                   \
   -DCMAKE_C_COMPILER=${EIGEN_CI_C_COMPILER}                      \
   -DCMAKE_CXX_COMPILER_TARGET=${EIGEN_CI_CXX_COMPILER_TARGET}    \
   ${launchers}                                                   \
-  ${EIGEN_CI_ADDITIONAL_ARGS} ${rootdir}
+  ${EIGEN_CI_ADDITIONAL_ARGS} "${selection_args[@]}" ${rootdir}
 
 # The affected-tests tier (see scripts/affected_tests.py) passes its selection
 # as a file rather than a variable so the list is not bounded by CI variable
@@ -185,14 +204,12 @@ cmake -G Ninja                                                   \
 # and this is the first point that knows what CMake actually configured.
 selected_targets=""
 if [[ -n "${EIGEN_CI_BUILD_TARGET_FILE}" ]]; then
-  target_file="${EIGEN_CI_BUILD_TARGET_FILE}"
-  [[ "${target_file}" = /* ]] || target_file="${rootdir}/${target_file}"
-  # Fail loudly rather than falling through to the default target: a missing
-  # selection would otherwise silently build the entire test suite.
-  if [[ ! -f "${target_file}" ]]; then
-    echo "EIGEN_CI_BUILD_TARGET_FILE=${EIGEN_CI_BUILD_TARGET_FILE} does not exist." >&2
-    echo "The select:tests artifact is missing; refusing to guess a build target." >&2
-    exit 1
+  # Publish the matching filter with this build, including for an empty selection.
+  if (( ${#selection_args[@]} )); then
+    python3 "${rootdir}/scripts/configured_tests.py" "${selection_dir}/changes.json" "${NPROC}"
+    target_file=affected-targets.txt
+  else
+    cp "${selection_dir}/ctest_regex.txt" affected-regex.txt
   fi
   requested=$(cat "${target_file}")
   if [[ "${requested}" == "NONE" ]]; then
@@ -220,6 +237,10 @@ if [[ -n "${EIGEN_CI_BUILD_TARGET_FILE}" ]]; then
     nrequested=$(echo "${requested_targets}" | grep -c . || true)
     nselected=$(echo "${selected_targets}" | grep -c . || true)
     echo "Affected selection: ${nselected} of ${nrequested} requested targets are configured here."
+    if [[ -n "${unconfigured}" && ${#selection_args[@]} -gt 0 ]]; then
+      echo "Configured targets missing from Ninja: ${unconfigured}" >&2
+      exit 1
+    fi
     if [[ -n "${unconfigured}" ]]; then
       echo "Not configured in this build: $(echo "${unconfigured}" | tr '\n' ' ')"
     fi

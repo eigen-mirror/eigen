@@ -255,7 +255,7 @@
 
 # Consumers of the select:tests artifacts, on either platform.  Kept here rather
 # than beside the jobs so the artifact contract is spelled once; ci/select.gitlab-ci.yml
-# produces these paths.
+# produces the initial selection. Linux publishes a filter with each build.
 .affected:build:
   needs: [ select:tests ]
   variables:
@@ -263,7 +263,7 @@
 
 .affected:test:
   variables:
-    EIGEN_CI_CTEST_REGEX_FILE: affected/ctest_regex.txt
+    EIGEN_CI_CTEST_REGEX_FILE: ${EIGEN_CI_BUILDDIR}/affected-regex.txt
 
 # The smoke tier keeps the shared ccache pool that every other tier scopes per
 # merge request (EIGEN_CI_CCACHE_SCOPE, set in the workflow rules; a job

@@ -16,8 +16,8 @@ if [[ -n "${EIGEN_CI_CTEST_REGEX_FILE}" ]]; then
   # Fail loudly rather than falling through: a missing selection would
   # otherwise silently run the whole suite against a partial build.
   if [[ ! -f "${regex_file}" ]]; then
-    echo "EIGEN_CI_CTEST_REGEX_FILE=${EIGEN_CI_CTEST_REGEX_FILE} does not exist." >&2
-    echo "The select:tests artifact is missing; refusing to guess a test filter." >&2
+    echo "Missing build artifact: ${regex_file}" >&2
+    echo "Refusing to guess a test filter." >&2
     exit 1
   fi
   selection=$(cat "${regex_file}")
@@ -30,7 +30,12 @@ if [[ -n "${EIGEN_CI_CTEST_REGEX_FILE}" ]]; then
     ALL)
       EIGEN_CI_CTEST_REGEX=""
       ;;
+    "")
+      echo "Empty test selection artifact." >&2
+      exit 1
+      ;;
     *)
+      export EIGEN_FAILTEST_REGEX="${selection}"
       EIGEN_CI_CTEST_REGEX="${selection}"
       ;;
   esac

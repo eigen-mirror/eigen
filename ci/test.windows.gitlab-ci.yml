@@ -107,9 +107,10 @@ test:windows:x86-64:cuda-13.0:msvc-14.29:
 # a compiler environment would be a separate change with its own fallout.
 
 test:windows:x86-64:msvc-14.29:default:affected:
-  extends: [ .test:windows, .affected:test ]
+  extends: .test:windows
   needs: [ build:windows:x86-64:msvc-14.29:default:affected, select:tests ]
   variables:
+    EIGEN_CI_CTEST_REGEX_FILE: affected/ctest_regex.txt
     # `$` last: GitLab expands $NAME inside a variable value, and a trailing `$`
     # cannot begin an expansion. Verified against the registered test names --
     # `_(ok|ko)$` matches the 124 failtest entries and nothing else.  The

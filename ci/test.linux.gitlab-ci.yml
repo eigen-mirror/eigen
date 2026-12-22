@@ -1124,9 +1124,8 @@ test:linux:blas:
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_PROJECT_NAMESPACE == "libeigen" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
 ##### MR Affected Tests ########################################################
-# Paired with the affected build jobs.  No CTest label is set: the regex from
-# select:tests is the only filter, so a selection spanning Official and
-# Contrib tests runs in one job.
+# Each build publishes the filter for its configured targets. The regex
+# can span both Official and Contrib tests in one job.
 #
 # Each job shares its trigger rule with the build job it needs; see
 # .rules:libeigen:affected-tests:* in ci/common.gitlab-ci.yml.

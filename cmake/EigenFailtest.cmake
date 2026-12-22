@@ -4,9 +4,8 @@
 # Script-mode driver for the tests that ei_add_failtest() and
 # ei_add_failtest_fixture() register (cmake/EigenTesting.cmake).
 #
-# build: deletes every failtest executable, then builds them all, so that an
-#   executable exists afterwards exactly when its target built in this run.  It
-#   always succeeds; the verdicts belong to the check tests.
+# build: deletes stale executables and builds the selected pairs. The check
+#   tests determine whether each target compiled as expected.
 # check: <name>_ok passes when its executable exists.  <name>_ko passes when its
 #   executable is missing and the _ok twin's exists: a toolchain or build-system
 #   failure breaks both variants, and must not pass as the asserted compile error.
@@ -21,6 +20,17 @@ endif()
 if(EIGEN_FAILTEST_ACTION STREQUAL "build")
   include("${EIGEN_FAILTEST_LIST}")
   file(REMOVE ${EIGEN_FAILTEST_FILES})
+
+  # CTest adds the fixture even for a single selected pair. Keep the single
+  # parallel build, but only compile the pairs the affected tier will check.
+  set(build_targets buildfailtests)
+  if(NOT "$ENV{EIGEN_FAILTEST_REGEX}" STREQUAL "")
+    list(FILTER EIGEN_FAILTEST_TARGETS INCLUDE REGEX "$ENV{EIGEN_FAILTEST_REGEX}")
+    if(NOT EIGEN_FAILTEST_TARGETS)
+      message(FATAL_ERROR "The affected selection contains no failtest for this fixture.")
+    endif()
+    set(build_targets ${EIGEN_FAILTEST_TARGETS})
+  endif()
 
   set(keep_going "")
   set(parallel "")
@@ -37,7 +47,7 @@ if(EIGEN_FAILTEST_ACTION STREQUAL "build")
 
   if(keep_going)
     execute_process(COMMAND "${CMAKE_COMMAND}" --build "${EIGEN_FAILTEST_BINARY_DIR}" ${config_args}
-                            --target buildfailtests ${parallel} -- ${keep_going})
+                            --target ${build_targets} ${parallel} -- ${keep_going})
   else()
     # Without a known keep-going flag, the first _ko failure would stop the
     # batch, so build one target at a time.

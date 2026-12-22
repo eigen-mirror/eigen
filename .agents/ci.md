@@ -38,7 +38,7 @@ Three tiers, in increasing cost:
 | Tier | Trigger | What runs |
 |---|---|---|
 | smoke | every merge request with neither label below | the fixed list in [`cmake/EigenSmokeTestList.cmake`](../cmake/EigenSmokeTestList.cmake), usually one part per test, at baseline ISA on x86-64, aarch64 and riscv64, under gcc and clang, plus MSVC 14.44 x64 cross-compiled on Linux |
-| affected | `affected-tests` label | every test the diff can reach, all parts, on x86-64 (gcc AVX2, clang baseline) and aarch64 (gcc, clang), plus any platform the diff or a `*-tests` label selects |
+| affected | `affected-tests` label | test parts reached by the diff on x86-64 (gcc AVX2, clang baseline) and aarch64 (gcc, clang), plus any platform the diff or a `*-tests` label selects |
 | full | `all-tests` label (needs the user's explicit permission; rule 8 in [`AGENTS.md`](../AGENTS.md#non-negotiable-rules)) | the whole suite across the entire compiler and ISA matrix, minus the NVHPC pair below |
 
 One configuration sits outside all three tiers: the NVHPC (`nvc++`) build and test jobs. The `nvc++` frontend is so slow
@@ -109,12 +109,21 @@ locally the same way CI does:
 python3 scripts/affected_tests.py --base-sha $(git merge-base origin/master HEAD)
 ```
 
-The script follows the textual `#include` graph and ignores preprocessor guards. Its selection is therefore a strict
-superset of the real compile dependencies, and it never drops an affected test. Eigen is header-only, and the umbrella
-headers (public module headers such as `Eigen/Core`) are hubs of the include graph. A change under `Eigen/src/Core`
-therefore typically reaches every test, and the script falls back to the full suite. That is the correct answer, not a
-failure. Changes to CMake, `ci/scripts/`, `ci/docker/`, or the BLAS/LAPACK shims also force the full suite. Changes to
-the `ci/*.gitlab-ci.yml` files, or to the clang-tidy and lint images under `ci/tidy/` and `ci/lint/`, select no tests.
+This gives the portable selection. It follows includes across preprocessor branches and selects entire test families.
+Windows uses this selection. For header edits and C++ changes under `blas/` and `lapack/`, Linux build jobs compute
+their own selection after configure. Each job checks which files its compiler reads for each test part and linked
+library. A change to an AVX-512 header can therefore select nothing on Arm. A shared Core header can still reach
+almost every test. This tracks compilation dependencies. It cannot tell which templates a test instantiates.
+
+These changes force the full suite:
+
+- CMake files, `Eigen/Version`, `.gitlab-ci.yml`, `scripts/`, `ci/scripts/`, and `ci/docker/`;
+- a deleted file, or any other path outside the include graph;
+- files under `blas/` and `lapack/` other than existing C++ sources (`.cpp`, `.h`, `.inc`).
+
+On Windows, every change under `blas/` or `lapack/` forces the full suite, because Windows keeps the portable
+selection. Changes to the `ci/*.gitlab-ci.yml` files or to the clang-tidy and lint images under `ci/tidy/` and
+`ci/lint/` select no tests.
 
 ### Platform-Triggered Configurations
 
