@@ -114,7 +114,9 @@ if [[ "${EIGEN_CI_CTEST_PARALLEL}" =~ ^[0-9]+$ && "${NPROC}" =~ ^[0-9]+$ \
       && "${EIGEN_CI_CTEST_PARALLEL}" -gt "${NPROC}" ]]; then
   EIGEN_CI_CTEST_PARALLEL=${NPROC}
 fi
-# Total attempts for flaky tests (passed to ctest --repeat until-pass:N).
+# Total attempts for flaky tests (passed to ctest --repeat until-pass:N); 0
+# disables the retry, so a failed first attempt fails the job. A project CI/CD
+# variable of this name overrides the values that jobs set in the YAML.
 EIGEN_CI_CTEST_REPEAT=${EIGEN_CI_CTEST_REPEAT:-3}
 # Per-test timeout for the retry phase. Retries exist to absorb seed-dependent
 # flakes, which pass quickly when they pass; a test that hit the initial
@@ -172,6 +174,9 @@ if [[ ${initial_exit} -eq 0 ]]; then
   exit_code=0
 elif [[ "${have_failed_log}" != "true" ]]; then
   echo "Initial tests failed with exit code ${initial_exit} and listed no failed test. Not retrying."
+  exit_code=${initial_exit}
+elif [[ "${EIGEN_CI_CTEST_REPEAT}" == "0" ]]; then
+  echo "Initial tests failed with exit code ${initial_exit}. This job does not retry failed tests."
   exit_code=${initial_exit}
 else
   echo "Initial tests failed with exit code ${initial_exit}. Retrying up to ${EIGEN_CI_CTEST_REPEAT} times..."

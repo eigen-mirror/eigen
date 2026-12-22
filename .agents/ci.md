@@ -20,13 +20,16 @@ head. Likewise, a reported failure should be reproduced at the current head.
 Three things to know when reading a test report:
 
 1. A job that failed and then passed on retry still reports the failed first attempt and exits 42, which shows as a
-   soft warning. A green pipeline that shows a failed test is reporting a flaky test, not a regression.
+   soft warning. A green pipeline that shows a failed test is reporting a flaky test, not a regression. The ASan/UBSan
+   test jobs are the exception: they never retry, so a failed test fails the job. Treat such a failure as a bug to
+   fix, even when another seed passes.
 2. The merge request widget can show a *comparison* only if the base branch has a report for the same job name.
    Default-branch pushes run only a small subset of jobs, so most jobs show a summary with no comparison.
 3. In merge request pipelines, the Linux test jobs skip a test if an earlier merge request pipeline ran the same binary
    in the same environment and the test passed on its first attempt. A test count that falls between pipelines, or a
    test job that reports "No tests were found", is therefore expected rather than a regression. Scheduled and web
-   pipelines never skip tests, and setting `EIGEN_CI_TEST_CACHE: "off"` in a job opts it out.
+   pipelines never skip tests, and setting `EIGEN_CI_TEST_CACHE: "off"` in a job opts it out. The ASan/UBSan test jobs
+   opt out, so they run every test with a fresh seed.
 
 Build jobs also restore a ccache pool. [`ci-internals.md`](ci-internals.md#the-ccache-pool) explains how it is keyed and
 why a merge request pipeline cannot read every pool.
