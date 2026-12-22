@@ -100,9 +100,12 @@ EIGEN_DEVICE_FUNC bool JacobiRotation<Scalar>::makeJacobi(const RealScalar& x, c
     // Scale this numerator/denominator pair by min(1, 1/|tau|), taking scale = 1 at tau = 0.
     // Then numerator <= 1 and denominator <= 1 + sqrt(2); only a ratio <= 1 is squared.
     // Normalize the pair directly to save the division forming |t|.
-    // Select operands before dividing: speculative evaluation of both reciprocal ratios can overflow.
+    // Select operands before dividing: the untaken reciprocal ratio can overflow, or divide by zero when x == z.
+    // The barrier keeps clang from folding (c ? a : b) / (c ? b : a) into c ? a / b : b / a.
     const bool large_delta = abs_delta > deno;
-    const RealScalar ratio = (large_delta ? deno : abs_delta) / (large_delta ? abs_delta : deno);
+    RealScalar divisor = large_delta ? abs_delta : deno;
+    internal::volatile_barrier(divisor);
+    const RealScalar ratio = (large_delta ? deno : abs_delta) / divisor;
     const RealScalar numerator = large_delta ? ratio : RealScalar(1);
     const RealScalar denominator =
         numext::sqrt<RealScalar>(RealScalar(1) + numext::abs2(ratio)) + (large_delta ? RealScalar(1) : ratio);
